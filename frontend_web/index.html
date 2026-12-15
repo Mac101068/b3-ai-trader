@@ -1,0 +1,1398 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>B3 AI Trader - Painel de Controle</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            --yf-bg: #121212;
+            --yf-panel: #1e1e1e;
+            --yf-panel-2: #2a2a2a;
+            --yf-border: #2a2a2a;
+            --yf-green: #00c805;
+            --yf-red: #ff3b30;
+            --yf-blue: #1e88e5;
+            --yf-gray: #9aa0a6;
+        }
+        body { background: var(--yf-bg); }
+        .yf-card { background: var(--yf-panel); border: 1px solid var(--yf-border); border-radius: 12px; }
+        .yf-pill-green { background: rgba(0,200,5,0.15); color: var(--yf-green); }
+        .yf-pill-red { background: rgba(255,59,48,0.15); color: var(--yf-red); }
+        .yf-tab { color: var(--yf-gray); }
+        .yf-tab.active { background: #fff; color: #000; border-radius: 9999px; }
+        .yf-sidebar-item:hover { background: var(--yf-panel-2); }
+        .yf-sidebar-item.selected { background: var(--yf-panel-2); }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: var(--yf-bg); }
+        ::-webkit-scrollbar-thumb { background: var(--yf-panel-2); border-radius: 4px; }
+        /* Responsivo para celular */
+        .yf-sidebar-toggle { display: none; }
+        .yf-sidebar-backdrop { display: none; }
+        @media (max-width: 768px) {
+            .yf-sidebar { position: fixed; top: 0; left: 0; bottom: 0; z-index: 40; transform: translateX(-100%); transition: transform .2s ease; width: 85vw; max-width: 320px; }
+            .yf-sidebar.open { transform: translateX(0); }
+            .yf-sidebar-backdrop.open { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 30; }
+            .yf-sidebar-toggle { display: inline-flex; }
+            .yf-chart-canvas { height: 240px !important; }
+            main { padding-bottom: 2rem; }
+        }
+    </style>
+</head>
+<body class="bg-[#121212] text-slate-100 font-sans min-h-screen">
+
+    <div class="flex h-screen overflow-hidden">
+
+        <!-- ================= SIDEBAR ================= -->
+        <div id="yf-backdrop" class="yf-sidebar-backdrop" onclick="fecharSidebar()"></div>
+        <aside id="yf-sidebar" class="yf-sidebar w-80 shrink-0 bg-[#121212] border-r border-[#2a2a2a] flex flex-col">
+            <div class="p-4 border-b border-[#2a2a2a]">
+                <div class="flex items-center gap-2 bg-[#1e1e1e] border border-[#2a2a2a] rounded-full px-3 py-2">
+                    <svg class="w-4 h-4 text-[#9aa0a6]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z"/></svg>
+                    <input id="yf-busca" type="text" placeholder="Buscar" class="bg-transparent outline-none text-sm text-slate-100 placeholder-[#9aa0a6] w-full">
+                </div>
+            </div>
+
+            <div class="px-4 pt-3 pb-1">
+                <h2 class="text-sm font-bold text-white">Notícias Financeiras</h2>
+                <p class="text-[11px] text-[#9aa0a6]">De Yahoo Finance</p>
+            </div>
+
+            <div id="yf-lista" class="flex-1 overflow-y-auto px-2 py-2 space-y-1">
+                <!-- preenchido por JS -->
+            </div>
+
+            <div class="px-4 py-3 border-t border-[#2a2a2a] flex items-center justify-between text-xs text-[#9aa0a6]">
+                <span class="font-bold text-white">yahoo! <span class="text-[#7b61ff]">finance</span></span>
+                <span id="yf-mercado-status">Mercado Fechado</span>
+            </div>
+        </aside>
+
+        <!-- ================= MAIN ================= -->
+        <main class="flex-1 overflow-y-auto bg-[#121212]">
+
+            <!-- Barra mobile -->
+            <div class="md:hidden sticky top-0 z-20 bg-[#121212]/95 backdrop-blur border-b border-[#2a2a2a] px-4 py-2 flex items-center gap-3">
+                <button onclick="abrirSidebar()" class="yf-sidebar-toggle items-center gap-1 px-3 py-1.5 rounded bg-[#2a2a2a] text-slate-200 text-sm cursor-pointer">☰ Ativos</button>
+                <span class="text-sm font-bold text-white">B3 AI Trader</span>
+            </div>
+
+            <!-- Yahoo header -->
+            <section class="px-6 pt-6 pb-2">
+                <div class="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                        <div class="flex items-baseline gap-3">
+                            <h1 id="yf-ticker" class="text-3xl font-bold text-white">USTEC</h1>
+                            <span id="yf-nome" class="text-lg text-[#9aa0a6]">--</span>
+                        </div>
+                        <p id="yf-exchange" class="text-xs text-[#9aa0a6] mt-1">--</p>
+                    </div>
+                    <div class="text-right">
+                        <div class="flex items-baseline gap-3 justify-end">
+                            <span id="yf-preco" class="text-3xl font-bold text-white">--</span>
+                            <span id="yf-variacao" class="text-lg font-semibold text-[#ff3b30]">--</span>
+                        </div>
+                        <div class="text-xs text-[#9aa0a6] mt-1">
+                            <span id="yf-fechamento">No Fechamento</span>
+                            <span class="mx-2">·</span>
+                            <span id="yf-aposcierre">Após o Fechamento</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Timeframe tabs -->
+            <section class="px-6 py-2">
+                <div id="yf-timeframes" class="flex flex-wrap gap-1">
+                    <!-- preenchido por JS -->
+                </div>
+            </section>
+
+            <!-- Chart type tabs -->
+            <section class="px-6 py-1">
+                <div id="yf-tipos-grafico" class="flex flex-wrap gap-1">
+                    <!-- preenchido por JS -->
+                </div>
+            </section>
+
+            <!-- Chart -->
+            <section class="px-6 py-2">
+                <div class="yf-card p-4">
+                    <div class="flex flex-wrap items-center gap-2 mb-2">
+                        <span class="text-[11px] text-[#9aa0a6]">Escala:</span>
+                        <button onclick="zoomX(1.4)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">X +</button>
+                        <button onclick="zoomX(0.7)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">X -</button>
+                        <button onclick="panX(-0.25)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">◀ X</button>
+                        <button onclick="panX(0.25)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">X ▶</button>
+                        <button onclick="zoomYFn(1.4)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">Y +</button>
+                        <button onclick="zoomYFn(0.7)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">Y -</button>
+                        <button onclick="panYFn(-1)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">▲ Y</button>
+                        <button onclick="panYFn(1)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">Y ▼</button>
+                        <button onclick="resetView()" class="px-2 py-1 text-[11px] rounded bg-[#00c805]/20 text-[#00c805] hover:opacity-90 cursor-pointer">Reset</button>
+                        <span id="view-info" class="text-[11px] text-[#9aa0a6] ml-2"></span>
+                    </div>
+                    <canvas id="yf-chart" class="w-full yf-chart-canvas" style="height:360px; touch-action:none;"></canvas>
+                    <div id="yf-xaxis" class="flex justify-between text-[11px] text-[#9aa0a6] mt-2 px-1"></div>
+                </div>
+            </section>
+
+            <!-- Key metrics -->
+            <section class="px-6 py-2">
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div class="yf-card p-3"><div class="text-[11px] text-[#9aa0a6]">Abertura</div><div id="m-abertura" class="text-sm font-semibold text-white">--</div></div>
+                    <div class="yf-card p-3"><div class="text-[11px] text-[#9aa0a6]">Alta</div><div id="m-alta" class="text-sm font-semibold text-white">--</div></div>
+                    <div class="yf-card p-3"><div class="text-[11px] text-[#9aa0a6]">Baixa</div><div id="m-baixa" class="text-sm font-semibold text-white">--</div></div>
+                    <div class="yf-card p-3"><div class="text-[11px] text-[#9aa0a6]">Vol.</div><div id="m-vol" class="text-sm font-semibold text-white">--</div></div>
+                    <div class="yf-card p-3"><div class="text-[11px] text-[#9aa0a6]">Delta</div><div id="m-delta" class="text-sm font-semibold text-white">--</div></div>
+                    <div class="yf-card p-3"><div class="text-[11px] text-[#9aa0a6]">Imbalance</div><div id="m-imb" class="text-sm font-semibold text-white">--</div></div>
+                    <div class="yf-card p-3"><div class="text-[11px] text-[#9aa0a6]">MÁX. 52 SEM.</div><div id="m-max52" class="text-sm font-semibold text-white">--</div></div>
+                    <div class="yf-card p-3"><div class="text-[11px] text-[#9aa0a6]">MÍN. 52 SEM.</div><div id="m-min52" class="text-sm font-semibold text-white">--</div></div>
+                    <div class="yf-card p-3"><div class="text-[11px] text-[#9aa0a6]">Vol. Médio</div><div id="m-volmed" class="text-sm font-semibold text-white">--</div></div>
+                    <div class="yf-card p-3"><div class="text-[11px] text-[#9aa0a6]">P/L</div><div id="m-pl" class="text-sm font-semibold text-white">--</div></div>
+                    <div class="yf-card p-3"><div class="text-[11px] text-[#9aa0a6]">Capitalização</div><div id="m-cap" class="text-sm font-semibold text-white">--</div></div>
+                    <div class="yf-card p-3"><div class="text-[11px] text-[#9aa0a6]">Beta</div><div id="m-beta" class="text-sm font-semibold text-white">--</div></div>
+                </div>
+                <div class="mt-3 text-xs text-[#1e88e5] cursor-pointer">Ver Mais Dados de Yahoo Finance ></div>
+            </section>
+
+            <!-- News cards -->
+            <section class="px-6 py-2">
+                <h2 class="text-sm font-bold text-white mb-3">Notícias</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div class="yf-card p-4">
+                        <div class="text-[11px] text-[#9aa0a6]">B3 AI Trader</div>
+                        <div class="text-sm font-semibold text-white mt-1">Executor monitorando ativos e registrando caminhos de preço</div>
+                        <div class="text-xs text-[#9aa0a6] mt-2">Há 1 h</div>
+                    </div>
+                    <div class="yf-card p-4">
+                        <div class="text-[11px] text-[#9aa0a6]">Microestrutura</div>
+                        <div class="text-sm font-semibold text-white mt-1">Absorção detectada em ativo selecionado</div>
+                        <div class="text-xs text-[#9aa0a6] mt-2">Há 2 h</div>
+                    </div>
+                    <div class="yf-card p-4">
+                        <div class="text-[11px] text-[#9aa0a6]">Câmbio</div>
+                        <div class="text-sm font-semibold text-white mt-1">Spread e slippage acompanhados em tempo real</div>
+                        <div class="text-xs text-[#9aa0a6] mt-2">Há 3 h</div>
+                    </div>
+                    <div class="yf-card p-4">
+                        <div class="text-[11px] text-[#9aa0a6]">Sistema</div>
+                        <div class="text-sm font-semibold text-white mt-1">Painel conectado ao WebSocket e atualizando</div>
+                        <div class="text-xs text-[#9aa0a6] mt-2">Há 5 min</div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ================= ABAS ORIGINAIS ================= -->
+            <section class="px-6 py-4">
+                <nav class="flex items-center gap-2 mb-4">
+                    <button id="tab-painel" onclick="mostrarAba('painel')" class="px-4 py-2 rounded-lg text-sm font-semibold bg-white text-black cursor-pointer">Painel</button>
+                    <button id="tab-operacoes" onclick="mostrarAba('operacoes')" class="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer">Operações</button>
+                    <button id="tab-eficiencia" onclick="mostrarAba('eficiencia')" class="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer">Eficiência</button>
+                </nav>
+
+                <div id="view-painel" class="space-y-6">
+                    <section class="yf-card p-5 flex flex-col justify-between">
+                        <div>
+                            <div class="flex justify-between items-center mb-3">
+                                <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Camadas 3 &amp; 5 • Contexto IA</h2>
+                                <span id="ia-multiplicador" class="text-xs font-bold bg-indigo-500/20 text-indigo-300 px-2.5 py-1 rounded">Mão: --</span>
+                            </div>
+                            <div id="ia-regime" class="text-2xl font-extrabold text-amber-400 mb-2">AGUARDANDO IA...</div>
+                            <p id="ia-motivo" class="text-sm text-slate-300 leading-relaxed bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]">
+                                Sem análise macro publicada em <span class="font-mono">b3:estado:ia</span>. Rode o agente Gemini para preencher este card.
+                            </p>
+                        </div>
+                        <div class="mt-4 pt-3 border-t border-[#2a2a2a] text-xs text-[#9aa0a6] flex justify-between">
+                            <span>Modelo: Gemini (override GEMINI_MODEL)</span>
+                            <span id="ia-atualizacao">--:--:--</span>
+                        </div>
+                    </section>
+
+                    <section class="yf-card p-5">
+                        <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6] mb-4">Camada 6 • Gestão de Risco</h2>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label class="text-xs text-[#9aa0a6] block mb-1">Capital Total (R$)</label>
+                                <input id="cfg-capital" type="number" value="5000" min="1" step="100" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-[#00c805]">
+                            </div>
+                            <div>
+                                <label class="text-xs text-[#9aa0a6] block mb-1">Risco por Operação (%)</label>
+                                <input id="cfg-risco" type="number" value="0.5" min="0.01" step="0.1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-[#00c805]">
+                            </div>
+                            <div>
+                                <label class="text-xs text-[#9aa0a6] block mb-1">Stop Loss (%)</label>
+                                <input id="cfg-stop" type="number" value="0.8" min="0.01" step="0.1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono">
+                            </div>
+                            <div>
+                                <label class="text-xs text-[#9aa0a6] block mb-1">Take Profit (%)</label>
+                                <input id="cfg-gain" type="number" value="1.6" min="0.01" step="0.1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono">
+                            </div>
+                            <div>
+                                <label class="text-xs text-[#9aa0a6] block mb-1">Máx. Posições Abertas</label>
+                                <input id="cfg-max-pos" type="number" value="1" min="1" step="1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono">
+                            </div>
+                            <div>
+                                <label class="text-xs text-[#9aa0a6] block mb-1">Ativos Autorizados</label>
+                                <div id="cfg-ativos" class="flex items-center gap-3 flex-wrap min-h-[34px]">
+                                    <span class="text-xs text-[#9aa0a6]">Carregando ativos...</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="flex items-center justify-between pt-4 mt-2 border-t border-[#2a2a2a]">
+                            <span class="text-sm text-slate-300">Robô Autorizado a Operar</span>
+                            <input id="cfg-operar" type="checkbox" class="w-5 h-5 accent-[#00c805] cursor-pointer">
+                        </div>
+                        <button onclick="salvarConfiguracao()" class="mt-4 w-full bg-[#00c805] hover:opacity-90 text-black font-semibold py-2 rounded-lg text-sm transition cursor-pointer">
+                            Salvar Parâmetros no Redis
+                        </button>
+                    </section>
+
+                    <section id="cards-micro" class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div class="yf-card p-5 text-sm text-[#9aa0a6]">
+                            Aguardando telemetria do motor Python (USTEC, USDBRL e BTCUSD)...
+                        </div>
+                    </section>
+
+                    <section class="yf-card p-5">
+                        <div class="flex flex-wrap justify-between items-center gap-2 mb-4">
+                            <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">
+                                Executor (ordens no MT5)
+                                <span class="text-[11px] font-mono normal-case text-[#9aa0a6] ml-1">b3:executor:simulado</span>
+                            </h2>
+                            <div class="flex items-center gap-2">
+                                <span id="exec-status" class="text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300">SEM DADOS</span>
+                                <span id="exec-atualizacao" class="text-[11px] font-mono text-[#9aa0a6]">--:--:--</span>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><span class="text-xs text-[#9aa0a6] block">Entradas</span><span id="exec-entradas" class="text-2xl font-mono font-bold text-white">--</span></div>
+                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><span class="text-xs text-[#9aa0a6] block">Acertos</span><span id="exec-acertos" class="text-2xl font-mono font-bold text-[#00c805]">--</span></div>
+                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><span class="text-xs text-[#9aa0a6] block">Erros</span><span id="exec-erros" class="text-2xl font-mono font-bold text-[#ff3b30]">--</span></div>
+                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><span class="text-xs text-[#9aa0a6] block">Expirados</span><span id="exec-expirados" class="text-2xl font-mono font-bold text-amber-400">--</span></div>
+                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#00c805]/40"><span class="text-xs text-[#9aa0a6] block">Taxa de Acerto</span><span id="exec-taxa" class="text-2xl font-mono font-bold text-white">--</span></div>
+                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><span class="text-xs text-[#9aa0a6] block">PnL (bps)</span><span id="exec-pnl" class="text-2xl font-mono font-bold text-white">--</span></div>
+                        </div>
+                        <p id="exec-detalhe" class="mt-3 text-[11px] font-mono text-[#9aa0a6]">
+                            Sem leitura em b3:executor:simulado. Suba o executor simulado para começar a medir.
+                        </p>
+                    </section>
+
+                    <section class="yf-card p-5">
+                        <div class="flex justify-between items-center mb-3">
+                            <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Stream de Telemetria (WebSocket ao vivo)</h2>
+                            <button onclick="limparLogs()" class="text-xs text-[#9aa0a6] hover:text-white cursor-pointer">Limpar Console</button>
+                        </div>
+                        <div id="console-logs" class="bg-[#121212] font-mono text-xs text-slate-300 p-4 rounded-lg h-48 overflow-y-auto space-y-1 border border-[#2a2a2a]">
+                            <div class="text-[#9aa0a6]">Aguardando mensagens do canal /ws/telemetria...</div>
+                        </div>
+                    </section>
+                </div>
+
+                <section id="view-operacoes" class="hidden">
+                    <div class="yf-card p-5 mb-4">
+                        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                            <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">
+                                Operações do Executor (MT5)
+                                <span class="text-[11px] font-mono normal-case text-[#9aa0a6] ml-1">b3:executor:decisoes</span>
+                            </h2>
+                            <div class="flex items-center gap-2">
+                                <span id="ops-status" class="text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300">--</span>
+                                <button onclick="carregarOperacoes()" class="text-xs text-[#9aa0a6] hover:text-white cursor-pointer">Atualizar</button>
+                            </div>
+                        </div>
+                        <div id="ops-filtros" class="flex items-center gap-2 flex-wrap mb-3"></div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-xs font-mono">
+                                <thead class="text-[#9aa0a6] border-b border-[#2a2a2a]">
+                                    <tr>
+                                        <th class="text-left py-2 pr-3">Hora</th>
+                                        <th class="text-left py-2 pr-3">Ativo</th>
+                                        <th class="text-left py-2 pr-3">Lado</th>
+                                        <th class="text-left py-2 pr-3">Decisão</th>
+                                        <th class="text-left py-2 pr-3">Resultado</th>
+                                        <th class="text-right py-2 pr-3">PnL (bps)</th>
+                                        <th class="text-right py-2 pr-3">Entrada</th>
+                                        <th class="text-right py-2">Saída</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="ops-tabela" class="text-slate-300">
+                                    <tr><td colspan="8" class="py-4 text-center text-[#9aa0a6]">Carregando operações...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="yf-card p-5">
+                        <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6] mb-3">Posições Abertas</h2>
+                        <div id="ops-abertas" class="text-xs font-mono text-slate-300">Nenhuma posição aberta.</div>
+                    </div>
+                </section>
+
+                <section id="view-eficiencia" class="hidden">
+                    <div class="yf-card p-5 mb-4">
+                        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                            <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">
+                                Eficiência dos Ativos
+                                <span class="text-[11px] font-mono normal-case text-[#9aa0a6] ml-1">b3:executor:decisoes</span>
+                            </h2>
+                            <div class="flex items-center gap-2">
+                                <span id="efi-status" class="text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300">--</span>
+                                <button onclick="carregarEficiencia()" class="text-xs text-[#9aa0a6] hover:text-white cursor-pointer">Atualizar</button>
+                            </div>
+                        </div>
+                        <p class="text-xs text-[#9aa0a6] mb-2">Selecione um ou mais ativos. Sem seleção, o painel mostra todos.</p>
+                        <div id="efi-filtros" class="flex items-center gap-2 flex-wrap">
+                            <span class="text-xs text-[#9aa0a6]">Carregando ativos...</span>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
+                        <div class="yf-card p-3"><span class="text-xs text-[#9aa0a6] block">Entradas</span><span id="efi-entradas" class="text-2xl font-mono font-bold text-white">--</span></div>
+                        <div class="yf-card p-3"><span class="text-xs text-[#9aa0a6] block">Encerradas</span><span id="efi-encerradas" class="text-2xl font-mono font-bold text-white">--</span></div>
+                        <div class="yf-card p-3"><span class="text-xs text-[#9aa0a6] block">Acertos / Erros</span><span id="efi-acertos" class="text-2xl font-mono font-bold text-white">--</span></div>
+                        <div class="yf-card p-3"><span class="text-xs text-[#9aa0a6] block">Taxa de Acerto</span><span id="efi-taxa" class="text-2xl font-mono font-bold text-white">--</span></div>
+                        <div class="yf-card p-3"><span class="text-xs text-[#9aa0a6] block">PnL Total (bps)</span><span id="efi-pnl" class="text-2xl font-mono font-bold text-white">--</span></div>
+                        <div class="yf-card p-3 border-[#00c805]/40"><span class="text-xs text-[#9aa0a6] block">Melhor Ativo</span><span id="efi-melhor" class="text-2xl font-mono font-bold text-[#00c805]">--</span></div>
+                    </div>
+                    <div class="yf-card p-5">
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-xs font-mono">
+                                <thead class="text-[#9aa0a6] border-b border-[#2a2a2a]">
+                                    <tr>
+                                        <th class="text-left py-2 pr-3">Ativo</th>
+                                        <th class="text-right py-2 pr-3">Entradas</th>
+                                        <th class="text-right py-2 pr-3">Acertos</th>
+                                        <th class="text-right py-2 pr-3">Erros</th>
+                                        <th class="text-right py-2 pr-3">Expirados</th>
+                                        <th class="text-right py-2 pr-3">Taxa</th>
+                                        <th class="text-right py-2 pr-3">PnL (bps)</th>
+                                        <th class="text-right py-2 pr-3">PnL Médio</th>
+                                        <th class="text-right py-2 pr-3">Último Preço</th>
+                                        <th class="text-right py-2">Última Decisão</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="efi-tabela" class="text-slate-300">
+                                    <tr><td colspan="10" class="py-4 text-center text-[#9aa0a6]">Carregando eficiência...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <p id="efi-detalhe" class="mt-3 text-[11px] font-mono text-[#9aa0a6]">
+                            A taxa de acerto usa acertos / (acertos + erros). Os expirados ficam à parte.
+                        </p>
+                    </div>
+                </section>
+            </section>
+
+            <div class="h-8"></div>
+        </main>
+    </div>
+
+    <script>
+        // Painel e API no mesmo origin (mesma porta): URLs relativas.
+        const API_URL = "";
+        const WS_URL = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/telemetria`;
+        const ORDEM_ATIVOS = ["USTEC", "USDBRL", "BTCUSD"];
+        const ATIVOS_CONHECIDOS = ["HKDJPY", "USDJPY", "AUDJPY", "CADJPY", "USTEC", "BTCUSD", "USDBRL"];
+        const LIMITE_LOGS = 200;
+        const HIST_MAX = 120;
+        const JANELA_TAXA_MS = 10000;
+        const LIMITE_SEM_SINAL_MS = 5000;
+
+        let socket;
+        const estado = {};
+        const historico = {};
+        const chegadas = {};
+        const recebidoEm = {};
+        const ultimoTsEa = {};
+        let iaAtualizadaEm = null;
+
+        let ativoSelecionado = "USTEC";
+        let timeframeSelecionado = "1D";
+        let tipoGraficoSelecionado = "linha";
+        // zoom/pan do grafico principal
+        let viewXStart = 0;
+        let viewXCount = null;
+        let zoomY = 1;
+        let panY = 0;
+        let arrastando = false;
+        let arrastoX0 = 0, arrastoY0 = 0, arrastoStart0 = 0, arrastoPanY0 = 0;
+
+        const TIPOS_GRAFICO = ["linha", "candle", "renko"];
+        const BRICK_SIZE_POR_ATIVO = { USTEC: 5, USDBRL: 0.02, BTCUSD: 50, USDJPY: 0.05, AUDJPY: 0.05, CADJPY: 0.05, HKDJPY: 0.05 };
+        function brickSizeDoAtivo(ativo) {
+            if (BRICK_SIZE_POR_ATIVO[ativo]) return BRICK_SIZE_POR_ATIVO[ativo];
+            const d = estado[ativo];
+            const preco = d ? Number(d.last) : NaN;
+            return isFinite(preco) && preco > 0 ? preco * 0.001 : 1;
+        }
+
+        const TIMEFRAMES = ["1m","5m","15m","1h","4h","1D","1S","1M","3M","6M","YTD","1A","2A","5A","10A","TUDO"];
+
+        const casasDecimais = (preco) => (preco < 100 ? 4 : 2);
+        function formatarPreco(preco) {
+            if (typeof preco !== "number" || !isFinite(preco)) return "--";
+            const casas = casasDecimais(preco);
+            return preco.toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
+        }
+        function formatarNumero(valor, casas = 0) {
+            if (typeof valor !== "number" || !isFinite(valor)) return "--";
+            return valor.toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
+        }
+        function horaDe(iso) {
+            if (!iso) return "--:--:--";
+            const data = new Date(iso);
+            return isNaN(data) ? "--:--:--" : data.toLocaleTimeString("pt-BR");
+        }
+        function adicionarLog(origem, mensagem) {
+            const console_ = document.getElementById("console-logs");
+            if (console_.children.length === 1 && console_.children[0].classList.contains("text-[#9aa0a6]")) console_.innerHTML = "";
+            const linha = document.createElement("div");
+            linha.innerHTML = `<span class="text-[#9aa0a6]">${horaDe(new Date().toISOString())}</span> <span class="text-[#00c805]">[${origem}]</span> <span>${mensagem}</span>`;
+            console_.appendChild(linha);
+            while (console_.children.length > LIMITE_LOGS) console_.removeChild(console_.firstChild);
+            console_.scrollTop = console_.scrollHeight;
+        }
+        function limparLogs() { document.getElementById("console-logs").innerHTML = ""; }
+
+        function registrarAmostra(ativo, dados, deSnapshot = false) {
+            const agora = Date.now();
+            const carimbo = Date.parse(dados.recebido_em || "");
+            recebidoEm[ativo] = deSnapshot && !isNaN(carimbo) ? carimbo : agora;
+            const tsEa = Date.parse(dados.ts || "");
+            ultimoTsEa[ativo] = isNaN(tsEa) ? agora : tsEa;
+            const serie = historico[ativo] || (historico[ativo] = { precos: [], deltas: [] });
+            const preco = Number(dados.last);
+            if (isFinite(preco) && preco > 0) {
+                serie.precos.push(preco);
+                if (serie.precos.length > HIST_MAX) serie.precos.shift();
+            }
+            serie.deltas.push(Number(dados.delta) || 0);
+            if (serie.deltas.length > HIST_MAX) serie.deltas.shift();
+            if (deSnapshot) return;
+            const marcas = chegadas[ativo] || (chegadas[ativo] = []);
+            marcas.push(agora);
+            while (marcas.length && agora - marcas[0] > JANELA_TAXA_MS) marcas.shift();
+        }
+        function taxaDeTicks(ativo) {
+            const marcas = chegadas[ativo] || [];
+            if (marcas.length < 2) return 0;
+            const janela = Math.max(1000, Date.now() - marcas[0]);
+            return marcas.length / (janela / 1000);
+        }
+
+        function desenharSparkline(canvas, serie) {
+            if (!canvas || !serie || serie.length < 2) return;
+            const dpr = window.devicePixelRatio || 1;
+            const largura = canvas.clientWidth || 120;
+            const altura = canvas.clientHeight || 24;
+            if (canvas.width !== Math.round(largura * dpr) || canvas.height !== Math.round(altura * dpr)) {
+                canvas.width = Math.round(largura * dpr);
+                canvas.height = Math.round(altura * dpr);
+            }
+            const ctx = canvas.getContext("2d");
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, largura, altura);
+            const min = Math.min(...serie);
+            const max = Math.max(...serie);
+            const faixa = (max - min) || Math.abs(max) * 1e-4 || 1;
+            const passo = largura / Math.max(1, serie.length - 1);
+            const y = (p) => altura - 2 - ((p - min) / faixa) * (altura - 4);
+            const subiu = serie[serie.length - 1] >= serie[0];
+            ctx.beginPath();
+            serie.forEach((p, i) => i ? ctx.lineTo(i * passo, y(p)) : ctx.moveTo(0, y(p)));
+            ctx.strokeStyle = subiu ? "#00c805" : "#ff3b30";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+        }
+
+        function atualizarFrescor() {
+            const agora = Date.now();
+            ORDEM_ATIVOS.forEach((ativo) => {
+                const card = document.getElementById(`card-${ativo}`);
+                if (!card) return;
+                const campo = (nome) => card.querySelector(`[data-campo="${nome}"]`);
+                const recebido = recebidoEm[ativo];
+                const elFrescor = campo("frescor");
+                const semSinal = recebido ? (agora - recebido) > LIMITE_SEM_SINAL_MS : false;
+                card.classList.toggle("opacity-50", semSinal);
+                if (elFrescor && recebido) {
+                    const idadeS = (agora - recebido) / 1000;
+                    elFrescor.innerText = semSinal ? `SEM SINAL há ${idadeS.toFixed(0)} s` : `há ${idadeS.toFixed(1)} s`;
+                    elFrescor.className = semSinal ? "text-[11px] font-mono text-[#ff3b30] font-bold" : "text-[11px] font-mono text-[#9aa0a6]";
+                }
+                const elTaxa = campo("taxa");
+                if (elTaxa) elTaxa.innerText = `${taxaDeTicks(ativo).toFixed(1).replace(".", ",")} ticks/s`;
+                const elLatencia = campo("latencia");
+                if (elLatencia && ultimoTsEa[ativo]) {
+                    const atraso = Math.max(0, agora - ultimoTsEa[ativo]);
+                    elLatencia.innerText = `latência ${atraso} ms`;
+                }
+            });
+        }
+
+        function conectarWebSocket() {
+            socket = new WebSocket(WS_URL);
+            socket.onopen = () => {
+                document.getElementById("ws-indicator") && (document.getElementById("ws-indicator").className = "w-3 h-3 rounded-full bg-[#00c805]");
+                const wsStatus = document.getElementById("ws-status");
+                if (wsStatus) wsStatus.innerText = "Conectado (Ao Vivo)";
+                adicionarLog("SISTEMA", "WebSocket conectado ao FastAPI.");
+                carregarStatusInicial();
+            };
+            socket.onmessage = (event) => {
+                let dados;
+                try { dados = JSON.parse(event.data); } catch (e) { adicionarLog("RAW", event.data); return; }
+                if (dados.tipo === "snapshot") { aplicarSnapshot(dados); return; }
+                if (dados.tipo === "ia") { renderizarIA(dados.ia || {}, true); return; }
+                if (dados.tipo === "executor") { renderizarExecutor(dados.executor); return; }
+                atualizarInterface(dados);
+            };
+            socket.onclose = () => {
+                const wsStatus = document.getElementById("ws-status");
+                if (wsStatus) wsStatus.innerText = "Reconectando...";
+                setTimeout(conectarWebSocket, 3000);
+            };
+        }
+
+        function aplicarSnapshot(snapshot) {
+            const telemetria = snapshot.telemetria || {};
+            Object.keys(telemetria).forEach((ativo) => {
+                const dados = telemetria[ativo];
+                if (!dados || !dados.ativo) return;
+                estado[ativo] = dados;
+                registrarAmostra(ativo, dados, true);
+                renderizarCard(ativo, dados);
+            });
+            if (snapshot.ia) renderizarIA(snapshot.ia, true);
+            renderizarExecutor(snapshot.executor);
+            atualizarFrescor();
+            renderizarSidebar();
+            desenharGraficoPrincipal();
+            atualizarMetricas();
+            adicionarLog("SISTEMA", `snapshot: ${Object.keys(telemetria).join(", ") || "sem telemetria"}` + (snapshot.ia ? ` • IA ${snapshot.ia.regime || "?"}` : " • IA vazia"));
+        }
+
+        function atualizarInterface(dados) {
+            const ativo = dados.ativo || "DESCONHECIDO";
+            estado[ativo] = dados;
+            registrarAmostra(ativo, dados);
+            renderizarCard(ativo, dados);
+            renderizarIA(dados, false);
+            renderizarSidebar();
+            if (ativo === ativoSelecionado) { desenharGraficoPrincipal(); atualizarMetricas(); atualizarHeaderYahoo(); }
+            const absorcao = dados.absorcao ? ` absorcao=${dados.absorcao.lado}` : "";
+            adicionarLog(ativo, `last=${formatarPreco(dados.last)} delta=${formatarNumero(dados.delta)} imb=${formatarNumero(dados.imbalance, 2)} ticks=${dados.janela_ticks ?? dados.ticks}${absorcao} pode_operar=${dados.pode_operar}`);
+        }
+
+        function renderizarIA(dados, deIa = false) {
+            if (dados.regime) {
+                const regime = document.getElementById("ia-regime");
+                regime.innerText = dados.regime;
+                regime.className = "text-2xl font-extrabold mb-2 " + (dados.regime === "TENDENCIA_ALTA" ? "text-[#00c805]" : dados.regime === "TENDENCIA_BAIXA" ? "text-[#ff3b30]" : dados.regime === "BLOQUEADO" ? "text-red-500" : "text-amber-400");
+            }
+            if (typeof dados.multiplicador_mao === "number") document.getElementById("ia-multiplicador").innerText = `Mão: ${dados.multiplicador_mao.toFixed(1)}x`;
+            if (dados.motivo) document.getElementById("ia-motivo").innerText = dados.motivo;
+            if (deIa) {
+                iaAtualizadaEm = dados.ts || new Date().toISOString();
+                const el = document.getElementById("ia-atualizacao");
+                const idadeMin = (Date.now() - Date.parse(iaAtualizadaEm)) / 60000;
+                el.innerText = isNaN(idadeMin) ? horaDe(iaAtualizadaEm) : `${horaDe(iaAtualizadaEm)} • há ${idadeMin.toFixed(0)} min`;
+                el.className = `text-xs ${idadeMin > 15 ? "text-[#ff3b30]" : "text-[#9aa0a6]"}`;
+            }
+        }
+
+        function renderizarExecutor(executor) {
+            const el = (id) => document.getElementById(id);
+            const status = el("exec-status");
+            if (!executor) {
+                ["entradas","acertos","erros","expirados","taxa","pnl"].forEach((campo) => { const alvo = el(`exec-${campo}`); if (alvo) alvo.innerText = "--"; });
+                el("exec-atualizacao").innerText = "--:--:--";
+                status.innerText = "SEM DADOS";
+                status.className = "text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300";
+                el("exec-detalhe").innerText = "Sem leitura em b3:executor:simulado. Suba o executor simulado para começar a medir.";
+                return;
+            }
+            el("exec-entradas").innerText = formatarNumero(executor.entradas || 0);
+            el("exec-acertos").innerText = formatarNumero(executor.acertos || 0);
+            el("exec-erros").innerText = formatarNumero(executor.erros || 0);
+            el("exec-expirados").innerText = formatarNumero(executor.expirados || 0);
+            const taxa = Number(executor.taxa_acerto_pct) || 0;
+            const elTaxa = el("exec-taxa");
+            elTaxa.innerText = `${taxa.toFixed(1).replace(".", ",")}%`;
+            elTaxa.className = `text-2xl font-mono font-bold ${taxa >= 50 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
+            const pnl = Number(executor.pnl_bps_total) || 0;
+            const elPnl = el("exec-pnl");
+            elPnl.innerText = `${pnl > 0 ? "+" : ""}${formatarNumero(pnl, 1)}`;
+            elPnl.className = `text-2xl font-mono font-bold ${pnl > 0 ? "text-[#00c805]" : pnl < 0 ? "text-[#ff3b30]" : "text-white"}`;
+            const abertas = Number(executor.abertas) || 0;
+            const encerradas = (executor.acertos || 0) + (executor.erros || 0) + (executor.expirados || 0);
+            status.innerText = abertas > 0 ? `EM POSIÇÃO (${abertas})` : "MONITORANDO";
+            status.className = abertas > 0 ? "text-xs font-bold px-2 py-1 rounded bg-amber-500/20 text-amber-300" : "text-xs font-bold px-2 py-1 rounded bg-[#00c805]/20 text-[#00c805]";
+            el("exec-atualizacao").innerText = horaDe(executor.atualizado_em);
+            el("exec-detalhe").innerText = `${encerradas} encerradas (ordens enviadas ao MT5) • pnl médio ${formatarNumero(Number(executor.pnl_bps_medio) || 0, 1)} bps • abertas ${abertas}`;
+        }
+
+        function criarCard(ativo) {
+            const secao = document.createElement("section");
+            secao.id = `card-${ativo}`;
+            secao.className = "yf-card p-5";
+            secao.innerHTML = `
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Camadas 2 &amp; 4 • Microestrutura</h2>
+                    <div class="flex items-center gap-2">
+                        <span data-campo="status-operacao" class="text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300">--</span>
+                        <span class="text-xs font-mono font-bold bg-[#2a2a2a] px-2 py-1 rounded text-[#00c805]">${ativo}</span>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-4 mb-4">
+                    <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]">
+                        <span class="text-xs text-[#9aa0a6] block">Último Preço</span>
+                        <span data-campo="preco" class="text-xl font-mono font-bold text-white">--</span>
+                        <span data-campo="spread" class="text-[11px] text-[#9aa0a6] block font-mono">bid -- / ask --</span>
+                    </div>
+                    <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]">
+                        <span class="text-xs text-[#9aa0a6] block">Delta de Agressão</span>
+                        <span data-campo="delta" class="text-xl font-mono font-bold text-slate-200">0</span>
+                        <span data-campo="agressao" class="text-[11px] text-[#9aa0a6] block font-mono">C 0 / V 0</span>
+                    </div>
+                </div>
+                <div class="mb-4">
+                    <div class="flex justify-between text-xs mb-1">
+                        <span class="text-[#00c805] font-medium">Compra (Bid)</span>
+                        <span data-campo="imbalance" class="font-mono text-slate-300">Imbalance: 0.00</span>
+                        <span class="text-[#ff3b30] font-medium">Venda (Ask)</span>
+                    </div>
+                    <div class="w-full h-3 bg-[#ff3b30]/40 rounded-full overflow-hidden flex">
+                        <div data-campo="barra" class="bg-[#00c805] h-full transition-all duration-150" style="width: 50%"></div>
+                    </div>
+                </div>
+                <div class="mb-4">
+                    <div class="flex justify-between items-center text-[11px] font-mono mb-1">
+                        <span data-campo="taxa" class="text-[#9aa0a6]">0,0 ticks/s</span>
+                        <span data-campo="latencia" class="text-[#9aa0a6]">latência --</span>
+                        <span data-campo="frescor" class="text-[#9aa0a6]">sem dados</span>
+                    </div>
+                    <canvas data-campo="spark" class="w-full h-12 rounded bg-[#121212]/60 border border-[#2a2a2a] block"></canvas>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div class="bg-[#121212]/60 p-2.5 rounded-lg border border-[#2a2a2a]">
+                        <span class="text-xs text-[#9aa0a6] block">Detector Absorção</span>
+                        <span data-campo="absorcao" class="text-xs font-bold px-2 py-0.5 rounded bg-[#2a2a2a] text-slate-300">AGUARDAR</span>
+                    </div>
+                    <div class="bg-[#121212]/60 p-2.5 rounded-lg border border-[#2a2a2a]">
+                        <span class="text-xs text-[#9aa0a6] block">Janela / Amplitude</span>
+                        <span data-campo="janela" class="text-xs font-mono text-slate-300">0 ticks • 0.0 bps</span>
+                    </div>
+                </div>
+            `;
+            return secao;
+        }
+
+        function renderizarCard(ativo, dados) {
+            const container = document.getElementById("cards-micro");
+            let card = document.getElementById(`card-${ativo}`);
+            if (!card) {
+                if (container.children.length === 1 && !container.children[0].id.startsWith("card-")) container.innerHTML = "";
+                card = criarCard(ativo);
+                container.appendChild(card);
+            }
+            const campo = (nome) => card.querySelector(`[data-campo="${nome}"]`);
+            campo("preco").innerText = formatarPreco(dados.last);
+            campo("spread").innerText = `bid ${formatarPreco(dados.bid)} / ask ${formatarPreco(dados.ask)}`;
+            const delta = Number(dados.delta) || 0;
+            const elDelta = campo("delta");
+            elDelta.innerText = delta > 0 ? `+${formatarNumero(delta)}` : formatarNumero(delta);
+            elDelta.className = `text-xl font-mono font-bold ${delta >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
+            campo("agressao").innerText = `C ${formatarNumero(dados.agressao_compra || 0)} / V ${formatarNumero(dados.agressao_venda || 0)}`;
+            const imbalance = Number(dados.imbalance) || 0;
+            campo("imbalance").innerText = `Imbalance: ${imbalance.toFixed(2)}`;
+            campo("barra").style.width = `${Math.max(0, Math.min(100, (imbalance + 1) / 2 * 100))}%`;
+            const absorcao = dados.absorcao;
+            const elAbsorcao = campo("absorcao");
+            if (absorcao) {
+                elAbsorcao.innerText = absorcao.lado === "COMPRA" ? "ABSORÇÃO COMPRA" : "EXAUSTÃO VENDA";
+                elAbsorcao.className = `text-xs font-bold px-2 py-0.5 rounded ${absorcao.lado === "COMPRA" ? "bg-[#00c805]/20 text-[#00c805]" : "bg-[#ff3b30]/20 text-[#ff3b30]"}`;
+            } else {
+                elAbsorcao.innerText = "SEM SINAL";
+                elAbsorcao.className = "text-xs font-bold px-2 py-0.5 rounded bg-[#2a2a2a] text-slate-300";
+            }
+            campo("janela").innerText = `${dados.janela_ticks ?? dados.ticks ?? 0} ticks • ${formatarNumero(dados.amplitude_bps || 0, 1)} bps`;
+            desenharSparkline(card.querySelector('[data-campo="spark"]'), (historico[ativo] || {}).precos || []);
+            const elStatus = campo("status-operacao");
+            const liberado = dados.pode_operar === true;
+            elStatus.innerText = liberado ? "OPERANDO" : (dados.bloqueado_por_comando ? "BLOQUEADO" : "MONITORANDO");
+            elStatus.className = `text-xs font-bold px-2 py-1 rounded ${liberado ? "bg-[#00c805]/20 text-[#00c805]" : "bg-[#2a2a2a] text-slate-300"}`;
+        }
+
+        // ---------- Sidebar Yahoo ----------
+        function renderizarSidebar() {
+            const lista = document.getElementById("yf-lista");
+            if (!lista) return;
+            const ativos = ATIVOS_CONHECIDOS.slice();
+            lista.innerHTML = "";
+            ativos.forEach((ativo) => {
+                const d = estado[ativo];
+                const preco = d ? Number(d.last) : NaN;
+                const serie = (historico[ativo] || {}).precos || [];
+                const primeiro = serie.length ? serie[0] : preco;
+                const variacao = (isFinite(preco) && isFinite(primeiro) && primeiro) ? (preco - primeiro) : 0;
+                const negativo = variacao < 0;
+                const item = document.createElement("div");
+                item.className = "yf-sidebar-item flex items-center gap-2 px-2 py-2 rounded-lg cursor-pointer " + (ativo === ativoSelecionado ? "selected" : "");
+                item.onclick = () => selecionarAtivo(ativo);
+                item.innerHTML = `
+                    <div class="flex-1 min-w-0">
+                        <div class="text-sm font-bold text-white truncate">${ativo}</div>
+                        <div class="text-[11px] text-[#9aa0a6] truncate">${d ? (d.ativo || ativo) : "--"}</div>
+                    </div>
+                    <canvas data-spark="${ativo}" class="w-16 h-8"></canvas>
+                    <div class="text-right">
+                        <div class="text-sm font-semibold text-white">${isFinite(preco) ? formatarPreco(preco) : "--"}</div>
+                        <div class="text-[11px] font-bold px-2 py-0.5 rounded-full ${negativo ? "yf-pill-red" : "yf-pill-green"}">${negativo ? "" : "+"}${formatarNumero(variacao, 2)}</div>
+                    </div>
+                `;
+                lista.appendChild(item);
+                desenharSparkline(item.querySelector(`canvas[data-spark="${ativo}"]`), serie);
+            });
+        }
+
+        function abrirSidebar() {
+            const sb = document.getElementById("yf-sidebar");
+            const bd = document.getElementById("yf-backdrop");
+            if (sb) sb.classList.add("open");
+            if (bd) bd.classList.add("open");
+        }
+        function fecharSidebar() {
+            const sb = document.getElementById("yf-sidebar");
+            const bd = document.getElementById("yf-backdrop");
+            if (sb) sb.classList.remove("open");
+            if (bd) bd.classList.remove("open");
+        }
+        function selecionarAtivo(ativo) {
+            ativoSelecionado = ativo;
+            viewXStart = 0; viewXCount = null; zoomY = 1; panY = 0;
+            const d = estado[ativo];
+            renderizarSidebar();
+            atualizarHeaderYahoo();
+            desenharGraficoPrincipal();
+            atualizarMetricas();
+            fecharSidebar();
+        }
+
+        function atualizarHeaderYahoo() {
+            const d = estado[ativoSelecionado];
+            document.getElementById("yf-ticker").innerText = ativoSelecionado;
+            document.getElementById("yf-nome").innerText = d ? (d.ativo || ativoSelecionado) : "--";
+            document.getElementById("yf-exchange").innerText = d ? `${d.ativo || ativoSelecionado} · ${casasDecimais(d.last || 0) >= 4 ? "FX" : "INDEX"}` : "--";
+            const preco = d ? Number(d.last) : NaN;
+            document.getElementById("yf-preco").innerText = isFinite(preco) ? formatarPreco(preco) : "--";
+            const serie = (historico[ativoSelecionado] || {}).precos || [];
+            const primeiro = serie.length ? serie[0] : preco;
+            const variacao = (isFinite(preco) && isFinite(primeiro) && primeiro) ? (preco - primeiro) : 0;
+            const elVar = document.getElementById("yf-variacao");
+            elVar.innerText = `${variacao > 0 ? "+" : ""}${formatarNumero(variacao, 2)}`;
+            elVar.className = `text-lg font-semibold ${variacao >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
+            document.getElementById("yf-fechamento").innerText = isFinite(preco) ? `No Fechamento ${formatarPreco(preco)}` : "No Fechamento";
+            document.getElementById("yf-aposcierre").innerText = d && d.ask ? `Após o Fechamento ${formatarPreco(Number(d.ask))}` : "Após o Fechamento";
+        }
+
+        // ---------- Timeframes ----------
+        function renderizarTimeframes() {
+            const box = document.getElementById("yf-timeframes");
+            if (!box) return;
+            box.innerHTML = "";
+            TIMEFRAMES.forEach((tf) => {
+                const btn = document.createElement("button");
+                btn.innerText = tf;
+                btn.className = "yf-tab px-3 py-1 text-xs font-semibold cursor-pointer " + (tf === timeframeSelecionado ? "active" : "");
+                btn.onclick = () => { timeframeSelecionado = tf; viewXStart = 0; viewXCount = null; zoomY = 1; panY = 0; renderizarTimeframes(); desenharGraficoPrincipal(); };
+                box.appendChild(btn);
+            });
+        }
+
+        function renderizarTiposGrafico() {
+            const box = document.getElementById("yf-tipos-grafico");
+            if (!box) return;
+            box.innerHTML = "";
+            const rotulos = { linha: "Linha", candle: "Candle", renko: "Renko" };
+            TIPOS_GRAFICO.forEach((tipo) => {
+                const btn = document.createElement("button");
+                btn.innerText = rotulos[tipo] || tipo;
+                btn.className = "yf-tab px-3 py-1 text-xs font-semibold cursor-pointer " + (tipo === tipoGraficoSelecionado ? "active" : "");
+                btn.onclick = () => { tipoGraficoSelecionado = tipo; renderizarTiposGrafico(); desenharGraficoPrincipal(); };
+                box.appendChild(btn);
+            });
+        }
+
+        // ---------- Main chart ----------
+        const FATOR_TF = {"1m":20,"5m":40,"15m":60,"1h":80,"4h":100,"1D":120,"1S":120,"1M":120,"3M":120,"6M":120,"YTD":120,"1A":120,"2A":120,"5A":120,"10A":120,"TUDO":120};
+        function baseCountTf() { return FATOR_TF[timeframeSelecionado] || 120; }
+        function zoomX(fator) {
+            const len = (historico[ativoSelecionado] || {}).precos?.length || 0;
+            if (!len) return;
+            if (viewXCount === null) viewXCount = Math.min(baseCountTf(), len);
+            viewXCount = Math.max(2, Math.min(len, viewXCount));
+            const novo = Math.max(2, Math.min(len, Math.round(viewXCount / fator)));
+            const fim = viewXStart + viewXCount;
+            viewXCount = novo;
+            viewXStart = Math.max(0, Math.min(Math.max(0, len - viewXCount), fim - viewXCount));
+            desenharGraficoPrincipal();
+        }
+        function panX(frac) {
+            const len = (historico[ativoSelecionado] || {}).precos?.length || 0;
+            if (!len) return;
+            if (viewXCount === null) viewXCount = Math.min(baseCountTf(), len);
+            viewXCount = Math.max(2, Math.min(len, viewXCount));
+            const passo = Math.max(1, Math.round(viewXCount * frac));
+            const maxStart = Math.max(0, len - viewXCount);
+            viewXStart = Math.max(0, Math.min(maxStart, viewXStart + passo));
+            desenharGraficoPrincipal();
+        }
+        function zoomYFn(fator) { zoomY = Math.max(0.3, Math.min(8, zoomY * fator)); panY = Math.max(-2, Math.min(2, panY)); desenharGraficoPrincipal(); }
+        function panYFn(dir) { panY = Math.max(-2, Math.min(2, panY + dir * 0.25)); desenharGraficoPrincipal(); }
+        function resetView() { viewXStart = 0; viewXCount = null; zoomY = 1; panY = 0; desenharGraficoPrincipal(); }
+        function aplicarEscalaY(minD, maxD) {
+            const centro = (minD + maxD) / 2;
+            const faixa = (maxD - minD) || Math.abs(maxD) * 1e-4 || 1;
+            const faixaZoom = Math.max(faixa * 1e-6, faixa / zoomY);
+            // clamp panY para evitar deslocamento excessivo / inversao
+            const panClamped = Math.max(-2, Math.min(2, panY));
+            panY = panClamped;
+            const desloc = faixa * panClamped;
+            let min = centro - faixaZoom / 2 + desloc;
+            let max = centro + faixaZoom / 2 + desloc;
+            if (!isFinite(min) || !isFinite(max) || max - min < 1e-9) {
+                min = centro - 1; max = centro + 1;
+            }
+            if (min > max) { const t = min; min = max; max = t; }
+            return { min, max };
+        }
+
+        function desenharGraficoPrincipal() {
+            const canvas = document.getElementById("yf-chart");
+            if (!canvas) return;
+            const dpr = window.devicePixelRatio || 1;
+            const largura = canvas.clientWidth || 800;
+            const altura = canvas.clientHeight || 360;
+            if (canvas.width !== Math.round(largura * dpr) || canvas.height !== Math.round(altura * dpr)) {
+                canvas.width = Math.round(largura * dpr);
+                canvas.height = Math.round(altura * dpr);
+            }
+            const ctx = canvas.getContext("2d");
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, largura, altura);
+
+            const serieCompleta = (historico[ativoSelecionado] || {}).precos || [];
+            const base = baseCountTf();
+            if (viewXCount === null) viewXCount = Math.min(base, serieCompleta.length || base);
+            if (serieCompleta.length) {
+                viewXCount = Math.max(2, Math.min(serieCompleta.length, viewXCount || base));
+                const maxStart = Math.max(0, serieCompleta.length - viewXCount);
+                viewXStart = Math.max(0, Math.min(maxStart, viewXStart || 0));
+            } else {
+                viewXStart = 0;
+                viewXCount = base;
+            }
+            const serie = serieCompleta.length ? serieCompleta.slice(viewXStart, viewXStart + viewXCount) : [];
+            if (serie.length < 2) {
+                ctx.fillStyle = "#9aa0a6";
+                ctx.font = "12px sans-serif";
+                ctx.fillText("Sem dados suficientes para o gráfico", 20, altura / 2);
+                const info = document.getElementById("view-info");
+                if (info) info.innerText = `${serie.length} pts`;
+                return;
+            }
+
+            const margemEsq = 50, margemDir = 10, margemTop = 10, margemBot = 40;
+            const areaW = largura - margemEsq - margemDir;
+            const areaH = altura - margemTop - margemBot;
+
+            // grid + eixos desenhados por tipo; base min/max da serie
+            let minD = Math.min(...serie), maxD = Math.max(...serie);
+            let escala = aplicarEscalaY(minD, maxD);
+            let min = escala.min, max = escala.max;
+            const faixa = (max - min) || Math.abs(max) * 1e-4 || 1;
+            const passo = areaW / Math.max(1, serie.length - 1);
+            const x = (i) => margemEsq + i * passo;
+            const y = (p) => margemTop + areaH - ((p - min) / faixa) * areaH;
+
+            // grid horizontal
+            ctx.strokeStyle = "#2a2a2a";
+            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = 1;
+            for (let i = 0; i <= 4; i++) {
+                const yy = margemTop + (areaH / 4) * i;
+                ctx.beginPath();
+                ctx.moveTo(margemEsq, yy);
+                ctx.lineTo(largura - margemDir, yy);
+                ctx.stroke();
+                const valor = max - (faixa / 4) * i;
+                ctx.fillStyle = "#9aa0a6";
+                ctx.font = "10px monospace";
+                ctx.fillText(formatarPreco(valor), 4, yy + 3);
+            }
+            ctx.setLineDash([]);
+
+            // volume bars
+            const volH = areaH * 0.18;
+            ctx.fillStyle = "rgba(154,160,166,0.25)";
+            for (let i = 1; i < serie.length; i++) {
+                const amp = Math.abs(serie[i] - serie[i-1]);
+                const h = Math.min(volH, (amp / faixa) * volH * 6);
+                ctx.fillRect(x(i) - passo * 0.3, altura - margemBot - h, passo * 0.6, h);
+            }
+
+            let tipoEfetivo = tipoGraficoSelecionado;
+            // candle
+            if (tipoEfetivo === "candle") {
+                const porVela = 5;
+                const numVelas = Math.floor(serie.length / porVela);
+                const velas = [];
+                for (let i = 0; i < numVelas; i++) {
+                    const fatia = serie.slice(i * porVela, (i + 1) * porVela);
+                    velas.push({ o: fatia[0], h: Math.max(...fatia), l: Math.min(...fatia), c: fatia[fatia.length - 1] });
+                }
+                if (velas.length >= 2) {
+                    const minV = Math.min(...velas.map((v) => v.l));
+                    const maxV = Math.max(...velas.map((v) => v.h));
+                    const e = aplicarEscalaY(minV, maxV);
+                    const minVV = e.min, maxVV = e.max, faixaV = (maxVV - minVV) || 1e-4;
+                    const passoV = areaW / Math.max(1, velas.length);
+                    const xV = (i) => margemEsq + (i + 0.5) * passoV;
+                    const yV = (p) => margemTop + areaH - ((p - minVV) / faixaV) * areaH;
+                    velas.forEach((v, i) => {
+                        const cor = v.c >= v.o ? "#00c805" : "#ff3b30";
+                        ctx.strokeStyle = cor;
+                        ctx.lineWidth = 1;
+                        ctx.beginPath();
+                        ctx.moveTo(xV(i), yV(v.h));
+                        ctx.lineTo(xV(i), yV(v.l));
+                        ctx.stroke();
+                        const top = yV(Math.max(v.o, v.c));
+                        const bot = yV(Math.min(v.o, v.c));
+                        const bodyH = Math.max(1, bot - top);
+                        const bodyW = Math.max(2, passoV * 0.6);
+                        ctx.fillStyle = cor;
+                        ctx.fillRect(xV(i) - bodyW / 2, top, bodyW, bodyH);
+                    });
+                } else {
+                    tipoEfetivo = "linha";
+                }
+            }
+
+            // renko
+            if (tipoEfetivo === "renko") {
+                const brickSize = brickSizeDoAtivo(ativoSelecionado);
+                let currentPrice = serie[0];
+                const bricks = [];
+                for (let i = 1; i < serie.length; i++) {
+                    const p = serie[i];
+                    let guard = 0;
+                    while (p - currentPrice >= brickSize && guard < 1000) {
+                        bricks.push({ dir: 1, open: currentPrice, close: currentPrice + brickSize });
+                        currentPrice += brickSize;
+                        guard++;
+                    }
+                    guard = 0;
+                    while (currentPrice - p >= brickSize && guard < 1000) {
+                        bricks.push({ dir: -1, open: currentPrice, close: currentPrice - brickSize });
+                        currentPrice -= brickSize;
+                        guard++;
+                    }
+                }
+                if (bricks.length >= 2) {
+                    // limita a quantidade de bricks ao que cabe com largura minima (4px)
+                    const maxBricks = Math.max(2, Math.floor(areaW / 4));
+                    const bricksVis = bricks.length > maxBricks ? bricks.slice(-maxBricks) : bricks;
+                    const allPrices = bricksVis.flatMap((b) => [b.open, b.close]);
+                    const minR = Math.min(...allPrices);
+                    const maxR = Math.max(...allPrices);
+                    const e = aplicarEscalaY(minR, maxR);
+                    const minRR = e.min, maxRR = e.max, faixaR = (maxRR - minRR) || 1e-4;
+                    const passoR = areaW / Math.max(1, bricksVis.length);
+                    const yR = (p) => margemTop + areaH - ((p - minRR) / faixaR) * areaH;
+                    // largura do brick: 80% do passo, no minimo 2px e no maximo 40px
+                    const brickW = Math.max(2, Math.min(40, passoR * 0.8));
+                    bricksVis.forEach((b, i) => {
+                        const x0 = margemEsq + i * passoR + (passoR - brickW) / 2;
+                        const yTop = yR(Math.max(b.open, b.close));
+                        const yBot = yR(Math.min(b.open, b.close));
+                        const h = Math.max(1, yBot - yTop);
+                        ctx.fillStyle = b.dir > 0 ? "#00c805" : "#ff3b30";
+                        ctx.fillRect(x0, yTop, brickW, h);
+                        ctx.strokeStyle = "rgba(0,0,0,0.35)";
+                        ctx.strokeRect(x0, yTop, brickW, h);
+                    });
+                } else {
+                    tipoEfetivo = "linha";
+                }
+            }
+
+            if (tipoEfetivo === "linha") {
+                const subiu = serie[serie.length - 1] >= serie[0];
+                ctx.beginPath();
+                serie.forEach((p, i) => i ? ctx.lineTo(x(i), y(p)) : ctx.moveTo(x(0), y(0)));
+                ctx.strokeStyle = subiu ? "#00c805" : "#ff3b30";
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            }
+
+            const labels = [0, Math.floor(serie.length/4), Math.floor(serie.length/2), Math.floor(3*serie.length/4), serie.length-1];
+            const eixo = document.getElementById("yf-xaxis");
+            if (eixo) {
+                eixo.innerHTML = labels.map((i) => `<span>${viewXStart + i}</span>`).join("");
+            }
+            const info = document.getElementById("view-info");
+            if (info) info.innerText = `${serie.length} pts (de ${serieCompleta.length}) · zoomY ${zoomY.toFixed(1)}x`;
+        }
+
+        function atualizarMetricas() {
+            const d = estado[ativoSelecionado];
+            const serie = (historico[ativoSelecionado] || {}).precos || [];
+            const set = (id, v) => { const e = document.getElementById(id); if (e) e.innerText = v; };
+            if (!serie.length) {
+                ["m-abertura","m-alta","m-baixa","m-vol","m-delta","m-imb","m-max52","m-min52","m-volmed","m-pl","m-cap","m-beta"].forEach((id) => set(id, "--"));
+                return;
+            }
+            set("m-abertura", formatarPreco(serie[0]));
+            set("m-alta", formatarPreco(Math.max(...serie)));
+            set("m-baixa", formatarPreco(Math.min(...serie)));
+            set("m-vol", formatarNumero(serie.length));
+            set("m-delta", d ? formatarNumero(Number(d.delta) || 0) : "--");
+            set("m-imb", d ? (Number(d.imbalance) || 0).toFixed(2) : "--");
+            set("m-max52", formatarPreco(Math.max(...serie)));
+            set("m-min52", formatarPreco(Math.min(...serie)));
+            set("m-volmed", d ? `${taxaDeTicks(ativoSelecionado).toFixed(1).replace(".", ",")} ticks/s` : "--");
+            set("m-pl", "--");
+            set("m-cap", "--");
+            set("m-beta", "--");
+        }
+
+        // ---------- Abas ----------
+        let abaAtual = "painel";
+        let abaOpsAtual = "TODAS";
+        let ultimasOperacoes = null;
+        const ABAS = ["painel", "operacoes", "eficiencia"];
+        function mostrarAba(aba) {
+            abaAtual = aba;
+            ABAS.forEach((nome) => {
+                const view = document.getElementById(`view-${nome}`);
+                if (view) view.classList.toggle("hidden", aba !== nome);
+                const btn = document.getElementById(`tab-${nome}`);
+                if (btn) {
+                    btn.className = aba === nome
+                        ? "px-4 py-2 rounded-lg text-sm font-semibold bg-white text-black cursor-pointer"
+                        : "px-4 py-2 rounded-lg text-sm font-semibold bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer";
+                }
+            });
+            if (aba === "operacoes") carregarOperacoes();
+            if (aba === "eficiencia") carregarEficiencia();
+        }
+        function mostrarAbaOps(filtro) {
+            abaOpsAtual = filtro || "TODAS";
+            renderizarFiltrosOps();
+            carregarOperacoes();
+        }
+        function renderizarFiltrosOps() {
+            const caixa = document.getElementById("ops-filtros");
+            if (!caixa) return;
+            const decisoes = (ultimasOperacoes && ultimasOperacoes.decisoes) || [];
+            const comDados = decisoes.map((d) => String(d.ativo || "").toUpperCase()).filter(Boolean);
+            const ativos = ATIVOS_CONHECIDOS.concat(comDados.filter((a) => !ATIVOS_CONHECIDOS.includes(a)));
+            if (abaOpsAtual !== "TODAS" && !ativos.includes(abaOpsAtual)) ativos.push(abaOpsAtual);
+            const criar = (rotulo, chave) => {
+                const btn = document.createElement("button");
+                btn.id = `ops-tab-${chave}`;
+                btn.innerText = rotulo;
+                btn.onclick = () => mostrarAbaOps(chave);
+                btn.className = chave === abaOpsAtual
+                    ? "px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#00c805] text-black cursor-pointer"
+                    : "px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer";
+                return btn;
+            };
+            caixa.innerHTML = "";
+            caixa.appendChild(criar("Todas", "TODAS"));
+            ativos.forEach((ativo) => caixa.appendChild(criar(ativo, ativo)));
+        }
+        async function carregarOperacoes() {
+            const status = document.getElementById("ops-status");
+            try {
+                const filtro = abaOpsAtual !== "TODAS" ? `&ativo=${encodeURIComponent(abaOpsAtual)}` : "";
+                const resposta = await fetch(`${API_URL}/api/operacoes?limit=100${filtro}`);
+                if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+                const dados = await resposta.json();
+                ultimasOperacoes = dados;
+                renderizarFiltrosOps();
+                renderizarOperacoes(dados);
+            } catch (erro) {
+                if (status) { status.innerText = "ERRO"; status.className = "text-xs font-bold px-2 py-1 rounded bg-[#ff3b30]/20 text-[#ff3b30]"; }
+                adicionarLog("API", `falha ao ler /api/operacoes: ${erro.message}`);
+            }
+        }
+        function renderizarOperacoes(dados) {
+            const tbody = document.getElementById("ops-tabela");
+            let decisoes = (dados.decisoes || []).slice().reverse();
+            if (abaOpsAtual !== "TODAS") decisoes = decisoes.filter((d) => (d.ativo || "").toUpperCase() === abaOpsAtual);
+            if (!tbody) return;
+            const status = document.getElementById("ops-status");
+            if (status) { status.innerText = `${decisoes.length} decisões${abaOpsAtual !== "TODAS" ? " • " + abaOpsAtual : ""}`; status.className = "text-xs font-bold px-2 py-1 rounded bg-[#00c805]/20 text-[#00c805]"; }
+            if (!decisoes.length) {
+                tbody.innerHTML = "<tr><td colspan='8' class='py-4 text-center text-[#9aa0a6]'>Sem decisões registradas para este ativo.</td></tr>";
+            } else {
+                tbody.innerHTML = decisoes.map((d) => {
+                    const hora = horaDe(d.ts);
+                    const lado = d.lado || "--";
+                    const decisao = d.decisao || "--";
+                    const resultado = d.resultado || "--";
+                    const pnl = (typeof d.pnl_bps === "number") ? d.pnl_bps : null;
+                    const pnlTxt = pnl === null ? "--" : `${pnl > 0 ? "+" : ""}${formatarNumero(pnl, 1)}`;
+                    const pnlCls = pnl === null ? "text-slate-300" : (pnl > 0 ? "text-[#00c805]" : pnl < 0 ? "text-[#ff3b30]" : "text-slate-300");
+                    return `<tr class="border-b border-[#2a2a2a]/60">
+                        <td class="py-2 pr-3">${hora}</td>
+                        <td class="py-2 pr-3">${d.ativo || "--"}</td>
+                        <td class="py-2 pr-3">${lado}</td>
+                        <td class="py-2 pr-3">${decisao}</td>
+                        <td class="py-2 pr-3">${resultado}</td>
+                        <td class="py-2 pr-3 text-right ${pnlCls}">${pnlTxt}</td>
+                        <td class="py-2 pr-3 text-right">${formatarPreco(d.preco_entrada)}</td>
+                        <td class="py-2 text-right">${formatarPreco(d.preco_saida)}</td>
+                    </tr>`;
+                }).join("");
+            }
+        }
+
+        async function carregarEficiencia() {
+            const status = document.getElementById("efi-status");
+            try {
+                const resposta = await fetch(`${API_URL}/api/operacoes?limit=500`);
+                if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+                const dados = await resposta.json();
+                ultimasOperacoes = dados;
+                renderizarFiltrosOps();
+                renderizarEficiencia(dados);
+            } catch (erro) {
+                if (status) { status.innerText = "ERRO"; status.className = "text-xs font-bold px-2 py-1 rounded bg-[#ff3b30]/20 text-[#ff3b30]"; }
+                adicionarLog("API", `falha ao ler /api/operacoes: ${erro.message}`);
+            }
+        }
+        function renderizarEficiencia(dados) {
+            const tbody = document.getElementById("efi-tabela");
+            const decisoes = (dados.decisoes || []);
+            // agrupar por ativo
+            const porAtivo = {};
+            decisoes.forEach((d) => {
+                const a = (d.ativo || "DESCONHECIDO").toUpperCase();
+                if (!porAtivo[a]) porAtivo[a] = { entradas: 0, acertos: 0, erros: 0, expirados: 0, pnl: 0, ultimoPreco: null, ultimaDecisao: null, ultimoTs: null };
+                const g = porAtivo[a];
+                g.entradas++;
+                if (d.resultado === "ACERTO") g.acertos++;
+                else if (d.resultado === "ERRO") g.erros++;
+                else if (d.resultado === "EXPIRADO") g.expirados++;
+                if (typeof d.pnl_bps === "number") g.pnl += d.pnl_bps;
+                if (d.ts && (!g.ultimoTs || d.ts > g.ultimoTs)) { g.ultimoTs = d.ts; g.ultimaDecisao = d.decisao; g.ultimoPreco = d.preco_saida || d.preco_entrada; }
+            });
+            const ativos = Object.keys(porAtivo).sort();
+            if (tbody) {
+                if (!ativos.length) {
+                    tbody.innerHTML = "<tr><td colspan='10' class='py-4 text-center text-[#9aa0a6]'>Sem dados.</td></tr>";
+                } else {
+                    tbody.innerHTML = ativos.map((a) => {
+                        const g = porAtivo[a];
+                        const taxa = (g.acertos + g.erros) > 0 ? (g.acertos / (g.acertos + g.erros) * 100) : 0;
+                        return `<tr class="border-b border-[#2a2a2a]/60">
+                            <td class="py-2 pr-3">${a}</td>
+                            <td class="py-2 pr-3 text-right">${g.entradas}</td>
+                            <td class="py-2 pr-3 text-right text-[#00c805]">${g.acertos}</td>
+                            <td class="py-2 pr-3 text-right text-[#ff3b30]">${g.erros}</td>
+                            <td class="py-2 pr-3 text-right">${g.expirados}</td>
+                            <td class="py-2 pr-3 text-right">${taxa.toFixed(1).replace(".", ",")}%</td>
+                            <td class="py-2 pr-3 text-right">${formatarNumero(g.pnl, 1)}</td>
+                            <td class="py-2 pr-3 text-right">${formatarNumero(g.entradas ? g.pnl / g.entradas : 0, 1)}</td>
+                            <td class="py-2 pr-3 text-right">${formatarPreco(g.ultimoPreco)}</td>
+                            <td class="py-2 text-right">${g.ultimaDecisao || "--"}</td>
+                        </tr>`;
+                    }).join("");
+                }
+            }
+            // totais
+            const totais = ativos.reduce((acc, a) => {
+                const g = porAtivo[a];
+                acc.entradas += g.entradas; acc.encerradas += g.acertos + g.erros + g.expirados; acc.acertos += g.acertos; acc.erros += g.erros; acc.pnl += g.pnl;
+                return acc;
+            }, { entradas: 0, encerradas: 0, acertos: 0, erros: 0, pnl: 0 });
+            const el = (id) => document.getElementById(id);
+            if (el("efi-entradas")) el("efi-entradas").innerText = formatarNumero(totais.entradas);
+            if (el("efi-encerradas")) el("efi-encerradas").innerText = formatarNumero(totais.encerradas);
+            if (el("efi-acertos")) el("efi-acertos").innerText = `${totais.acertos} / ${totais.erros}`;
+            const taxaTot = (totais.acertos + totais.erros) > 0 ? (totais.acertos / (totais.acertos + totais.erros) * 100) : 0;
+            if (el("efi-taxa")) el("efi-taxa").innerText = `${taxaTot.toFixed(1).replace(".", ",")}%`;
+            if (el("efi-pnl")) el("efi-pnl").innerText = formatarNumero(totais.pnl, 1);
+            if (el("efi-melhor")) el("efi-melhor").innerText = ativos.length ? ativos[0] : "--";
+            const status = document.getElementById("efi-status");
+            if (status) { status.innerText = `${ativos.length} ativos`; status.className = "text-xs font-bold px-2 py-1 rounded bg-[#00c805]/20 text-[#00c805]"; }
+        }
+
+        async function carregarStatusInicial() {
+            try {
+                const resposta = await fetch(`${API_URL}/api/status`);
+                if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+                const dados = await resposta.json();
+                const config = dados.configuracao_risco;
+                adicionarLog("API", `status=${dados.status} redis=${dados.redis}`);
+                if (config) preencherFormulario(config);
+            } catch (erro) {
+                adicionarLog("API", `falha ao ler /api/status: ${erro.message}`);
+            }
+        }
+        function preencherFormulario(config) {
+            document.getElementById("cfg-capital").value = config.capital_total ?? 5000;
+            document.getElementById("cfg-risco").value = config.risco_por_operacao_pct ?? 0.5;
+            document.getElementById("cfg-stop").value = config.stop_loss_pct ?? 0.8;
+            document.getElementById("cfg-gain").value = config.take_profit_pct ?? 1.6;
+            document.getElementById("cfg-max-pos").value = config.max_posicoes_abertas ?? 1;
+            document.getElementById("cfg-operar").checked = Boolean(config.operar ?? config.robo_ativo);
+            const autorizados = (Array.isArray(config.ativos) && config.ativos.length ? config.ativos : [config.ativo].filter(Boolean)).map((a) => String(a).toUpperCase());
+            renderizarAtivosAutorizados(autorizados);
+        }
+        function renderizarAtivosAutorizados(autorizados) {
+            const caixa = document.getElementById("cfg-ativos");
+            if (!caixa) return;
+            const lista = ATIVOS_CONHECIDOS.concat(autorizados.filter((a) => !ATIVOS_CONHECIDOS.includes(a)));
+            caixa.innerHTML = "";
+            lista.forEach((ativo) => {
+                const rotulo = document.createElement("label");
+                rotulo.className = "flex items-center gap-2 text-sm text-slate-300";
+                const input = document.createElement("input");
+                input.type = "checkbox";
+                input.className = "w-4 h-4 accent-[#00c805] cursor-pointer";
+                input.dataset.ativo = ativo;
+                input.checked = autorizados.includes(ativo);
+                rotulo.appendChild(input);
+                rotulo.appendChild(document.createTextNode(ativo));
+                caixa.appendChild(rotulo);
+            });
+        }
+        function ativosSelecionados() {
+            return Array.from(document.querySelectorAll("#cfg-ativos input[data-ativo]")).filter((el) => el.checked).map((el) => el.dataset.ativo);
+        }
+        async function salvarConfiguracao() {
+            const ativos = ativosSelecionados();
+            if (!ativos.length) { adicionarLog("ERRO", "selecione ao menos um ativo autorizado."); return; }
+            const corpo = {
+                capital_total: Number(document.getElementById("cfg-capital").value),
+                risco_por_operacao_pct: Number(document.getElementById("cfg-risco").value),
+                stop_loss_pct: Number(document.getElementById("cfg-stop").value),
+                take_profit_pct: Number(document.getElementById("cfg-gain").value),
+                max_posicoes_abertas: Number(document.getElementById("cfg-max-pos").value),
+                operar: document.getElementById("cfg-operar").checked,
+                ativos: ativos,
+                ativo: ativos[0],
+            };
+            try {
+                const resposta = await fetch(`${API_URL}/api/configuracao`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+                const dados = await resposta.json();
+                if (!resposta.ok) { const detalhe = dados.detail; throw new Error(typeof detalhe === "string" ? detalhe : JSON.stringify(detalhe)); }
+                adicionarLog("API", `configuração salva: operar=${corpo.operar} ativos=${ativos.join(",")}`);
+            } catch (erro) {
+                adicionarLog("ERRO", `falha ao salvar configuração: ${erro.message}`);
+            }
+        }
+        async function acionarPanico() {
+            if (!confirm("Zerar todas as posições e bloquear novas entradas nos dois ativos?")) return;
+            try {
+                const resposta = await fetch(`${API_URL}/api/controle/panico`, { method: "POST" });
+                const dados = await resposta.json();
+                if (!resposta.ok) throw new Error(dados.detail || `HTTP ${resposta.status}`);
+                adicionarLog("PÂNICO", `comando publicado (${dados.assinantes_notificados} assinante(s)).`);
+            } catch (erro) {
+                adicionarLog("ERRO", `falha no pânico: ${erro.message}`);
+            }
+        }
+
+        // ---------- Init ----------
+        renderizarTimeframes();
+        renderizarTiposGrafico();
+        selecionarAtivo("USTEC");
+        conectarWebSocket();
+        setInterval(() => { atualizarFrescor(); desenharGraficoPrincipal(); atualizarMetricas(); renderizarSidebar(); }, 2000);
+
+        // zoom/pan com mouse no grafico
+        const chartCanvas = document.getElementById("yf-chart");
+        if (chartCanvas) {
+            chartCanvas.addEventListener("wheel", (e) => {
+                e.preventDefault();
+                if (e.shiftKey) { zoomYFn(e.deltaY < 0 ? 1.25 : 0.8); }
+                else { zoomX(e.deltaY < 0 ? 1.25 : 0.8); }
+            }, { passive: false });
+            chartCanvas.addEventListener("mousedown", (e) => {
+                arrastando = true;
+                arrastoX0 = e.clientX;
+                arrastoY0 = e.clientY;
+                arrastoStart0 = viewXStart;
+                arrastoPanY0 = panY;
+            });
+            window.addEventListener("mousemove", (e) => {
+                if (!arrastando) return;
+                const dx = e.clientX - arrastoX0;
+                const dy = e.clientY - arrastoY0;
+                const len = (historico[ativoSelecionado] || {}).precos?.length || 1;
+                if (viewXCount === null) viewXCount = Math.min(baseCountTf(), len);
+                const pxPorPonto = (chartCanvas.clientWidth - 60) / Math.max(1, viewXCount);
+                const shiftPts = -Math.round(dx / Math.max(1, pxPorPonto));
+                viewXStart = Math.max(0, Math.min(len - viewXCount, arrastoStart0 + shiftPts));
+                panY = Math.max(-2, Math.min(2, arrastoPanY0 - dy / 100));
+                desenharGraficoPrincipal();
+            });
+            window.addEventListener("mouseup", () => { arrastando = false; });
+            // toque no celular: arrastar para pan, pinça para zoom
+            let toqueInicialDist = null;
+            let toqueInicialCount = null;
+            chartCanvas.addEventListener("touchstart", (e) => {
+                if (e.touches.length === 1) {
+                    arrastando = true;
+                    arrastoX0 = e.touches[0].clientX;
+                    arrastoY0 = e.touches[0].clientY;
+                    arrastoStart0 = viewXStart;
+                    arrastoPanY0 = panY;
+                } else if (e.touches.length === 2) {
+                    arrastando = false;
+                    const dx = e.touches[0].clientX - e.touches[1].clientX;
+                    const dy = e.touches[0].clientY - e.touches[1].clientY;
+                    toqueInicialDist = Math.hypot(dx, dy) || 1;
+                    toqueInicialCount = viewXCount;
+                }
+            }, { passive: true });
+            chartCanvas.addEventListener("touchmove", (e) => {
+                e.preventDefault();
+                if (e.touches.length === 1 && arrastando) {
+                    const dx = e.touches[0].clientX - arrastoX0;
+                    const dy = e.touches[0].clientY - arrastoY0;
+                    const len = (historico[ativoSelecionado] || {}).precos?.length || 1;
+                    if (viewXCount === null) viewXCount = Math.min(baseCountTf(), len);
+                    const pxPorPonto = (chartCanvas.clientWidth - 60) / Math.max(1, viewXCount);
+                    const shiftPts = -Math.round(dx / Math.max(1, pxPorPonto));
+                    viewXStart = Math.max(0, Math.min(len - viewXCount, arrastoStart0 + shiftPts));
+                    panY = Math.max(-2, Math.min(2, arrastoPanY0 - dy / 100));
+                    desenharGraficoPrincipal();
+                } else if (e.touches.length === 2 && toqueInicialDist) {
+                    const dx = e.touches[0].clientX - e.touches[1].clientX;
+                    const dy = e.touches[0].clientY - e.touches[1].clientY;
+                    const dist = Math.hypot(dx, dy) || 1;
+                    const fator = dist / toqueInicialDist;
+                    const len = (historico[ativoSelecionado] || {}).precos?.length || 1;
+                    const base = toqueInicialCount || Math.min(baseCountTf(), len);
+                    const novo = Math.max(2, Math.min(len, Math.round(base / fator)));
+                    viewXCount = novo;
+                    desenharGraficoPrincipal();
+                }
+            }, { passive: false });
+            chartCanvas.addEventListener("touchend", () => { arrastando = false; toqueInicialDist = null; toqueInicialCount = null; }, { passive: true });
+        }
+        // redraw quando o canvas muda de tamanho (tela cheia vs painel)
+        if (window.ResizeObserver && chartCanvas) {
+            const ro = new ResizeObserver(() => desenharGraficoPrincipal());
+            ro.observe(chartCanvas);
+        }
+        window.addEventListener("resize", () => desenharGraficoPrincipal());
+    </script>
+</body>
+</html>

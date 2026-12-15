@@ -1,0 +1,22 @@
+# Segredos e ambiente
+.env
+.env.*
+
+# Ambiente Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Dados gerados e logs
+dados/caminhos/
+logs/
+*.log
+
+# Docker
+volumes/
+
+# IDE / SO
+.DS_Store
+.vscode/
+.idea/b3-ai-trader.zip
