@@ -5,7 +5,9 @@
 //|  ATENCAO: o MQL5 possui apenas sockets CLIENTE. Nao existem      |
 //|  SocketBind / SocketListen / SocketAccept. Por isso este EA e o  |
 //|  CLIENTE TCP: ele conecta em 127.0.0.1:5555, onde o processo     |
-//|  Python (ponte_servidor.py) escuta. O protocolo e o mesmo:       |
+//|  Python (core_engine/ponte_macos.py) escuta. O protocolo e o     |
+//|  mesmo no Windows nativo e no macOS/Wine. Os arquivos do EA vao |
+//|  para MQL5\Files (Windows: %APPDATA%\MetaQuotes\Terminal\<ID>).  |
 //|   - MT5 -> Python : uma linha JSON por evento, terminada em \n   |
 //|   - Python -> MT5 : linhas de comando terminadas em \n           |
 //|        COMPRA|lotes|stop|gain                                    |
@@ -14,7 +16,7 @@
 //+------------------------------------------------------------------+
 #property copyright "b3-ai-trader"
 #property version   "1.00"
-#property description "Ponte TCP nativa MT5 <-> Python (macOS/Wine). EA = cliente."
+#property description "Ponte TCP nativa MT5 <-> Python (Windows/macOS). EA = cliente."
 
 #include <Trade\Trade.mqh>
 
@@ -40,6 +42,10 @@ input ulong  InpSlippage        = 20;            // Desvio maximo (pontos)
 input double InpLotePadrao      = 1.0;           // Lote quando nao informado
 input bool   InpStopGainPontos  = true;          // true = stop/gain em pontos; false = precos absolutos
 
+input group "Seguranca"
+input ulong  InpContaDemo       = 25408677;      // Conta demo autorizada para operar. Qualquer outra conta (incluindo real) bloqueia ordens.
+input bool   InpBloquearReal    = true;          // true = recusa operar em conta real (ACCOUNT_TRADE_MODE_REAL)
+
 input group "Book de Ofertas"
 input bool   InpAssinarBook     = true;          // Assinar o book (MarketBookAdd)
 
@@ -57,9 +63,12 @@ double   g_ultimoBid        = 0.0;   // bid/ask do tick anterior (classifica agr
 double   g_ultimoAsk        = 0.0;
 double   g_ultimoMid        = 0.0;
 ulong    g_magic            = 0;     // magic efetivo (unico por ativo)
+ulong    g_magic_giro       = 0;     // magic do giro Renko (separado da entrada)
 long     g_envios           = 0;
 long     g_comandos         = 0;
 bool     g_arquivo          = false;   // transportando por arquivo (fallback do socket)
+uint     g_ultimoAvisoMove   = 0;      // throttle dos avisos de arquivo no log
+uint     g_ultimoAvisoSocket = 0;      // throttle dos avisos de socket no log
 
 //+------------------------------------------------------------------+
 //| Formatacao de preco com os digitos do ativo                      |
@@ -82,8 +91,21 @@ string JsonSnapshot(const int flags)
    if(last <= 0.0)
       last = bid;                       // alguns simbolos nao publicam SYMBOL_LAST
 
+   // Vela de 1 minuto real do MT5 (igual ao grafico do terminal).
+   const datetime t0 = iTime(_Symbol, PERIOD_M1, 0);
+   const double o0 = iOpen(_Symbol, PERIOD_M1, 0);
+   const double h0 = iHigh(_Symbol, PERIOD_M1, 0);
+   const double l0 = iLow(_Symbol, PERIOD_M1, 0);
+   const double c0 = iClose(_Symbol, PERIOD_M1, 0);
+   const datetime t1 = iTime(_Symbol, PERIOD_M1, 1);
+   const double o1 = iOpen(_Symbol, PERIOD_M1, 1);
+   const double h1 = iHigh(_Symbol, PERIOD_M1, 1);
+   const double l1 = iLow(_Symbol, PERIOD_M1, 1);
+   const double c1 = iClose(_Symbol, PERIOD_M1, 1);
+
    string s = "{";
    s += "\"ativo\":\"" + _Symbol + "\",";
+   s += "\"ts\":"     + IntegerToString((long)TimeCurrent()) + ",";
    s += "\"last\":"    + Preco(last)    + ",";
    s += "\"vol\":"     + IntegerToString(vol) + ",";
    s += "\"flags\":"   + IntegerToString(flags) + ",";
@@ -91,7 +113,12 @@ string JsonSnapshot(const int flags)
    s += "\"ask\":"     + Preco(ask)     + ",";
    s += "\"book_bid\":" + Preco(g_bookBid) + ",";
    s += "\"book_ask\":" + Preco(g_bookAsk) + ",";
-   s += "\"point\":" + DoubleToString(_Point, 8) + "}";
+   s += "\"point\":" + DoubleToString(_Point, 8) + ",";
+   s += "\"bar1m\":{\"t\":" + IntegerToString((long)t0) + ",\"o\":" + Preco(o0) + ",\"h\":" + Preco(h0) + ",\"l\":" + Preco(l0) + ",\"c\":" + Preco(c0) + "},";
+   s += "\"bar1m_prev\":{\"t\":" + IntegerToString((long)t1) + ",\"o\":" + Preco(o1) + ",\"h\":" + Preco(h1) + ",\"l\":" + Preco(l1) + ",\"c\":" + Preco(c1) + "},";
+   s += "\"conta\":" + IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN)) + ",";
+   s += "\"conta_modo\":" + IntegerToString((long)AccountInfoInteger(ACCOUNT_TRADE_MODE));
+   s += "}";
    return s + "\n";
   }
 
@@ -116,26 +143,22 @@ string SimboloArquivo()
 bool EnviarArquivo(const string texto)
   {
    const string nome = "ponte_tele_" + SimboloArquivo() + ".json";
-   const string tmp  = nome + ".tmp";
 
-   const int h = FileOpen(tmp, FILE_WRITE|FILE_TXT|FILE_ANSI|FILE_SHARE_READ|FILE_SHARE_WRITE);
+   // Grava direto no arquivo final: o tmp+FileMove falhava quando o Python
+   // estava lendo o arquivo. O Python ignora leitura parcial de JSON.
+   const int h = FileOpen(nome, FILE_WRITE|FILE_TXT|FILE_ANSI|FILE_SHARE_READ|FILE_SHARE_WRITE);
    if(h == INVALID_HANDLE)
      {
-      PrintFormat("[ponte] FileOpen(%s) falhou (erro=%d)", tmp, GetLastError());
+      const uint agora = GetTickCount();
+      if(agora - g_ultimoAvisoMove >= 10000)
+        {
+         g_ultimoAvisoMove = agora;
+         PrintFormat("[ponte] FileOpen(%s) falhou (erro=%d)", nome, GetLastError());
+        }
       return false;
      }
    FileWriteString(h, texto);
    FileClose(h);
-
-   if(!FileMove(tmp, 0, nome, FILE_REWRITE))
-     {
-      FileDelete(nome);
-      if(!FileMove(tmp, 0, nome, FILE_REWRITE))
-        {
-         PrintFormat("[ponte] FileMove(%s -> %s) falhou (erro=%d)", tmp, nome, GetLastError());
-         return false;
-        }
-     }
    g_envios++;
    return true;
   }
@@ -210,15 +233,15 @@ bool Conectar()
    if(!SocketConnect(g_socket, InpHost, InpPort, InpConnectTimeout))
      {
       const int erro = GetLastError();
-      PrintFormat("[ponte] SocketConnect %s:%u falhou (erro=%d) - o listener Python esta rodando?",
-                  InpHost, InpPort, erro);
-      if(erro == 4014)
-         PrintFormat("[ponte] permissoes: trade_terminal=%d trade_ea=%d dll_terminal=%d dll_ea=%d webrequest=%d",
-                     (int)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED),
-                     (int)MQLInfoInteger(MQL_TRADE_ALLOWED),
-                     (int)TerminalInfoInteger(TERMINAL_DLLS_ALLOWED),
-                     (int)MQLInfoInteger(MQL_DLLS_ALLOWED),
-                     (int)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED));
+      const uint agora = GetTickCount();
+      if(agora - g_ultimoAvisoSocket >= 60000)
+        {
+         g_ultimoAvisoSocket = agora;
+         PrintFormat("[ponte] SocketConnect %s:%u falhou (erro=%d) - seguindo por arquivo",
+                     InpHost, InpPort, erro);
+         if(erro == 4014)
+            PrintFormat("[ponte] erro 4014: autorize 'Importacao de DLL' nas propriedades do EA e no terminal");
+        }
       SocketClose(g_socket);
       g_socket = INVALID_HANDLE;
       return false;
@@ -269,8 +292,31 @@ void AtualizarBook()
 //+------------------------------------------------------------------+
 //| Executa COMPRA / VENDA                                           |
 //+------------------------------------------------------------------+
+bool ContaSegura()
+  {
+   const long login = AccountInfoInteger(ACCOUNT_LOGIN);
+   const long modo  = AccountInfoInteger(ACCOUNT_TRADE_MODE);
+
+   if(InpBloquearReal && modo == ACCOUNT_TRADE_MODE_REAL)
+     {
+      PrintFormat("[ponte] BLOQUEIO: conta %I64d e REAL - ordem recusada (seguranca)", login);
+      return false;
+     }
+
+   if(InpContaDemo > 0 && (ulong)login != InpContaDemo)
+     {
+      PrintFormat("[ponte] BLOQUEIO: conta %I64d nao autorizada (esperada %I64u) - ordem recusada", login, InpContaDemo);
+      return false;
+     }
+
+   return true;
+  }
+
 bool AbrirPosicao(const bool compra, const double lote, const double stop, const double gain)
   {
+   if(!ContaSegura())
+      return false;
+
    const double bid   = SymbolInfoDouble(_Symbol, SYMBOL_BID);
    const double ask   = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    const double preco = compra ? ask : bid;
@@ -314,10 +360,114 @@ bool AbrirPosicao(const bool compra, const double lote, const double stop, const
   }
 
 //+------------------------------------------------------------------+
+//| Giro Renko: cria ordem limitada (BUY_LIMIT / SELL_LIMIT) com      |
+//| magic proprio. gain/stop recebidos em pontos a partir do limite.  |
+//+------------------------------------------------------------------+
+bool AbrirGiro(const bool compra, const double lote, const double precoLimite,
+               const double gainPontos, const double stopPontos)
+  {
+   if(!ContaSegura())
+      return false;
+
+   const double preco = NormalizeDouble(precoLimite, (int)_Digits);
+   if(preco <= 0.0 || lote <= 0.0)
+     {
+      PrintFormat("[ponte] GIRO invalido: lote=%.2f preco=%s", lote, Preco(preco));
+      return false;
+     }
+
+   double sl = 0.0;
+   double tp = 0.0;
+   if(stopPontos > 0.0)
+      sl = NormalizeDouble(compra ? preco - stopPontos * _Point : preco + stopPontos * _Point, (int)_Digits);
+   if(gainPontos > 0.0)
+      tp = NormalizeDouble(compra ? preco + gainPontos * _Point : preco - gainPontos * _Point, (int)_Digits);
+
+   MqlTradeRequest req;
+   MqlTradeResult res;
+   ZeroMemory(req);
+   ZeroMemory(res);
+   req.action       = TRADE_ACTION_PENDING;
+   req.symbol       = _Symbol;
+   req.volume       = lote;
+   req.type         = compra ? ORDER_TYPE_BUY_LIMIT : ORDER_TYPE_SELL_LIMIT;
+   req.price        = preco;
+   req.sl           = sl;
+   req.tp           = tp;
+   req.deviation    = InpSlippage;
+   req.magic        = g_magic_giro;
+   req.type_time    = ORDER_TIME_GTC;
+   req.type_filling = ORDER_FILLING_RETURN;
+   req.comment      = "GiroRenko";
+
+   const bool ok = OrderSend(req, res);
+   const string lado = compra ? "COMPRA" : "VENDA";
+   if(!ok || (res.retcode != TRADE_RETCODE_DONE && res.retcode != TRADE_RETCODE_PLACED))
+      PrintFormat("[ponte] GIRO %s %.2f limite=%s falhou: retcode=%d (%s)",
+                  lado, lote, Preco(preco), (int)res.retcode, res.comment);
+   else
+      PrintFormat("[ponte] GIRO %s %.2f limite=%s sl=%s tp=%s ticket=%I64u",
+                  lado, lote, Preco(preco), Preco(sl), Preco(tp), res.order);
+
+   EnviarLinha(StringFormat("{\"tipo\":\"execucao\",\"comando\":\"GIRO_%s\",\"lotes\":%.2f,\"ok\":%s,\"retcode\":%d,\"ticket\":%I64u}\n",
+                            lado, lote, ((ok && (res.retcode == TRADE_RETCODE_DONE || res.retcode == TRADE_RETCODE_PLACED)) ? "true" : "false"), (int)res.retcode, res.order));
+   return ok;
+  }
+
+//+------------------------------------------------------------------+
+//| Fecha/cancela somente as ordens e posicoes do giro Renko         |
+//+------------------------------------------------------------------+
+int ZerarGiro()
+  {
+   if(!ContaSegura())
+      return 0;
+
+   int canceladas = 0;
+   int fechadas = 0;
+
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+     {
+      const ulong ticket = OrderGetTicket(i);
+      if(ticket == 0)
+         continue;
+      if(OrderGetString(ORDER_SYMBOL) != _Symbol)
+         continue;
+      if((ulong)OrderGetInteger(ORDER_MAGIC) != g_magic_giro)
+         continue;
+      if(g_trade.OrderDelete(ticket))
+         canceladas++;
+      else
+         PrintFormat("[ponte] GIRO ZERAR: falha ao cancelar %I64u (retcode=%d)", ticket, g_trade.ResultRetcode());
+     }
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      const ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol)
+         continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC) != g_magic_giro)
+         continue;
+      if(g_trade.PositionClose(ticket))
+         fechadas++;
+      else
+         PrintFormat("[ponte] GIRO ZERAR: falha ao fechar %I64u (retcode=%d)", ticket, g_trade.ResultRetcode());
+     }
+
+   PrintFormat("[ponte] GIRO ZERAR executado: %d pendente(s) cancelada(s), %d posicao(oes) fechada(s)", canceladas, fechadas);
+   EnviarLinha(StringFormat("{\"tipo\":\"execucao\",\"comando\":\"GIRO_ZERAR\",\"ok\":true,\"canceladas\":%d,\"fechadas\":%d}\n", canceladas, fechadas));
+   return fechadas + canceladas;
+  }
+
+//+------------------------------------------------------------------+
 //| Zera todas as posicoes do simbolo com o magic do EA              |
 //+------------------------------------------------------------------+
 int ZerarTudo()
   {
+   if(!ContaSegura())
+      return 0;
+
    int fechadas = 0;
 
    for(int i = PositionsTotal() - 1; i >= 0; i--)
@@ -566,6 +716,27 @@ void ProcessarComando(string linha)
       return;
      }
 
+   if(acao == "GIRO_ZERAR")
+     {
+      ZerarGiro();
+      return;
+     }
+
+   if(acao == "GIRO_COMPRA" || acao == "GIRO_VENDA")
+     {
+      const double lote_giro = (n > 1 && StringLen(partes[1]) > 0) ? StringToDouble(partes[1]) : InpLotePadrao;
+      const double preco_giro = (n > 2) ? StringToDouble(partes[2]) : 0.0;
+      const double gain_giro = (n > 3) ? StringToDouble(partes[3]) : 0.0;
+      const double stop_giro = (n > 4) ? StringToDouble(partes[4]) : 0.0;
+      if(lote_giro <= 0.0 || preco_giro <= 0.0)
+        {
+         PrintFormat("[ponte] GIRO invalido em: %s", linha);
+         return;
+        }
+      AbrirGiro(acao == "GIRO_COMPRA", lote_giro, preco_giro, gain_giro, stop_giro);
+      return;
+     }
+
    if(acao == "DIAG")
      {
       DiagSimbolos(n > 1 ? partes[1] : "");
@@ -647,8 +818,9 @@ int OnInit()
    for(int i = 0; i < StringLen(_Symbol); i++)
       hash += (ulong)StringGetCharacter(_Symbol, i);
    g_magic = base + hash;
+   g_magic_giro = g_magic + 500000UL;
    g_trade.SetExpertMagicNumber(g_magic);
-   PrintFormat("[ponte] magic number efetivo para %s: %I64u (base=%I64u hash=%I64u)", _Symbol, g_magic, base, hash);
+   PrintFormat("[ponte] magic number efetivo para %s: %I64u (base=%I64u hash=%I64u) giro=%I64u", _Symbol, g_magic, base, hash, g_magic_giro);
    g_trade.SetDeviationInPoints(InpSlippage);
    g_trade.SetTypeFillingBySymbol(_Symbol);
    g_trade.SetMarginMode();
@@ -750,7 +922,14 @@ void OnTick()
      }
 
    if(!EnviarLinha(JsonSnapshot(flags)))
-      PrintFormat("[ponte] falha ao enviar snapshot (erro=%d)", GetLastError());
+     {
+      const uint agora = GetTickCount();
+      if(agora - g_ultimoAvisoMove >= 10000)
+        {
+         g_ultimoAvisoMove = agora;
+         PrintFormat("[ponte] falha ao enviar snapshot (erro=%d)", GetLastError());
+        }
+     }
   }
 
 //+------------------------------------------------------------------+

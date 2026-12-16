@@ -43,6 +43,11 @@ from zoneinfo import ZoneInfo
 import redis.asyncio as aioredis
 from dotenv import load_dotenv
 
+try:
+    from caminhos_mt5 import dir_mt5_files
+except ImportError:  # executado como modulo (python -m core_engine.ponte_macos)
+    from core_engine.caminhos_mt5 import dir_mt5_files
+
 load_dotenv()
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [ponte] %(message)s")
@@ -55,20 +60,17 @@ PORTA_EA = int(os.getenv("PONTE_PORTA", "5555"))
 # ("funcao nao permitida") mesmo com o IP na whitelist, mas o EA sempre pode
 # escrever em MQL5\Files. O EA grava ponte_tele_<ativo>.json e le
 # ponte_cmd_<ativo>.txt; aqui so lemos/escrevemos essa pasta.
-DIR_MT5_ARQUIVOS = os.getenv(
-    "PONTE_DIR_MT5",
-    os.path.expanduser(
-        "~/Library/Application Support/net.metaquotes.wine.metatrader5"
-        "/drive_c/Program Files/MetaTrader 5/MQL5/Files"
-    ),
-)
-INTERVALO_ARQUIVO_S = float(os.getenv("PONTE_INTERVALO_ARQUIVO", "0.05"))
+# Windows nativo: %APPDATA%\MetaQuotes\Terminal\<ID>\MQL5\Files
+# macOS (Wine): caminho antigo. PONTE_DIR_MT5 tem prioridade.
+DIR_MT5_ARQUIVOS = str(dir_mt5_files())
+INTERVALO_ARQUIVO_S = float(os.getenv("PONTE_INTERVALO_ARQUIVO", "0.01"))
 PREFIXO_TELE = "ponte_tele_"
 PREFIXO_CMD = "ponte_cmd_"
 
 CHAVE_ESTADO_IA = "b3:estado:ia"
 CHAVE_ESTADO_TELEMETRIA = "b3:estado:telemetria"
 CHAVE_CONFIG_RISCO = "b3:config:risco"
+CHAVE_CONTROLE_ATIVOS = "b3:controle:ativos"
 CANAL_TELEMETRIA = "b3:canal:telemetria"
 CANAL_COMANDOS = "b3:canal:comandos"
 CANAL_EXECUCAO = "b3:canal:execucao"
@@ -80,14 +82,16 @@ FLAG_AGRESSAO_COMPRA = 32
 FLAG_AGRESSAO_VENDA = 64
 
 JANELA_TICKS = 150
-THROTTLE_TELEMETRIA_S = 1.0
+# Tempo minimo entre publicacoes por ativo (segundos). 0.1 = ate 10 leituras/s.
+THROTTLE_TELEMETRIA_S = float(os.getenv("PONTE_THROTTLE_TELEMETRIA_S", "0.05"))
+INTERVALO_LOG_ATIVO_S = 1.0
 CACHE_CONFIG_S = 1.0
 
 # Parametros do detector de absorcao/exaustao.
-MIN_TICKS_ABSORCAO = 30
+MIN_TICKS_ABSORCAO = 10
 JANELA_AGRESSAO_TICKS = 30        # ticks recentes onde o fluxo agressivo e medido
-LIMIAR_VOLUME_AGREDIDO = float(os.getenv("PONTE_LIMIAR_VOLUME_AGREDIDO", "3.0"))  # vezes o volume agredido medio por tick da janela
-LIMIAR_AMPLITUDE_BPS = 8.0        # amplitude maxima de preco na janela
+LIMIAR_VOLUME_AGREDIDO = float(os.getenv("PONTE_LIMIAR_VOLUME_AGREDIDO", "1.0"))  # vezes o volume agredido medio por tick da janela
+LIMIAR_AMPLITUDE_BPS = 20.0        # amplitude maxima de preco na janela
 LIMIAR_DEFESA_BOOK = 0.20         # imbalance minimo indicando defesa passiva
 # Cambio na MetaQuotes-Demo publica profundidade quase simetrica (imbalance ~0).
 # Abaixo deste desvio o book nao serve para medir defesa passiva.
@@ -102,7 +106,7 @@ LIMIAR_TENDENCIA_BPS = 3.0        # movimento minimo, em bps, para haver tendenc
 # Ativos que negociam 24h: nao dependem da janela da B3.
 ATIVOS_24H = {
     ativo.strip().upper()
-    for ativo in os.getenv("PONTE_ATIVOS_24H", "BTCUSD").split(",")
+    for ativo in os.getenv("PONTE_ATIVOS_24H", "USTEC,US500,USDJPY,BTCUSD").split(",")
     if ativo.strip()
 }
 
@@ -110,7 +114,7 @@ ATIVOS_24H = {
 # sempre 0 e o detector nunca dispararia. Nesse caso mantem as outras travas
 # (agressao alta + preco travado) e usa o lado do fluxo agressor.
 ABSORCAO_SEM_BOOK = os.getenv("PONTE_ABSORCAO_SEM_BOOK", "1").lower() not in {"0", "false", "nao"}
-LIMIAR_AGRESSAO_LIQUIDA = float(os.getenv("PONTE_LIMIAR_AGRESSAO_SEM_BOOK", "0.30"))
+LIMIAR_AGRESSAO_LIQUIDA = float(os.getenv("PONTE_LIMIAR_AGRESSAO_SEM_BOOK", "0.10"))
 
 # Nomes aceitos para o mesmo ativo (o MT5 manda o simbolo cru).
 ALIASES_ATIVOS = {
@@ -179,10 +183,16 @@ class PonteMacOS:
         self.bloqueado_por_comando = False
         self._config: Dict[str, Any] = {}
         self._config_ts = 0.0
+        self._pausados: "set[str]" = set()
+        self._controle_ts = 0.0
         self._ia: Dict[str, Any] = {}
         self._ia_ts = 0.0
         # Throttle independente: um ativo com muito fluxo nao abafa o outro.
         self._ultima_telemetria: Dict[str, float] = {}
+        self._ultimo_log: Dict[str, float] = {}
+        # Ultimo payload por ativo aguardando publicacao em lote.
+        self._fila_pub: Dict[str, str] = {}
+        self._publicar_evento = asyncio.Event()
         # Fallback por arquivo: assinatura (mtime_ns, tamanho) ja processada.
         self._assinaturas: Dict[str, Any] = {}
         self._ativos_arquivo: "set[str]" = set()
@@ -218,7 +228,7 @@ class PonteMacOS:
         self, chave: str, atual: Dict[str, Any], ts: float
     ) -> Dict[str, Any]:
         agora = time.monotonic()
-        if atual and agora - ts < CACHE_CONFIG_S:
+        if ts and agora - ts < CACHE_CONFIG_S:
             return atual
         bruto = await self.redis.get(chave)
         if bruto is None:
@@ -234,6 +244,23 @@ class PonteMacOS:
         self._config = await self._ler_cache(CHAVE_CONFIG_RISCO, self._config, self._config_ts)
         self._config_ts = time.monotonic()
         return self._config
+
+    async def ler_controle(self) -> "set[str]":
+        """Ativos pausados pelo operador (cache curto)."""
+        agora = time.monotonic()
+        if self._controle_ts and agora - self._controle_ts < CACHE_CONFIG_S:
+            return self._pausados
+        self._controle_ts = agora
+        try:
+            bruto = await self.redis.hgetall(CHAVE_CONTROLE_ATIVOS)
+        except Exception:
+            return self._pausados
+        self._pausados = {
+            str(ativo).strip().upper()
+            for ativo, estado in bruto.items()
+            if str(estado).strip().upper() == "PAUSE"
+        }
+        return self._pausados
 
     async def ler_estado_ia(self) -> Dict[str, Any]:
         self._ia = await self._ler_cache(CHAVE_ESTADO_IA, self._ia, self._ia_ts)
@@ -294,6 +321,26 @@ class PonteMacOS:
         if acao == "ZERAR_E_BLOQUEAR":
             self.bloqueado_por_comando = True
             await self._enviar_aos_eas("ZERAR")
+        elif acao in {"CONTROLE_ATIVO", "ZERAR_ATIVO"}:
+            try:
+                dados = json.loads(texto)
+            except json.JSONDecodeError:
+                dados = {}
+            ativo = str(dados.get("ativo") or "").strip().upper()
+            if not ativo:
+                return
+            if acao == "CONTROLE_ATIVO":
+                controle = str(dados.get("controle") or "").upper()
+                if controle == "PAUSE":
+                    self._pausados.add(ativo)
+                elif controle == "PLAY":
+                    self._pausados.discard(ativo)
+                self._controle_ts = 0.0
+                logger.info("controle operador %s -> %s", ativo, controle)
+            else:
+                simbolo = self.simbolos.get(ativo, ativo)
+                if self._escrever_comando_arquivo(simbolo, "ZERAR"):
+                    logger.warning("ZERAR manual enviado ao EA de %s", simbolo)
 
     async def escutar_comandos(self) -> None:
         pubsub = self.redis.pubsub()
@@ -482,6 +529,7 @@ class PonteMacOS:
             self.simbolos[ativo] = simbolo
             snapshot = {
                 "ativo": ativo,
+                "ts_unix": int(dados.get("ts") or 0),
                 "point": float(dados.get("point") or 0.0),
                 "last": float(dados.get("last") or 0.0),
                 "vol": float(dados.get("vol") or 0.0),
@@ -490,9 +538,16 @@ class PonteMacOS:
                 "ask": float(dados.get("ask") or 0.0),
                 "book_bid": float(dados.get("book_bid") or 0.0),
                 "book_ask": float(dados.get("book_ask") or 0.0),
+                "bar1m": dados.get("bar1m"),
+                "bar1m_prev": dados.get("bar1m_prev"),
+                "conta": dados.get("conta"),
+                "conta_modo": dados.get("conta_modo"),
             }
         except (json.JSONDecodeError, TypeError, ValueError) as exc:
-            logger.warning("snapshot invalido (%s): %s", exc, texto[:120])
+            agora_aviso = time.monotonic()
+            if agora_aviso - getattr(self, "_ultimo_aviso_invalido", 0.0) >= 5.0:
+                self._ultimo_aviso_invalido = agora_aviso
+                logger.warning("snapshot invalido (%s): %s", exc, texto[:120])
             return
 
         janela = self.janela_de(ativo)
@@ -508,12 +563,15 @@ class PonteMacOS:
         regime = estado_ia.get("regime")
         robo_ativo = bool(configuracao.get("robo_ativo", configuracao.get("operar", False)))
         ativos_autorizados = self.ativos_autorizados(configuracao)
+        pausados = await self.ler_controle()
+        pausado = ativo in pausados
         # Cripto negocia 24h; os demais seguem a janela da B3.
         ignorar_horario = os.getenv("PONTE_IGNORAR_HORARIO", "").lower() in {"1", "true", "sim", "yes"}
         dentro = True if (mercado_24h(ativo) or ignorar_horario) else dentro_do_horario_b3()
 
         payload = {
             "ts": datetime.now(TZ_B3).isoformat(),
+            "ts_unix": snapshot.get("ts_unix") or int(time.time()),
             "ativo": ativo,
             "simbodo": simbolo,
             "simbolo": simbolo,
@@ -522,6 +580,10 @@ class PonteMacOS:
             "book_util": self.book_util(list(janela)),
             "point": snapshot["point"],
             "last": snapshot["last"],
+            "bar1m": snapshot.get("bar1m"),
+            "bar1m_prev": snapshot.get("bar1m_prev"),
+            "conta": snapshot.get("conta"),
+            "conta_modo": snapshot.get("conta_modo"),
             "bid": snapshot["bid"],
             "ask": snapshot["ask"],
             "vol": snapshot["vol"],
@@ -534,10 +596,12 @@ class PonteMacOS:
             "ativos_autorizados": sorted(ativos_autorizados),
             "dentro_horario": dentro,
             "bloqueado_por_comando": self.bloqueado_por_comando,
+            "pausado_por_operador": pausado,
             "pode_operar": bool(
                 dentro
                 and robo_ativo
                 and not self.bloqueado_por_comando
+                and not pausado
                 and ativo in ativos_autorizados
             ),
             "janela_ticks": len(janela),
@@ -547,21 +611,22 @@ class PonteMacOS:
 
         # Carimbo do servidor: o painel usa isto como frescor do dado.
         payload["recebido_em"] = datetime.now(timezone.utc).isoformat()
-        serializado = json.dumps(payload)
-        await self.redis.publish(CANAL_TELEMETRIA, serializado)
-        # Ultimo payload por ativo: o dashboard recebe isto no snapshot ao
-        # conectar, em vez de esperar o proximo tick do EA.
-        await self.redis.hset(CHAVE_ESTADO_TELEMETRIA, ativo, serializado)
-        logger.info(
-            "ativo=%s last=%.2f delta=%.0f imbalance=%.2f regime=%s absorcao=%s pode_operar=%s",
-            payload["ativo"],
-            payload["last"],
-            payload["delta"],
-            payload["imbalance"],
-            payload["regime"],
-            payload["absorcao"]["lado"] if payload["absorcao"] else "-",
-            payload["pode_operar"],
-        )
+        # Publicacao em lote fica na tarefa publicar_telemetria: o laco de
+        # leitura nao espera o Redis e continua lendo os arquivos do EA.
+        self._fila_pub[ativo] = json.dumps(payload)
+        self._publicar_evento.set()
+        if agora - self._ultimo_log.get(ativo, 0.0) >= INTERVALO_LOG_ATIVO_S:
+            self._ultimo_log[ativo] = agora
+            logger.info(
+                "ativo=%s last=%.2f delta=%.0f imbalance=%.2f regime=%s absorcao=%s pode_operar=%s",
+                payload["ativo"],
+                payload["last"],
+                payload["delta"],
+                payload["imbalance"],
+                payload["regime"],
+                payload["absorcao"]["lado"] if payload["absorcao"] else "-",
+                payload["pode_operar"],
+            )
 
     # ------------------------------------------------------------------ TCP
     async def _atender_ea(
@@ -596,7 +661,17 @@ class PonteMacOS:
         if not os.path.isdir(DIR_MT5_ARQUIVOS):
             logger.warning("pasta de arquivos do MT5 nao encontrada: %s", DIR_MT5_ARQUIVOS)
         logger.info("escutando arquivos do EA em %s", DIR_MT5_ARQUIVOS)
+        ultimo_relatorio = time.monotonic()
+        mudancas_vistas = 0
         while True:
+            if time.monotonic() - ultimo_relatorio >= 10.0:
+                logger.info(
+                    "ritmo de leitura: %d mudancas em 10 s (%.1f/s)",
+                    mudancas_vistas,
+                    mudancas_vistas / 10.0,
+                )
+                ultimo_relatorio = time.monotonic()
+                mudancas_vistas = 0
             try:
                 nomes = [
                     nome
@@ -625,10 +700,32 @@ class PonteMacOS:
                 if not conteudo.strip():
                     continue
                 self._assinaturas[nome] = assinatura
+                mudancas_vistas += 1
                 self._ativos_arquivo.add(nome[len(PREFIXO_TELE) : -len(".json")])
                 await self._processar_linha(conteudo.encode("utf-8"))
 
             await asyncio.sleep(INTERVALO_ARQUIVO_S)
+
+    async def publicar_telemetria(self) -> None:
+        """Publica os payloads pendentes: publish + hset na mesma ida ao Redis."""
+        while True:
+            await self._publicar_evento.wait()
+            self._publicar_evento.clear()
+            # Pequena espera para juntar os outros ativos no mesmo lote.
+            await asyncio.sleep(0.02)
+            lote = self._fila_pub
+            self._fila_pub = {}
+            if not lote:
+                continue
+            try:
+                pipe = self.redis.pipeline()
+                for ativo, serializado in lote.items():
+                    pipe.publish(CANAL_TELEMETRIA, serializado)
+                    pipe.hset(CHAVE_ESTADO_TELEMETRIA, ativo, serializado)
+                await pipe.execute()
+            except Exception as exc:
+                logger.warning("falha ao publicar telemetria: %s", exc)
+                await asyncio.sleep(0.2)
 
     async def escutar_eas(self) -> None:
         """O MQL5 so tem socket cliente, entao o listener TCP fica aqui."""
@@ -646,7 +743,10 @@ async def main() -> None:
     await ponte.redis.ping()
     logger.info("Redis conectado em %s", url_redis())
     await asyncio.gather(
-        ponte.escutar_eas(), ponte.escutar_arquivos(), ponte.escutar_comandos()
+        ponte.escutar_eas(),
+        ponte.escutar_arquivos(),
+        ponte.escutar_comandos(),
+        ponte.publicar_telemetria(),
     )
 
 

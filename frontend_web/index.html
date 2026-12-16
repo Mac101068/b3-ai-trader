@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>B3 AI Trader - Painel de Controle</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Grafico profissional de codigo aberto (Apache 2.0) -->
+    <script src="/vendor/lightweight-charts.standalone.production.js"></script>
+    <!-- fallback CDN caso o arquivo local nao exista -->
+    <script>if (typeof LightweightCharts === "undefined") { document.write('<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"><\/script>'); }</script>
     <style>
         :root {
             --yf-bg: #121212;
@@ -24,6 +28,8 @@
         .yf-tab.active { background: #fff; color: #000; border-radius: 9999px; }
         .yf-sidebar-item:hover { background: var(--yf-panel-2); }
         .yf-sidebar-item.selected { background: var(--yf-panel-2); }
+        /* Grafico ocupa a maior parte da altura da tela */
+        .yf-chart-canvas { height: clamp(340px, 58vh, 900px) !important; width: 100%; position: relative; }
         ::-webkit-scrollbar { width: 8px; height: 8px; }
         ::-webkit-scrollbar-track { background: var(--yf-bg); }
         ::-webkit-scrollbar-thumb { background: var(--yf-panel-2); border-radius: 4px; }
@@ -35,7 +41,7 @@
             .yf-sidebar.open { transform: translateX(0); }
             .yf-sidebar-backdrop.open { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 30; }
             .yf-sidebar-toggle { display: inline-flex; }
-            .yf-chart-canvas { height: 240px !important; }
+            .yf-chart-canvas { height: 42vh !important; }
             main { padding-bottom: 2rem; }
         }
     </style>
@@ -46,7 +52,7 @@
 
         <!-- ================= SIDEBAR ================= -->
         <div id="yf-backdrop" class="yf-sidebar-backdrop" onclick="fecharSidebar()"></div>
-        <aside id="yf-sidebar" class="yf-sidebar w-80 shrink-0 bg-[#121212] border-r border-[#2a2a2a] flex flex-col">
+        <aside id="yf-sidebar" class="yf-sidebar w-64 shrink-0 bg-[#121212] border-r border-[#2a2a2a] flex flex-col">
             <div class="p-4 border-b border-[#2a2a2a]">
                 <div class="flex items-center gap-2 bg-[#1e1e1e] border border-[#2a2a2a] rounded-full px-3 py-2">
                     <svg class="w-4 h-4 text-[#9aa0a6]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z"/></svg>
@@ -79,7 +85,7 @@
             </div>
 
             <!-- Yahoo header -->
-            <section class="px-6 pt-6 pb-2">
+            <section class="px-4 pt-4 pb-1">
                 <div class="flex flex-wrap items-start justify-between gap-4">
                     <div>
                         <div class="flex items-baseline gap-3">
@@ -87,6 +93,7 @@
                             <span id="yf-nome" class="text-lg text-[#9aa0a6]">--</span>
                         </div>
                         <p id="yf-exchange" class="text-xs text-[#9aa0a6] mt-1">--</p>
+                        <div id="pnl-topo" class="mt-1 text-sm font-mono font-bold text-slate-300">PnL do ativo: --</div>
                     </div>
                     <div class="text-right">
                         <div class="flex items-baseline gap-3 justify-end">
@@ -103,42 +110,37 @@
             </section>
 
             <!-- Timeframe tabs -->
-            <section class="px-6 py-2">
+            <section class="px-4 py-1">
                 <div id="yf-timeframes" class="flex flex-wrap gap-1">
                     <!-- preenchido por JS -->
                 </div>
             </section>
 
             <!-- Chart type tabs -->
-            <section class="px-6 py-1">
+            <section class="px-4 py-1">
                 <div id="yf-tipos-grafico" class="flex flex-wrap gap-1">
                     <!-- preenchido por JS -->
                 </div>
             </section>
 
             <!-- Chart -->
-            <section class="px-6 py-2">
-                <div class="yf-card p-4">
+            <section class="px-3 py-2">
+                <div class="yf-card p-3">
                     <div class="flex flex-wrap items-center gap-2 mb-2">
                         <span class="text-[11px] text-[#9aa0a6]">Escala:</span>
                         <button onclick="zoomX(1.4)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">X +</button>
                         <button onclick="zoomX(0.7)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">X -</button>
                         <button onclick="panX(-0.25)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">◀ X</button>
                         <button onclick="panX(0.25)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">X ▶</button>
-                        <button onclick="zoomYFn(1.4)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">Y +</button>
-                        <button onclick="zoomYFn(0.7)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">Y -</button>
-                        <button onclick="panYFn(-1)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">▲ Y</button>
-                        <button onclick="panYFn(1)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">Y ▼</button>
                         <button onclick="resetView()" class="px-2 py-1 text-[11px] rounded bg-[#00c805]/20 text-[#00c805] hover:opacity-90 cursor-pointer">Reset</button>
                         <span id="view-info" class="text-[11px] text-[#9aa0a6] ml-2"></span>
                     </div>
-                    <canvas id="yf-chart" class="w-full yf-chart-canvas" style="height:360px; touch-action:none;"></canvas>
-                    <div id="yf-xaxis" class="flex justify-between text-[11px] text-[#9aa0a6] mt-2 px-1"></div>
+                    <div id="yf-chart" class="yf-chart-canvas"></div>
                 </div>
             </section>
 
             <!-- Key metrics -->
-            <section class="px-6 py-2">
+            <section class="px-4 py-2">
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div class="yf-card p-3"><div class="text-[11px] text-[#9aa0a6]">Abertura</div><div id="m-abertura" class="text-sm font-semibold text-white">--</div></div>
                     <div class="yf-card p-3"><div class="text-[11px] text-[#9aa0a6]">Alta</div><div id="m-alta" class="text-sm font-semibold text-white">--</div></div>
@@ -188,10 +190,21 @@
                 <nav class="flex items-center gap-2 mb-4">
                     <button id="tab-painel" onclick="mostrarAba('painel')" class="px-4 py-2 rounded-lg text-sm font-semibold bg-white text-black cursor-pointer">Painel</button>
                     <button id="tab-operacoes" onclick="mostrarAba('operacoes')" class="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer">Operações</button>
-                    <button id="tab-eficiencia" onclick="mostrarAba('eficiencia')" class="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer">Eficiência</button>
+                                        <button id="tab-eficiencia" onclick="mostrarAba('eficiencia')" class="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer">Eficiência</button>
+                    <button id="tab-camadas" onclick="mostrarAba('camadas')" class="px-4 py-2 rounded-lg text-sm font-semibold bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer">Camadas</button>
                 </nav>
 
                 <div id="view-painel" class="space-y-6">
+                    <section class="yf-card p-5">
+                        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                            <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Alertas para o Operador</h2>
+                            <div class="flex items-center gap-2">
+                                <span id="alertas-status" class="text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300">--</span>
+                                <button onclick="carregarAlertas()" class="text-xs text-[#9aa0a6] hover:text-white cursor-pointer">Atualizar</button>
+                            </div>
+                        </div>
+                        <div id="alertas-lista" class="space-y-2 text-xs font-mono text-slate-300">Carregando alertas...</div>
+                    </section>
                     <section class="yf-card p-5 flex flex-col justify-between">
                         <div>
                             <div class="flex justify-between items-center mb-3">
@@ -204,7 +217,7 @@
                             </p>
                         </div>
                         <div class="mt-4 pt-3 border-t border-[#2a2a2a] text-xs text-[#9aa0a6] flex justify-between">
-                            <span>Modelo: Gemini (override GEMINI_MODEL)</span>
+                            <span>IA: Gemini ou grátis (local/Groq/OpenRouter/Ollama)</span>
                             <span id="ia-atualizacao">--:--:--</span>
                         </div>
                     </section>
@@ -222,15 +235,19 @@
                             </div>
                             <div>
                                 <label class="text-xs text-[#9aa0a6] block mb-1">Stop Loss (%)</label>
-                                <input id="cfg-stop" type="number" value="0.8" min="0.01" step="0.1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono">
+                                <input id="cfg-stop" type="number" value="0.2" min="0.001" step="0.01" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono">
                             </div>
                             <div>
                                 <label class="text-xs text-[#9aa0a6] block mb-1">Take Profit (%)</label>
-                                <input id="cfg-gain" type="number" value="1.6" min="0.01" step="0.1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono">
+                                <input id="cfg-gain" type="number" value="0.3" min="0.001" step="0.01" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono">
                             </div>
                             <div>
                                 <label class="text-xs text-[#9aa0a6] block mb-1">Máx. Posições Abertas</label>
                                 <input id="cfg-max-pos" type="number" value="1" min="1" step="1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono">
+                            </div>
+                            <div>
+                                <label class="text-xs text-[#9aa0a6] block mb-1">Stop Financeiro — Gain (USD)</label>
+                                <input id="cfg-stop-financeiro" type="number" value="0" min="0" step="1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono" title="Fecha a operação quando o ganho em USD atingir este valor. 0 = desligado.">
                             </div>
                             <div>
                                 <label class="text-xs text-[#9aa0a6] block mb-1">Ativos Autorizados</label>
@@ -239,12 +256,25 @@
                                 </div>
                             </div>
                         </div>
+                        <div class="mt-4">
+                            <div class="flex items-center justify-between mb-2">
+                                <span class="text-xs text-[#9aa0a6]">Parâmetros por ativo (stop %, alvo %, cooldown em s)</span>
+                                <span class="text-[11px] text-[#9aa0a6]">vazio usa os globais</span>
+                            </div>
+                            <div class="grid grid-cols-[minmax(64px,1fr)_repeat(4,minmax(72px,1fr))] gap-2 text-[11px] text-[#9aa0a6] mb-1">
+                                <span>Ativo</span><span>Stop %</span><span>Alvo %</span><span>Cooldown</span><span>Lote</span>
+                            </div>
+                            <div id="cfg-parametros-ativos" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
+                        </div>
                         <div class="flex items-center justify-between pt-4 mt-2 border-t border-[#2a2a2a]">
                             <span class="text-sm text-slate-300">Robô Autorizado a Operar</span>
                             <input id="cfg-operar" type="checkbox" class="w-5 h-5 accent-[#00c805] cursor-pointer">
                         </div>
                         <button onclick="salvarConfiguracao()" class="mt-4 w-full bg-[#00c805] hover:opacity-90 text-black font-semibold py-2 rounded-lg text-sm transition cursor-pointer">
                             Salvar Parâmetros no Redis
+                        </button>
+                        <button onclick="reiniciarExecutor()" class="mt-4 w-full bg-[#ff3b30] hover:opacity-90 text-white font-semibold py-2 rounded-lg text-sm transition cursor-pointer">
+                            Reiniciar Executor
                         </button>
                     </section>
 
@@ -271,7 +301,7 @@
                             <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><span class="text-xs text-[#9aa0a6] block">Erros</span><span id="exec-erros" class="text-2xl font-mono font-bold text-[#ff3b30]">--</span></div>
                             <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><span class="text-xs text-[#9aa0a6] block">Expirados</span><span id="exec-expirados" class="text-2xl font-mono font-bold text-amber-400">--</span></div>
                             <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#00c805]/40"><span class="text-xs text-[#9aa0a6] block">Taxa de Acerto</span><span id="exec-taxa" class="text-2xl font-mono font-bold text-white">--</span></div>
-                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><span class="text-xs text-[#9aa0a6] block">PnL (bps)</span><span id="exec-pnl" class="text-2xl font-mono font-bold text-white">--</span></div>
+                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><span class="text-xs text-[#9aa0a6] block">PnL (US$)</span><span id="exec-pnl" class="text-2xl font-mono font-bold text-white">--</span></div>
                         </div>
                         <p id="exec-detalhe" class="mt-3 text-[11px] font-mono text-[#9aa0a6]">
                             Sem leitura em b3:executor:simulado. Suba o executor simulado para começar a medir.
@@ -311,7 +341,7 @@
                                         <th class="text-left py-2 pr-3">Lado</th>
                                         <th class="text-left py-2 pr-3">Decisão</th>
                                         <th class="text-left py-2 pr-3">Resultado</th>
-                                        <th class="text-right py-2 pr-3">PnL (bps)</th>
+                                        <th class="text-right py-2 pr-3">PnL (US$)</th>
                                         <th class="text-right py-2 pr-3">Entrada</th>
                                         <th class="text-right py-2">Saída</th>
                                     </tr>
@@ -322,8 +352,22 @@
                             </table>
                         </div>
                     </div>
+                    <div class="yf-card p-5 mb-4">
+                        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                            <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Giro Renko (scalper interno)</h2>
+                            <span id="giro-status" class="text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300">--</span>
+                        </div>
+                        <div id="giro-renko" class="text-xs font-mono text-slate-300">Aguardando estado do giro...</div>
+                    </div>
+                    <div class="yf-card p-5 mb-4">
+                        <div class="flex justify-between items-center mb-3">
+                            <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Posições Abertas no MT5 (reais)</h2>
+                            <span class="text-[11px] font-mono text-[#9aa0a6]">lidas do terminal a cada 2 s</span>
+                        </div>
+                        <div id="ops-mt5" class="text-xs font-mono text-slate-300">Aguardando leitura do MT5...</div>
+                    </div>
                     <div class="yf-card p-5">
-                        <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6] mb-3">Posições Abertas</h2>
+                        <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6] mb-3">Posições do Executor (simulador)</h2>
                         <div id="ops-abertas" class="text-xs font-mono text-slate-300">Nenhuma posição aberta.</div>
                     </div>
                 </section>
@@ -350,7 +394,7 @@
                         <div class="yf-card p-3"><span class="text-xs text-[#9aa0a6] block">Encerradas</span><span id="efi-encerradas" class="text-2xl font-mono font-bold text-white">--</span></div>
                         <div class="yf-card p-3"><span class="text-xs text-[#9aa0a6] block">Acertos / Erros</span><span id="efi-acertos" class="text-2xl font-mono font-bold text-white">--</span></div>
                         <div class="yf-card p-3"><span class="text-xs text-[#9aa0a6] block">Taxa de Acerto</span><span id="efi-taxa" class="text-2xl font-mono font-bold text-white">--</span></div>
-                        <div class="yf-card p-3"><span class="text-xs text-[#9aa0a6] block">PnL Total (bps)</span><span id="efi-pnl" class="text-2xl font-mono font-bold text-white">--</span></div>
+                        <div class="yf-card p-3"><span class="text-xs text-[#9aa0a6] block">PnL Total (US$)</span><span id="efi-pnl" class="text-2xl font-mono font-bold text-white">--</span></div>
                         <div class="yf-card p-3 border-[#00c805]/40"><span class="text-xs text-[#9aa0a6] block">Melhor Ativo</span><span id="efi-melhor" class="text-2xl font-mono font-bold text-[#00c805]">--</span></div>
                     </div>
                     <div class="yf-card p-5">
@@ -364,8 +408,8 @@
                                         <th class="text-right py-2 pr-3">Erros</th>
                                         <th class="text-right py-2 pr-3">Expirados</th>
                                         <th class="text-right py-2 pr-3">Taxa</th>
-                                        <th class="text-right py-2 pr-3">PnL (bps)</th>
-                                        <th class="text-right py-2 pr-3">PnL Médio</th>
+                                        <th class="text-right py-2 pr-3">PnL (US$)</th>
+                                        <th class="text-right py-2 pr-3">PnL Médio (US$)</th>
                                         <th class="text-right py-2 pr-3">Último Preço</th>
                                         <th class="text-right py-2">Última Decisão</th>
                                     </tr>
@@ -380,6 +424,26 @@
                         </p>
                     </div>
                 </section>
+
+                <section id="view-camadas" class="hidden space-y-6">
+                    <div class="yf-card p-5">
+                        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                            <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Escopo das Camadas — dos Sinais à Decisão de Ordem</h2>
+                            <span id="camadas-status" class="text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300">--</span>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 text-xs">
+                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><div class="font-bold text-white mb-1">Camada 1 — Coleta</div><div class="text-[#9aa0a6]">EA no MT5 envia tick, bid/ask, book, volume e flags de agressão; Binance alimenta BTCUSD.</div></div>
+                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><div class="font-bold text-white mb-1">Camada 2 — Microestrutura</div><div class="text-[#9aa0a6]">Agrega a janela de ticks em agressão compra/venda, delta, imbalance do book, amplitude (bps) e ticks/s.</div></div>
+                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><div class="font-bold text-white mb-1">Camada 4 — Sinal</div><div class="text-[#9aa0a6]">Detector de absorção/exaustão: volume agredido alto + amplitude baixa + defesa no book (ou fluxo líquido sem book).</div></div>
+                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><div class="font-bold text-white mb-1">Camadas 3 &amp; 5 — Contexto IA</div><div class="text-[#9aa0a6]">Regime macro (Gemini ou agente local gratuito), multiplicador de mão e motivo; filtra sinais contra tendência.</div></div>
+                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><div class="font-bold text-white mb-1">Camada 6 — Gestão de Risco</div><div class="text-[#9aa0a6]">robo_ativo, ativos autorizados, horário B3, conta demo, Play/Pause por ativo, stop financeiro em USD e pânico.</div></div>
+                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><div class="font-bold text-white mb-1">Camada 7 — Executor → Ordem</div><div class="text-[#9aa0a6]">Entrada/saída simulada e ponte_cmd_&lt;ATIVO&gt;.txt (COMPRA/VENDA/ZERAR) para o EA no MT5 demo.</div></div>
+                        </div>
+                    </div>
+                    <div id="camadas-pipeline" class="space-y-4">
+                        <div class="yf-card p-5 text-sm text-[#9aa0a6]">Aguardando telemetria para montar o pipeline por ativo...</div>
+                    </div>
+                </section>
             </section>
 
             <div class="h-8"></div>
@@ -390,10 +454,23 @@
         // Painel e API no mesmo origin (mesma porta): URLs relativas.
         const API_URL = "";
         const WS_URL = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/telemetria`;
-        const ORDEM_ATIVOS = ["USTEC", "USDBRL", "BTCUSD"];
-        const ATIVOS_CONHECIDOS = ["HKDJPY", "USDJPY", "AUDJPY", "CADJPY", "USTEC", "BTCUSD", "USDBRL"];
+        const ATIVOS_SEED = ["USTEC", "US500", "USDJPY", "BTCUSD"];
+        let ativosConhecidos = ATIVOS_SEED.slice();
+        let ORDEM_ATIVOS = ativosConhecidos;
+        let autorizadosAtuais = [];
+        function garantirAtivo(ativo) {
+            ativo = String(ativo || "").trim().toUpperCase();
+            if (!ativo || ativo === "DESCONHECIDO") return ativo;
+            if (!ativosConhecidos.includes(ativo)) {
+                ativosConhecidos.push(ativo);
+                ORDEM_ATIVOS = ativosConhecidos;
+                try { renderizarAtivosAutorizados(autorizadosAtuais); } catch (e) {}
+            }
+            return ativo;
+        }
         const LIMITE_LOGS = 200;
         const HIST_MAX = 120;
+        const VELAS_MAX = 2000;
         const JANELA_TAXA_MS = 10000;
         const LIMITE_SEM_SINAL_MS = 5000;
 
@@ -404,9 +481,20 @@
         const recebidoEm = {};
         const ultimoTsEa = {};
         let iaAtualizadaEm = null;
+        let iaAtual = null;
+        let configAtual = {};
+        let controleAtivos = {};
+        let camadasDecisoes = {};
+        let camadasAbertas = {};
+        let mt5Dados = null;
+        let giroDados = null;
+        let posicoesSimuladas = {};
+        let gainsPorAtivo = {};
+        let pnlRealizadoUsdTotal = null;
+        let ultimoExecutor = null;
 
         let ativoSelecionado = "USTEC";
-        let timeframeSelecionado = "1D";
+        let timeframeSelecionado = "1m";
         let tipoGraficoSelecionado = "linha";
         // zoom/pan do grafico principal
         let viewXStart = 0;
@@ -417,7 +505,7 @@
         let arrastoX0 = 0, arrastoY0 = 0, arrastoStart0 = 0, arrastoPanY0 = 0;
 
         const TIPOS_GRAFICO = ["linha", "candle", "renko"];
-        const BRICK_SIZE_POR_ATIVO = { USTEC: 5, USDBRL: 0.02, BTCUSD: 50, USDJPY: 0.05, AUDJPY: 0.05, CADJPY: 0.05, HKDJPY: 0.05 };
+        const BRICK_SIZE_POR_ATIVO = { USTEC: 5, US500: 0.25, BTCUSD: 10, USDJPY: 0.01 };
         function brickSizeDoAtivo(ativo) {
             if (BRICK_SIZE_POR_ATIVO[ativo]) return BRICK_SIZE_POR_ATIVO[ativo];
             const d = estado[ativo];
@@ -436,6 +524,12 @@
         function formatarNumero(valor, casas = 0) {
             if (typeof valor !== "number" || !isFinite(valor)) return "--";
             return valor.toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
+        }
+        function formatarUsd(valor, casas = 2) {
+            const v = Number(valor);
+            if (!isFinite(v)) return "--";
+            const sinal = v > 0 ? "+" : v < 0 ? "-" : "";
+            return `${sinal}US$ ${formatarNumero(Math.abs(v), casas)}`;
         }
         function horaDe(iso) {
             if (!iso) return "--:--:--";
@@ -459,11 +553,32 @@
             recebidoEm[ativo] = deSnapshot && !isNaN(carimbo) ? carimbo : agora;
             const tsEa = Date.parse(dados.ts || "");
             ultimoTsEa[ativo] = isNaN(tsEa) ? agora : tsEa;
-            const serie = historico[ativo] || (historico[ativo] = { precos: [], deltas: [] });
+            const serie = historico[ativo] || (historico[ativo] = { precos: [], deltas: [], tempos: [], velas1m: [] });
+            if (!serie.tempos) serie.tempos = [];
+            if (!serie.velas1m) serie.velas1m = [];
             const preco = Number(dados.last);
             if (isFinite(preco) && preco > 0) {
                 serie.precos.push(preco);
+                // Armazena o tempo de chegada de cada tick (estavel, sem tremor).
+                const t = Math.floor(Date.now() / 1000);
+                const ultimo = serie.tempos.length ? serie.tempos[serie.tempos.length - 1] : 0;
+                serie.tempos.push(Math.max(t, ultimo + 1));
                 if (serie.precos.length > HIST_MAX) serie.precos.shift();
+                if (serie.tempos.length > HIST_MAX) serie.tempos.shift();
+
+                // Velas de 1 minuto reais do MT5 (iguais ao grafico do terminal).
+                const adicionarVela = (barra) => {
+                    if (!barra || typeof barra.t !== "number" || !isFinite(barra.t)) return;
+                    const vela = { time: Math.floor(barra.t), open: Number(barra.o), high: Number(barra.h), low: Number(barra.l), close: Number(barra.c) };
+                    if (!isFinite(vela.open) || !isFinite(vela.close)) return;
+                    const idx = serie.velas1m.findIndex((v) => v.time === vela.time);
+                    if (idx >= 0) serie.velas1m[idx] = vela; else serie.velas1m.push(vela);
+                    serie.velas1m.sort((a, b) => a.time - b.time);
+                    while (serie.velas1m.length > VELAS_MAX) serie.velas1m.shift();
+                };
+                adicionarVela(dados.bar1m);
+                adicionarVela(dados.bar1m_prev);
+                if (Array.isArray(dados.velas1m)) dados.velas1m.forEach(adicionarVela);
             }
             serie.deltas.push(Number(dados.delta) || 0);
             if (serie.deltas.length > HIST_MAX) serie.deltas.shift();
@@ -544,6 +659,8 @@
                 if (dados.tipo === "snapshot") { aplicarSnapshot(dados); return; }
                 if (dados.tipo === "ia") { renderizarIA(dados.ia || {}, true); return; }
                 if (dados.tipo === "executor") { renderizarExecutor(dados.executor); return; }
+                if (dados.tipo === "mt5") { mt5Dados = dados.mt5_posicoes || null; renderizarMt5Posicoes(mt5Dados); renderizarPosicoesSimuladas(posicoesSimuladas); atualizarPnlTopo(); return; }
+                if (dados.tipo === "giro") { renderizarGiro(dados.giro); return; }
                 atualizarInterface(dados);
             };
             socket.onclose = () => {
@@ -558,12 +675,18 @@
             Object.keys(telemetria).forEach((ativo) => {
                 const dados = telemetria[ativo];
                 if (!dados || !dados.ativo) return;
+                garantirAtivo(dados.ativo || ativo);
                 estado[ativo] = dados;
                 registrarAmostra(ativo, dados, true);
                 renderizarCard(ativo, dados);
             });
             if (snapshot.ia) renderizarIA(snapshot.ia, true);
             renderizarExecutor(snapshot.executor);
+            mt5Dados = snapshot.mt5_posicoes || null;
+            renderizarMt5Posicoes(mt5Dados);
+            if (snapshot.giro !== undefined) renderizarGiro(snapshot.giro);
+            renderizarPosicoesSimuladas(posicoesSimuladas);
+            atualizarPnlTopo();
             atualizarFrescor();
             renderizarSidebar();
             desenharGraficoPrincipal();
@@ -571,19 +694,28 @@
             adicionarLog("SISTEMA", `snapshot: ${Object.keys(telemetria).join(", ") || "sem telemetria"}` + (snapshot.ia ? ` • IA ${snapshot.ia.regime || "?"}` : " • IA vazia"));
         }
 
+        const ultimoLogAtivo = {};
+        let ultimaSidebar = 0;
         function atualizarInterface(dados) {
-            const ativo = dados.ativo || "DESCONHECIDO";
+            const ativo = garantirAtivo(dados.ativo || "DESCONHECIDO");
+            const agora = Date.now();
             estado[ativo] = dados;
             registrarAmostra(ativo, dados);
             renderizarCard(ativo, dados);
             renderizarIA(dados, false);
-            renderizarSidebar();
-            if (ativo === ativoSelecionado) { desenharGraficoPrincipal(); atualizarMetricas(); atualizarHeaderYahoo(); }
-            const absorcao = dados.absorcao ? ` absorcao=${dados.absorcao.lado}` : "";
-            adicionarLog(ativo, `last=${formatarPreco(dados.last)} delta=${formatarNumero(dados.delta)} imb=${formatarNumero(dados.imbalance, 2)} ticks=${dados.janela_ticks ?? dados.ticks}${absorcao} pode_operar=${dados.pode_operar}`);
+            // Sidebar inteira e reconstruida: no maximo 2x por segundo.
+            if (agora - ultimaSidebar >= 500) { ultimaSidebar = agora; renderizarSidebar(); }
+            if (ativo === ativoSelecionado) { desenharGraficoPrincipal(); atualizarMetricas(); atualizarHeaderYahoo(); atualizarPnlTopo(); }
+            // Console: no maximo 1 linha por ativo a cada 400 ms, para nao travar a tela.
+            if (!ultimoLogAtivo[ativo] || agora - ultimoLogAtivo[ativo] >= 400) {
+                ultimoLogAtivo[ativo] = agora;
+                const absorcao = dados.absorcao ? ` absorcao=${dados.absorcao.lado}` : "";
+                adicionarLog(ativo, `last=${formatarPreco(dados.last)} delta=${formatarNumero(dados.delta)} imb=${formatarNumero(dados.imbalance, 2)} ticks=${dados.janela_ticks ?? dados.ticks}${absorcao} pode_operar=${dados.pode_operar}`);
+            }
         }
 
         function renderizarIA(dados, deIa = false) {
+            iaAtual = dados || null;
             if (dados.regime) {
                 const regime = document.getElementById("ia-regime");
                 regime.innerText = dados.regime;
@@ -602,6 +734,7 @@
 
         function renderizarExecutor(executor) {
             const el = (id) => document.getElementById(id);
+            ultimoExecutor = executor || null;
             const status = el("exec-status");
             if (!executor) {
                 ["entradas","acertos","erros","expirados","taxa","pnl"].forEach((campo) => { const alvo = el(`exec-${campo}`); if (alvo) alvo.innerText = "--"; });
@@ -619,16 +752,22 @@
             const elTaxa = el("exec-taxa");
             elTaxa.innerText = `${taxa.toFixed(1).replace(".", ",")}%`;
             elTaxa.className = `text-2xl font-mono font-bold ${taxa >= 50 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
-            const pnl = Number(executor.pnl_bps_total) || 0;
             const elPnl = el("exec-pnl");
-            elPnl.innerText = `${pnl > 0 ? "+" : ""}${formatarNumero(pnl, 1)}`;
-            elPnl.className = `text-2xl font-mono font-bold ${pnl > 0 ? "text-[#00c805]" : pnl < 0 ? "text-[#ff3b30]" : "text-white"}`;
+            const pnlUsd = (typeof pnlRealizadoUsdTotal === "number") ? pnlRealizadoUsdTotal : null;
+            if (pnlUsd === null) {
+                elPnl.innerText = "--";
+                elPnl.className = "text-2xl font-mono font-bold text-white";
+            } else {
+                elPnl.innerText = formatarUsd(pnlUsd, 2);
+                elPnl.className = `text-2xl font-mono font-bold ${pnlUsd > 0 ? "text-[#00c805]" : pnlUsd < 0 ? "text-[#ff3b30]" : "text-white"}`;
+            }
             const abertas = Number(executor.abertas) || 0;
             const encerradas = (executor.acertos || 0) + (executor.erros || 0) + (executor.expirados || 0);
             status.innerText = abertas > 0 ? `EM POSIÇÃO (${abertas})` : "MONITORANDO";
             status.className = abertas > 0 ? "text-xs font-bold px-2 py-1 rounded bg-amber-500/20 text-amber-300" : "text-xs font-bold px-2 py-1 rounded bg-[#00c805]/20 text-[#00c805]";
             el("exec-atualizacao").innerText = horaDe(executor.atualizado_em);
-            el("exec-detalhe").innerText = `${encerradas} encerradas (ordens enviadas ao MT5) • pnl médio ${formatarNumero(Number(executor.pnl_bps_medio) || 0, 1)} bps • abertas ${abertas}`;
+            const pnlMedioTxt = (pnlUsd !== null && encerradas > 0) ? ` • pnl médio ${formatarUsd(pnlUsd / encerradas, 2)}` : "";
+            el("exec-detalhe").innerText = `${encerradas} encerradas (ordens enviadas ao MT5)${pnlMedioTxt} • abertas ${abertas}`;
         }
 
         function criarCard(ativo) {
@@ -638,10 +777,19 @@
             secao.innerHTML = `
                 <div class="flex justify-between items-center mb-4">
                     <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Camadas 2 &amp; 4 • Microestrutura</h2>
-                    <div class="flex items-center gap-2">
-                        <span data-campo="status-operacao" class="text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300">--</span>
-                        <span class="text-xs font-mono font-bold bg-[#2a2a2a] px-2 py-1 rounded text-[#00c805]">${ativo}</span>
+                                            <div class="text-right">
+                        <div class="flex items-center justify-end gap-2">
+                            <span data-campo="status-operacao" class="text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300">--</span>
+                            <span class="text-xs font-mono font-bold bg-[#2a2a2a] px-2 py-1 rounded text-[#00c805]">${ativo}</span>
+                        </div>
+                        <div data-campo="pnl-card" class="mt-1 text-[11px] font-mono font-bold text-[#9aa0a6]">PnL: --</div>
                     </div>
+                </div>
+                <div class="flex items-center gap-2 mb-4">
+                    <button data-campo="btn-play" onclick="controleAtivo('${ativo}','play')" title="Play: liberar novas entradas" class="px-2.5 py-1.5 rounded text-xs font-bold cursor-pointer">▶ Play</button>
+                    <button data-campo="btn-pause" onclick="controleAtivo('${ativo}','pause')" title="Pause: bloquear novas entradas" class="px-2.5 py-1.5 rounded text-xs font-bold cursor-pointer">⏸ Pause</button>
+                    <button onclick="controleAtivo('${ativo}','zerar')" title="Zerar: fechar a posição aberta deste ativo" class="px-2.5 py-1.5 rounded bg-[#ff3b30]/20 text-[#ff3b30] hover:bg-[#ff3b30]/30 text-xs font-bold cursor-pointer">⏹ Zerar</button>
+                    <span data-campo="controle" class="text-[10px] font-mono text-[#9aa0a6] ml-1">estado: PLAY</span>
                 </div>
                 <div class="grid grid-cols-2 gap-4 mb-4">
                     <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]">
@@ -682,6 +830,14 @@
                         <span class="text-xs text-[#9aa0a6] block">Janela / Amplitude</span>
                         <span data-campo="janela" class="text-xs font-mono text-slate-300">0 ticks • 0.0 bps</span>
                     </div>
+                    <div class="bg-[#121212]/60 p-2.5 rounded-lg border border-[#2a2a2a]">
+                        <span class="text-xs text-[#9aa0a6] block">Gain % (acertos)</span>
+                        <span data-campo="gain" class="text-xs font-mono font-bold text-slate-300">--%</span>
+                    </div>
+                    <div class="bg-[#121212]/60 p-2.5 rounded-lg border border-[#2a2a2a]">
+                        <span class="text-xs text-[#9aa0a6] block">PnL Realizado (US$)</span>
+                        <span data-campo="pnl-ativo" class="text-xs font-mono font-bold text-slate-300">--</span>
+                    </div>
                 </div>
             `;
             return secao;
@@ -690,10 +846,11 @@
         function renderizarCard(ativo, dados) {
             const container = document.getElementById("cards-micro");
             let card = document.getElementById(`card-${ativo}`);
-            if (!card) {
+                        if (!card) {
                 if (container.children.length === 1 && !container.children[0].id.startsWith("card-")) container.innerHTML = "";
                 card = criarCard(ativo);
                 container.appendChild(card);
+                atualizarGainsAtivos();
             }
             const campo = (nome) => card.querySelector(`[data-campo="${nome}"]`);
             campo("preco").innerText = formatarPreco(dados.last);
@@ -719,15 +876,230 @@
             desenharSparkline(card.querySelector('[data-campo="spark"]'), (historico[ativo] || {}).precos || []);
             const elStatus = campo("status-operacao");
             const liberado = dados.pode_operar === true;
-            elStatus.innerText = liberado ? "OPERANDO" : (dados.bloqueado_por_comando ? "BLOQUEADO" : "MONITORANDO");
-            elStatus.className = `text-xs font-bold px-2 py-1 rounded ${liberado ? "bg-[#00c805]/20 text-[#00c805]" : "bg-[#2a2a2a] text-slate-300"}`;
+            const pausado = String(controleAtivos[ativo] || "PLAY").toUpperCase() === "PAUSE";
+            aplicarEstadoControleCard(card, ativo, pausado);
+            atualizarPnlCard(ativo);
+            if (pausado) {
+                elStatus.innerText = "PAUSADO";
+                elStatus.className = "text-xs font-bold px-2 py-1 rounded bg-amber-500/20 text-amber-300";
+            } else if (dados.pausado_por_operador) {
+                elStatus.innerText = "PAUSADO";
+                elStatus.className = "text-xs font-bold px-2 py-1 rounded bg-amber-500/20 text-amber-300";
+            } else {
+                elStatus.innerText = liberado ? "OPERANDO" : (dados.bloqueado_por_comando ? "BLOQUEADO" : "MONITORANDO");
+                elStatus.className = `text-xs font-bold px-2 py-1 rounded ${liberado ? "bg-[#00c805]/20 text-[#00c805]" : "bg-[#2a2a2a] text-slate-300"}`;
+            }
+        }
+
+                // ---------- Gains por ativo (auditoria financeira) ----------
+        async function atualizarGainsAtivos() {
+            try {
+                const resposta = await fetch(`${API_URL}/api/operacoes?limit=500`);
+                if (!resposta.ok) return;
+                const dados = await resposta.json();
+                const decisoes = dados.decisoes || [];
+                const porAtivo = {};
+                decisoes.forEach((d) => {
+                    const a = (d.ativo || "").toUpperCase();
+                    if (!a) return;
+                    if (!porAtivo[a]) porAtivo[a] = { entradas: 0, acertos: 0, erros: 0, pnl: 0, pnlUsd: 0 };
+                    const g = porAtivo[a];
+                    g.entradas++;
+                    if (d.resultado === "ACERTO") g.acertos++;
+                    else if (d.resultado === "ERRO") g.erros++;
+                    if (typeof d.pnl_bps === "number") g.pnl += d.pnl_bps;
+                    const usd = pnlUsdDaDecisao(d);
+                    if (usd !== null) g.pnlUsd += usd;
+                });
+                gainsPorAtivo = porAtivo;
+                pnlRealizadoUsdTotal = Object.values(porAtivo).reduce((s, g) => s + (Number(g.pnlUsd) || 0), 0);
+                if (ultimoExecutor) renderizarExecutor(ultimoExecutor);
+                posicoesSimuladas = dados.abertas || {};
+                renderizarPosicoesSimuladas(posicoesSimuladas);
+                atualizarPnlTopo();
+                Object.keys(porAtivo).forEach((ativo) => {
+                    const g = porAtivo[ativo];
+                    const card = document.getElementById(`card-${ativo}`);
+                    if (!card) return;
+                    const campo = (nome) => card.querySelector(`[data-campo="${nome}"]`);
+                    const taxa = (g.acertos + g.erros) > 0 ? (g.acertos / (g.acertos + g.erros) * 100) : 0;
+                    const elGain = campo("gain");
+                    if (elGain) {
+                        elGain.innerText = `${taxa.toFixed(1).replace(".", ",")}%`;
+                        elGain.className = `text-xs font-mono font-bold ${taxa >= 50 ? "text-[#00c805]" : taxa > 0 ? "text-amber-400" : "text-[#ff3b30]"}`;
+                    }
+                    const elPnl = campo("pnl-ativo");
+                    if (elPnl) {
+                        const usd = Number(g.pnlUsd) || 0;
+                        elPnl.innerText = formatarUsd(usd, 2);
+                        elPnl.className = `text-xs font-mono font-bold ${usd > 0 ? "text-[#00c805]" : usd < 0 ? "text-[#ff3b30]" : "text-slate-300"}`;
+                    }
+                });
+            } catch (erro) {
+                // silencioso: nao polui o console
+            }
+        }
+
+        // ---------- Controle por ativo (operador) ----------
+        function aplicarEstadoControleCard(card, ativo, pausado) {
+            if (!card) return;
+            const elControle = card.querySelector('[data-campo="controle"]');
+            if (elControle) {
+                elControle.innerText = `estado: ${pausado ? "PAUSADO" : "PLAY"}`;
+                elControle.className = `text-[10px] font-mono ml-1 ${pausado ? "text-amber-300" : "text-[#00c805]"}`;
+            }
+            const btnPlay = card.querySelector('[data-campo="btn-play"]');
+            const btnPause = card.querySelector('[data-campo="btn-pause"]');
+            if (btnPlay) {
+                btnPlay.className = `px-2.5 py-1.5 rounded text-xs font-bold cursor-pointer ${pausado ? "bg-[#00c805]/10 text-[#00c805]/60 hover:bg-[#00c805]/20" : "bg-[#00c805] text-black shadow-[0_0_8px_rgba(0,200,5,0.5)]"}`;
+                btnPlay.title = pausado ? "Play: liberar novas entradas" : "Em PLAY: entradas liberadas";
+            }
+            if (btnPause) {
+                btnPause.className = `px-2.5 py-1.5 rounded text-xs font-bold cursor-pointer ${pausado ? "bg-amber-500 text-black shadow-[0_0_8px_rgba(245,158,11,0.5)]" : "bg-amber-500/10 text-amber-300/60 hover:bg-amber-500/20"}`;
+                btnPause.title = pausado ? "Em PAUSE: entradas bloqueadas" : "Pause: bloquear novas entradas";
+            }
+        }
+        async function carregarControlesAtivos() {
+            try {
+                const resposta = await fetch(`${API_URL}/api/controle/ativos`);
+                if (!resposta.ok) return;
+                const dados = await resposta.json();
+                controleAtivos = dados.controle_ativos || {};
+                ORDEM_ATIVOS.forEach((ativo) => {
+                    const card = document.getElementById(`card-${ativo}`);
+                    if (!card) return;
+                    const pausado = String(controleAtivos[ativo] || "PLAY").toUpperCase() === "PAUSE";
+                    aplicarEstadoControleCard(card, ativo, pausado);
+                    const d = estado[ativo];
+                    if (d) renderizarCard(ativo, d);
+                });
+                renderizarCamadas();
+            } catch (erro) { /* silencioso */ }
+        }
+        async function controleAtivo(ativo, acao) {
+            try {
+                const resposta = await fetch(`${API_URL}/api/controle/ativo`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ ativo, acao }),
+                });
+                const dados = await resposta.json();
+                if (!resposta.ok) throw new Error(dados.detail || `HTTP ${resposta.status}`);
+                if (acao === "play" || acao === "pause") {
+                    const novo = acao === "play" ? "PLAY" : "PAUSE";
+                    const jaEstava = String(controleAtivos[ativo] || "PLAY").toUpperCase() === novo;
+                    controleAtivos[ativo] = novo;
+                    adicionarLog("CONTROLE", `${ativo}: ${novo === "PLAY" ? "Play" : "Pause"} ${jaEstava ? "(já estava)" : "aplicado"} — ${dados.assinantes_notificados ?? 0} assinante(s) notificado(s).`);
+                } else {
+                    adicionarLog("CONTROLE", `${ativo}: Zerar enviado — ${dados.assinantes_notificados ?? 0} assinante(s) notificado(s).`);
+                }
+                await carregarControlesAtivos();
+            } catch (erro) {
+                adicionarLog("ERRO", `falha no controle ${ativo}/${acao}: ${erro.message}`);
+            }        }
+
+        // ---------- Camadas (escopo dos sinais à ordem) ----------
+        async function carregarCamadas() {
+            try {
+                const resposta = await fetch(`${API_URL}/api/operacoes?limit=200&todos=true`);
+                if (resposta.ok) {
+                    const dados = await resposta.json();
+                    camadasDecisoes = {};
+                    (dados.decisoes || []).forEach((d) => {
+                        const a = String(d.ativo || "").toUpperCase();
+                        if (!a) return;
+                        if (!camadasDecisoes[a] || String(d.ts || "") > String(camadasDecisoes[a].ts || "")) {
+                            camadasDecisoes[a] = d;
+                        }
+                    });
+                    camadasAbertas = dados.abertas || {};
+                }
+            } catch (erro) { /* silencioso */ }
+            renderizarCamadas();
+        }
+        function renderizarCamadas() {
+            const caixa = document.getElementById("camadas-pipeline");
+            if (!caixa) return;
+            const status = document.getElementById("camadas-status");
+            const ativos = ativosConhecidos.slice();
+            if (!ativos.length) return;
+            if (status) { status.innerText = `${ativos.length} ativo(s)`; status.className = "text-xs font-bold px-2 py-1 rounded bg-[#00c805]/20 text-[#00c805]"; }
+            const esc = (v) => String(v ?? "--").replace(/</g, "&lt;");
+            const cel = (titulo, linhas, cor = "text-slate-300") => `
+                <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]">
+                    <div class="text-[10px] uppercase tracking-wider text-[#9aa0a6] font-bold mb-1">${titulo}</div>
+                    <div class="font-mono text-[11px] ${cor} space-y-0.5">${linhas.map((l) => `<div>${l}</div>`).join("")}</div>
+                </div>`;
+            const config = configAtual || {};
+            caixa.innerHTML = ativos.map((ativo) => {
+                const d = estado[ativo] || null;
+                const dec = camadasDecisoes[ativo] || null;
+                const aberta = camadasAbertas[ativo] || null;
+                const pausado = String(controleAtivos[ativo] || "PLAY").toUpperCase() === "PAUSE";
+                const ia = iaAtual || {};
+                const absorcao = d && d.absorcao ? d.absorcao : null;
+                const col1 = d ? [
+                    `last ${formatarPreco(Number(d.last) || NaN)}`, 
+                    `bid ${formatarPreco(Number(d.bid) || NaN)} / ask ${formatarPreco(Number(d.ask) || NaN)}`, 
+                    `vol ${formatarNumero(Number(d.vol) || 0)} · ticks ${d.janela_ticks ?? d.ticks ?? 0}`, 
+                    `book ${d.book_util ? "útil" : (d.book_disponivel ? "simétrico" : "sem book")}`,
+                ] : ["sem telemetria"];
+                const col2 = d ? [
+                    `delta ${formatarNumero(Number(d.delta) || 0)}`,
+                    `C ${formatarNumero(Number(d.agressao_compra) || 0)} / V ${formatarNumero(Number(d.agressao_venda) || 0)}`,
+                    `imbalance ${(Number(d.imbalance) || 0).toFixed(2)}`,
+                    `amplitude ${formatarNumero(Number(d.amplitude_bps) || 0, 1)} bps`,
+                ] : ["--"];
+                const col4 = d ? [
+                    `sinal: ${absorcao ? (absorcao.lado === "COMPRA" ? "ABSORÇÃO COMPRA" : "EXAUSTÃO VENDA") : "sem sinal"}`,
+                    `delta sinal ${absorcao ? formatarNumero(Number(absorcao.delta) || 0) : "--"}`,
+                    `regime local ${esc(d.regime_local || "--")}`,
+                    `amplitude sinal ${absorcao ? formatarNumero(Number(absorcao.amplitude_bps) || 0, 1) : "--"} bps`,
+                ] : ["--"];
+                const colIA = [
+                    `regime ${esc(ia.regime || "--")}`,
+                    `mão ${ia.multiplicador_mao != null ? Number(ia.multiplicador_mao).toFixed(1) + "x" : "--"}`,
+                    `motivo: ${esc((ia.motivo || "--").slice(0, 90))}${(ia.motivo || "").length > 90 ? "..." : ""}`,
+                ];
+                const col6 = d ? [
+                    `pode operar: ${d.pode_operar ? "SIM" : "NÃO"}`,
+                    `operar=${d.robo_ativo ? "on" : "off"} · horário=${d.dentro_horario ? "ok" : "fora"}`,
+                    `controle: ${pausado ? "PAUSADO" : "PLAY"} · stop USD: ${Number(config.stop_financeiro_usd) > 0 ? formatarNumero(Number(config.stop_financeiro_usd), 2) : "off"}`,
+                    `autorizados: ${esc((d.ativos_autorizados || []).join(",") || "--")}`,
+                ] : [`controle: ${pausado ? "PAUSADO" : "PLAY"}`];
+                const colExec = dec ? [
+                    `última: ${esc(dec.decisao || "--")} ${esc(dec.lado || "")} ${dec.resultado ? "· " + esc(dec.resultado) : ""}`,
+                    `preço ${formatarPreco(Number(dec.preco_saida || dec.preco_entrada) || NaN)}${pnlUsdDaDecisao(dec) !== null ? " · pnl " + formatarUsd(pnlUsdDaDecisao(dec), 2) : ""}`,
+                    `motivo: ${esc(dec.motivo || "--")} · ${esc((dec.ts || "").slice(11, 19))}`,
+                    `enviado MT5: ${dec.enviado_mt5 ? "SIM" : "não"} · ${esc(dec.modo || "--")}`,
+                ] : ["sem decisão registrada"];
+                const colAberta = aberta ? [
+                    `ABERTA ${esc(aberta.lado)} @ ${formatarPreco(Number(aberta.preco_entrada) || NaN)}`,
+                    `stop ${formatarPreco(Number(aberta.stop) || NaN)} / alvo ${formatarPreco(Number(aberta.alvo) || NaN)}`,
+                ] : [];
+                return `
+                    <div class="yf-card p-4">
+                        <div class="flex items-center justify-between mb-3">
+                            <div class="text-sm font-bold text-white">${ativo}</div>
+                            <span class="text-[11px] font-bold px-2 py-0.5 rounded ${pausado ? "bg-amber-500/20 text-amber-300" : (d && d.pode_operar ? "bg-[#00c805]/20 text-[#00c805]" : "bg-[#2a2a2a] text-slate-300")}">${pausado ? "PAUSADO" : (d && d.pode_operar ? "LIBERADO" : "BLOQUEADO")}</span>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+                            ${cel("1 · Coleta EA/MT5", col1)}
+                            ${cel("2 · Microestrutura", col2)}
+                            ${cel("4 · Sinal / Absorção", col4, absorcao ? "text-[#00c805]" : "text-slate-300")}
+                            ${cel("3 & 5 · Contexto IA", colIA, "text-indigo-300")}
+                            ${cel("6 · Gestão de Risco", col6)}
+                            ${cel("7 · Executor → Ordem", [...colAberta, ...colExec], dec ? "text-slate-200" : "text-[#9aa0a6]")}
+                        </div>
+                    </div>`;
+            }).join("");
         }
 
         // ---------- Sidebar Yahoo ----------
         function renderizarSidebar() {
             const lista = document.getElementById("yf-lista");
             if (!lista) return;
-            const ativos = ATIVOS_CONHECIDOS.slice();
+            const ativos = ativosConhecidos.slice();
             lista.innerHTML = "";
             ativos.forEach((ativo) => {
                 const d = estado[ativo];
@@ -775,6 +1147,7 @@
             atualizarHeaderYahoo();
             desenharGraficoPrincipal();
             atualizarMetricas();
+            atualizarPnlTopo();
             fecharSidebar();
         }
 
@@ -827,29 +1200,27 @@
         const FATOR_TF = {"1m":20,"5m":40,"15m":60,"1h":80,"4h":100,"1D":120,"1S":120,"1M":120,"3M":120,"6M":120,"YTD":120,"1A":120,"2A":120,"5A":120,"10A":120,"TUDO":120};
         function baseCountTf() { return FATOR_TF[timeframeSelecionado] || 120; }
         function zoomX(fator) {
-            const len = (historico[ativoSelecionado] || {}).precos?.length || 0;
-            if (!len) return;
-            if (viewXCount === null) viewXCount = Math.min(baseCountTf(), len);
-            viewXCount = Math.max(2, Math.min(len, viewXCount));
-            const novo = Math.max(2, Math.min(len, Math.round(viewXCount / fator)));
-            const fim = viewXStart + viewXCount;
-            viewXCount = novo;
-            viewXStart = Math.max(0, Math.min(Math.max(0, len - viewXCount), fim - viewXCount));
-            desenharGraficoPrincipal();
+            const chart = garantirGrafico();
+            if (!chart) return;
+            if (fator >= 1) chart.timeScale().zoomIn(); else chart.timeScale().zoomOut();
         }
         function panX(frac) {
-            const len = (historico[ativoSelecionado] || {}).precos?.length || 0;
-            if (!len) return;
-            if (viewXCount === null) viewXCount = Math.min(baseCountTf(), len);
-            viewXCount = Math.max(2, Math.min(len, viewXCount));
-            const passo = Math.max(1, Math.round(viewXCount * frac));
-            const maxStart = Math.max(0, len - viewXCount);
-            viewXStart = Math.max(0, Math.min(maxStart, viewXStart + passo));
+            const chart = garantirGrafico();
+            if (!chart) return;
+            const pos = chart.timeScale().scrollPosition();
+            chart.timeScale().scrollToPosition(pos + (frac > 0 ? -10 : 10), false);
+        }
+        function zoomYFn(fator) { /* escala de preco e automatica na biblioteca */ }
+        function panYFn(dir) { /* escala de preco e automatica na biblioteca */ }
+        function resetView() {
+            viewXStart = 0;
+            viewXCount = null;
+            zoomY = 1;
+            panY = 0;
+            const chart = garantirGrafico();
+            if (chart) chart.timeScale().fitContent();
             desenharGraficoPrincipal();
         }
-        function zoomYFn(fator) { zoomY = Math.max(0.3, Math.min(8, zoomY * fator)); panY = Math.max(-2, Math.min(2, panY)); desenharGraficoPrincipal(); }
-        function panYFn(dir) { panY = Math.max(-2, Math.min(2, panY + dir * 0.25)); desenharGraficoPrincipal(); }
-        function resetView() { viewXStart = 0; viewXCount = null; zoomY = 1; panY = 0; desenharGraficoPrincipal(); }
         function aplicarEscalaY(minD, maxD) {
             const centro = (minD + maxD) / 2;
             const faixa = (maxD - minD) || Math.abs(maxD) * 1e-4 || 1;
@@ -867,9 +1238,9 @@
             return { min, max };
         }
 
-        function desenharGraficoPrincipal() {
+        function desenharGraficoCanvasAntigo() {
             const canvas = document.getElementById("yf-chart");
-            if (!canvas) return;
+            if (!canvas || !canvas.getContext) return;
             const dpr = window.devicePixelRatio || 1;
             const largura = canvas.clientWidth || 800;
             const altura = canvas.clientHeight || 360;
@@ -970,7 +1341,7 @@
                         const top = yV(Math.max(v.o, v.c));
                         const bot = yV(Math.min(v.o, v.c));
                         const bodyH = Math.max(1, bot - top);
-                        const bodyW = Math.max(2, passoV * 0.6);
+                        const bodyW = Math.max(1, passoV * 0.45);
                         ctx.fillStyle = cor;
                         ctx.fillRect(xV(i) - bodyW / 2, top, bodyW, bodyH);
                     });
@@ -1010,8 +1381,8 @@
                     const minRR = e.min, maxRR = e.max, faixaR = (maxRR - minRR) || 1e-4;
                     const passoR = areaW / Math.max(1, bricksVis.length);
                     const yR = (p) => margemTop + areaH - ((p - minRR) / faixaR) * areaH;
-                    // largura do brick: 80% do passo, no minimo 2px e no maximo 40px
-                    const brickW = Math.max(2, Math.min(40, passoR * 0.8));
+                    // blocos pequenos: 55% do passo, no minimo 1px e no maximo 14px
+                    const brickW = Math.max(1, Math.min(14, passoR * 0.275));
                     bricksVis.forEach((b, i) => {
                         const x0 = margemEsq + i * passoR + (passoR - brickW) / 2;
                         const yTop = yR(Math.max(b.open, b.close));
@@ -1029,11 +1400,30 @@
 
             if (tipoEfetivo === "linha") {
                 const subiu = serie[serie.length - 1] >= serie[0];
+                const cor = subiu ? "#00c805" : "#ff3b30";
+                // area suave sob a linha
                 ctx.beginPath();
-                serie.forEach((p, i) => i ? ctx.lineTo(x(i), y(p)) : ctx.moveTo(x(0), y(0)));
-                ctx.strokeStyle = subiu ? "#00c805" : "#ff3b30";
-                ctx.lineWidth = 2;
+                serie.forEach((p, i) => i ? ctx.lineTo(x(i), y(p)) : ctx.moveTo(x(0), y(serie[0])));
+                ctx.lineTo(x(serie.length - 1), margemTop + areaH);
+                ctx.lineTo(x(0), margemTop + areaH);
+                ctx.closePath();
+                const gradiente = ctx.createLinearGradient(0, margemTop, 0, margemTop + areaH);
+                gradiente.addColorStop(0, subiu ? "rgba(0,200,5,0.22)" : "rgba(255,59,48,0.22)");
+                gradiente.addColorStop(1, "rgba(0,0,0,0)");
+                ctx.fillStyle = gradiente;
+                ctx.fill();
+                // linha
+                ctx.beginPath();
+                serie.forEach((p, i) => i ? ctx.lineTo(x(i), y(p)) : ctx.moveTo(x(0), y(serie[0])));
+                ctx.strokeStyle = cor;
+                ctx.lineWidth = 1.6;
+                ctx.lineJoin = "round";
                 ctx.stroke();
+                // ponto do ultimo preco
+                ctx.beginPath();
+                ctx.arc(x(serie.length - 1), y(serie[serie.length - 1]), 2.5, 0, Math.PI * 2);
+                ctx.fillStyle = cor;
+                ctx.fill();
             }
 
             const labels = [0, Math.floor(serie.length/4), Math.floor(serie.length/2), Math.floor(3*serie.length/4), serie.length-1];
@@ -1043,6 +1433,219 @@
             }
             const info = document.getElementById("view-info");
             if (info) info.innerText = `${serie.length} pts (de ${serieCompleta.length}) · zoomY ${zoomY.toFixed(1)}x`;
+        }
+
+        // ---------- Grafico profissional (TradingView Lightweight Charts) ----------
+        let graficoPrincipal = null;
+        let serieGrafico = null;
+        let chaveSerieAtual = null;
+
+        function garantirGrafico() {
+            const container = document.getElementById("yf-chart");
+            if (!container || typeof LightweightCharts === "undefined") return null;
+            if (!graficoPrincipal) {
+                graficoPrincipal = LightweightCharts.createChart(container, {
+                    autoSize: true,
+                    layout: { background: { color: "#121212" }, textColor: "#9aa0a6", fontSize: 11 },
+                    grid: { vertLines: { color: "#1f1f1f" }, horzLines: { color: "#1f1f1f" } },
+                    // Escala de preco a direita, como nos graficos de mercado.
+                    rightPriceScale: { borderColor: "#2a2a2a", scaleMargins: { top: 0.08, bottom: 0.08 } },
+                    timeScale: { borderColor: "#2a2a2a", timeVisible: true, secondsVisible: true, rightOffset: 4 },
+                    crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+                    handleScroll: true,
+                    handleScale: true,
+                });
+            }
+            return graficoPrincipal;
+        }
+
+        // Tempos avancam com o relogio: cada redesenho move o eixo para a direita.
+        function temposSinteticos(n) {
+            const agora = Math.floor(Date.now() / 1000);
+            const inicio = agora - n + 1;
+            return Array.from({ length: n }, (_, i) => inicio + i);
+        }
+
+        function dadosCandle(serie, tempos, porVela = 5) {
+            const velas = [];
+            const num = Math.floor(serie.length / porVela);
+            for (let i = 0; i < num; i++) {
+                const fatia = serie.slice(i * porVela, (i + 1) * porVela);
+                velas.push({
+                    time: tempos[(i + 1) * porVela - 1],
+                    open: fatia[0],
+                    high: Math.max(...fatia),
+                    low: Math.min(...fatia),
+                    close: fatia[fatia.length - 1],
+                });
+            }
+            return velas;
+        }
+
+        function dadosRenko(serie, tempos, brickSize) {
+            const tijolos = [];
+            let atual = serie[0];
+            for (let i = 1; i < serie.length; i++) {
+                const p = serie[i];
+                let guarda = 0;
+                while (p - atual >= brickSize && guarda < 1000) {
+                    const open = atual;
+                    const close = atual + brickSize;
+                    const maisUm = (p - (atual + brickSize)) >= brickSize;
+                    const high = maisUm ? close : Math.max(close, p);
+                    tijolos.push({ time: tempos[i], open, high, low: open, close });
+                    atual += brickSize;
+                    guarda++;
+                }
+                guarda = 0;
+                while (atual - p >= brickSize && guarda < 1000) {
+                    const open = atual;
+                    const close = atual - brickSize;
+                    const maisUm = (atual - brickSize - p) >= brickSize;
+                    const low = maisUm ? close : Math.min(close, p);
+                    tijolos.push({ time: tempos[i], open, high: open, low, close });
+                    atual -= brickSize;
+                    guarda++;
+                }
+            }
+            // Tijodo parcial em formacao: oscila conforme o preco ao vivo, mesmo
+            // sem fechar um brick completo (faz o bloco ticar dinamicamente).
+            const ultimoPreco = serie[serie.length - 1];
+            if (isFinite(ultimoPreco) && isFinite(atual) && Math.abs(ultimoPreco - atual) > 0) {
+                const open = atual;
+                const close = ultimoPreco;
+                const high = Math.max(open, close);
+                const low = Math.min(open, close);
+                tijolos.push({ time: tempos[tempos.length - 1], open, high, low, close });
+            }
+            // A biblioteca exige tempos unicos e crescentes: cada tijodo recebe um
+            // tempo crescente (sem colapsar tijodos do mesmo segundo).
+            const resultado = [];
+            let ultimoTempo = 0;
+            tijolos.forEach((t) => {
+                let tempo = Number(t.time);
+                if (!isFinite(tempo)) tempo = ultimoTempo + 1;
+                if (tempo <= ultimoTempo) tempo = ultimoTempo + 1;
+                resultado.push(Object.assign({}, t, { time: tempo }));
+                ultimoTempo = tempo;
+            });
+            return resultado;
+        }
+
+        const TF_SEGUNDOS = {"1m":60,"5m":300,"15m":900,"1h":3600,"4h":14400,"1D":86400,"1S":86400,"1M":86400,"3M":86400,"6M":86400,"YTD":86400,"1A":86400,"2A":86400,"5A":86400,"10A":86400,"TUDO":86400};
+        function agregarVelas(velas, segundos) {
+            const mapa = new Map();
+            velas.forEach((v) => {
+                const bucket = Math.floor(v.time / segundos) * segundos;
+                if (!mapa.has(bucket)) mapa.set(bucket, { time: bucket, open: v.open, high: v.high, low: v.low, close: v.close });
+                else {
+                    const b = mapa.get(bucket);
+                    b.high = Math.max(b.high, v.high);
+                    b.low = Math.min(b.low, v.low);
+                    b.close = v.close;
+                }
+            });
+            return Array.from(mapa.values()).sort((a, b) => a.time - b.time);
+        }
+
+        function desenharGraficoPrincipal() {
+            const chart = garantirGrafico();
+            if (!chart) return;
+            const historicoAtivo = historico[ativoSelecionado] || {};
+            const velas1m = historicoAtivo.velas1m || [];
+            const info = document.getElementById("view-info");
+            if (velas1m.length < 2) {
+                const serieCompleta = historicoAtivo.precos || [];
+                if (serieCompleta.length < 2) { if (info) info.innerText = "sem dados"; return; }
+                const tempos = (historicoAtivo.tempos && historicoAtivo.tempos.length === serieCompleta.length)
+                    ? historicoAtivo.tempos.slice() : temposSinteticos(serieCompleta.length);
+                const tipo = tipoGraficoSelecionado;
+                const chave = `${ativoSelecionado}|${tipo}|ticks`;
+                const precisaAjustar = chave !== chaveSerieAtual;
+                if (precisaAjustar) {
+                    if (serieGrafico) { chart.removeSeries(serieGrafico); serieGrafico = null; }
+                    if (tipo === "candle") serieGrafico = chart.addCandlestickSeries({ upColor:"#00c805", downColor:"#ff3b30", borderVisible:false, wickUpColor:"#00c805", wickDownColor:"#ff3b30" });
+                    else if (tipo === "renko") serieGrafico = chart.addCandlestickSeries({ upColor:"#00c805", downColor:"#ff3b30", borderVisible:false, wickVisible:true, wickUpColor:"#00c805", wickDownColor:"#ff3b30" });
+                    else serieGrafico = chart.addAreaSeries({ lineColor:"#00c805", topColor:"rgba(0,200,5,0.25)", bottomColor:"rgba(0,0,0,0)", lineWidth:2 });
+                    chaveSerieAtual = chave;
+                }
+                // Alinha todos os tipos ao mesmo conjunto de velas (5 ticks), para que o
+                // historico e o eixo de tempo sejam iguais entre linha, candle e renko.
+                const velasTicks = dadosCandle(serieCompleta, tempos);
+                const baseTempos = velasTicks.length >= 2 ? velasTicks.map((v) => v.time) : tempos;
+                const baseCloses = velasTicks.length >= 2 ? velasTicks.map((v) => v.close) : serieCompleta;
+                if (tipo === "candle") {
+                    if (velasTicks.length >= 2) serieGrafico.setData(velasTicks);
+                    else serieGrafico.setData(serieCompleta.map((p, i) => ({ time: tempos[i], open: p, high: p, low: p, close: p })));
+                } else if (tipo === "renko") {
+                    const tijolos = dadosRenko(baseCloses, baseTempos, brickSizeDoAtivo(ativoSelecionado));
+                    if (tijolos.length >= 2) serieGrafico.setData(tijolos);
+                    else serieGrafico.setData(baseCloses.map((p, i) => ({ time: baseTempos[i], value: p })));
+                } else {
+                    serieGrafico.setData(baseCloses.map((p, i) => ({ time: baseTempos[i], value: p })));
+                }
+                if (precisaAjustar) chart.timeScale().fitContent();
+                try { chart.timeScale().scrollToRealTime(); } catch (e) {}
+                if (info) info.innerText = `${baseCloses.length} pts (ticks) · ${tipo}`;
+                return;
+            }
+            const segundos = TF_SEGUNDOS[timeframeSelecionado] || 60;
+            const velas = agregarVelas(velas1m, segundos);
+            if (velas.length < 2) { if (info) info.innerText = "sem dados"; return; }
+            const tipo = tipoGraficoSelecionado;
+            const chave = `${ativoSelecionado}|${tipo}|${timeframeSelecionado}`;
+            const precisaAjustar = chave !== chaveSerieAtual;
+
+            if (precisaAjustar) {
+                if (serieGrafico) { chart.removeSeries(serieGrafico); serieGrafico = null; }
+                if (tipo === "candle") {
+                    serieGrafico = chart.addCandlestickSeries({
+                        upColor: "#00c805", downColor: "#ff3b30",
+                        borderVisible: false, wickUpColor: "#00c805", wickDownColor: "#ff3b30",
+                    });
+                } else if (tipo === "renko") {
+                    serieGrafico = chart.addCandlestickSeries({
+                        upColor: "#00c805", downColor: "#ff3b30",
+                        borderVisible: false, wickVisible: true,
+                        wickUpColor: "#00c805", wickDownColor: "#ff3b30",
+                    });
+                } else {
+                    serieGrafico = chart.addAreaSeries({
+                        lineColor: "#00c805", topColor: "rgba(0,200,5,0.25)",
+                        bottomColor: "rgba(0,0,0,0)", lineWidth: 2,
+                    });
+                }
+                chaveSerieAtual = chave;
+            }
+
+            // Atualiza a ultima vela com o preco ao vivo, para o grafico ticar
+            // a cada tick (nao apenas a cada minuto fechado).
+            const ultimoPrecoVivo = Number((estado[ativoSelecionado] || {}).last);
+            if (velas.length && isFinite(ultimoPrecoVivo) && ultimoPrecoVivo > 0) {
+                const ultimaVela = velas[velas.length - 1];
+                ultimaVela.close = ultimoPrecoVivo;
+                ultimaVela.high = Math.max(ultimaVela.high, ultimoPrecoVivo);
+                ultimaVela.low = Math.min(ultimaVela.low, ultimoPrecoVivo);
+            }
+            if (tipo === "candle") {
+                serieGrafico.setData(velas);
+            } else if (tipo === "renko") {
+                // Renko a partir dos closes das velas agregadas.
+                const closes = velas.map((v) => v.close);
+                const tempos = velas.map((v) => v.time);
+                const tijolos = dadosRenko(closes, tempos, brickSizeDoAtivo(ativoSelecionado));
+                if (tijolos.length >= 2) {
+                    serieGrafico.setData(tijolos);
+                } else {
+                    serieGrafico.setData(velas.map((v) => ({ time: v.time, value: v.close })));
+                }
+            } else {
+                serieGrafico.setData(velas.map((v) => ({ time: v.time, value: v.close })));
+            }
+
+            if (precisaAjustar) chart.timeScale().fitContent();
+            try { chart.timeScale().scrollToRealTime(); } catch (e) { /* ignore */ }
+            if (info) info.innerText = `${velas.length} velas · ${timeframeSelecionado} · ${tipo}`;
         }
 
         function atualizarMetricas() {
@@ -1071,7 +1674,7 @@
         let abaAtual = "painel";
         let abaOpsAtual = "TODAS";
         let ultimasOperacoes = null;
-        const ABAS = ["painel", "operacoes", "eficiencia"];
+        const ABAS = ["painel", "operacoes", "eficiencia", "camadas"];
         function mostrarAba(aba) {
             abaAtual = aba;
             ABAS.forEach((nome) => {
@@ -1086,6 +1689,7 @@
             });
             if (aba === "operacoes") carregarOperacoes();
             if (aba === "eficiencia") carregarEficiencia();
+            if (aba === "camadas") { carregarControlesAtivos(); carregarCamadas(); }
         }
         function mostrarAbaOps(filtro) {
             abaOpsAtual = filtro || "TODAS";
@@ -1097,7 +1701,7 @@
             if (!caixa) return;
             const decisoes = (ultimasOperacoes && ultimasOperacoes.decisoes) || [];
             const comDados = decisoes.map((d) => String(d.ativo || "").toUpperCase()).filter(Boolean);
-            const ativos = ATIVOS_CONHECIDOS.concat(comDados.filter((a) => !ATIVOS_CONHECIDOS.includes(a)));
+            const ativos = ativosConhecidos.concat(comDados.filter((a) => !ativosConhecidos.includes(a)));
             if (abaOpsAtual !== "TODAS" && !ativos.includes(abaOpsAtual)) ativos.push(abaOpsAtual);
             const criar = (rotulo, chave) => {
                 const btn = document.createElement("button");
@@ -1121,11 +1725,55 @@
                 if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
                 const dados = await resposta.json();
                 ultimasOperacoes = dados;
+                posicoesSimuladas = dados.abertas || {};
                 renderizarFiltrosOps();
                 renderizarOperacoes(dados);
+                renderizarPosicoesSimuladas(posicoesSimuladas);
+                if (dados.mt5_posicoes) { mt5Dados = dados.mt5_posicoes; renderizarMt5Posicoes(mt5Dados); }
+                if (dados.giro !== undefined) renderizarGiro(dados.giro);
+                atualizarPnlTopo();
             } catch (erro) {
                 if (status) { status.innerText = "ERRO"; status.className = "text-xs font-bold px-2 py-1 rounded bg-[#ff3b30]/20 text-[#ff3b30]"; }
                 adicionarLog("API", `falha ao ler /api/operacoes: ${erro.message}`);
+            }
+        }
+
+        async function carregarAlertas() {
+            const status = document.getElementById("alertas-status");
+            const lista = document.getElementById("alertas-lista");
+            if (!lista) return;
+            try {
+                const resposta = await fetch(`${API_URL}/api/alertas`);
+                if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+                const dados = await resposta.json();
+                const alertas = dados.alertas || [];
+                if (status) {
+                    status.innerText = alertas.length ? `${alertas.length} alerta(s)` : "OK";
+                    status.className = alertas.some(a => a.tipo === "ALERT")
+                        ? "text-xs font-bold px-2 py-1 rounded bg-[#ff3b30]/20 text-[#ff3b30]"
+                        : "text-xs font-bold px-2 py-1 rounded bg-[#00c805]/20 text-[#00c805]";
+                }
+                if (!alertas.length) {
+                    lista.innerHTML = '<div class="text-[#9aa0a6]">Nenhum alerta em aberto. Sistema operando dentro dos parâmetros.</div>';
+                    return;
+                }
+                lista.innerHTML = alertas.map((a) => {
+                    const cor = a.tipo === "ALERT" ? "text-[#ff3b30]" : a.tipo === "STAT" ? "text-[#1e88e5]" : "text-[#9aa0a6]";
+                    const icone = a.tipo === "ALERT" ? "⚠" : a.tipo === "STAT" ? "📊" : "ℹ";
+                    return `<div class="flex items-start gap-2 ${cor}"><span>${icone}</span><span>${a.mensagem}</span></div>`;
+                }).join("");
+            } catch (erro) {
+                if (status) { status.innerText = "ERRO"; status.className = "text-xs font-bold px-2 py-1 rounded bg-[#ff3b30]/20 text-[#ff3b30]"; }
+                lista.innerHTML = `<div class="text-[#ff3b30]">Falha ao ler /api/alertas: ${erro.message}</div>`;
+                            }
+        }
+        async function reiniciarExecutor() {
+            try {
+                const resposta = await fetch(`${API_URL}/api/controle/executor/restart`, { method: "POST" });
+                const dados = await resposta.json();
+                alert(`Executor reiniciado. Assinantes notificados: ${dados.assinantes_notificados || 0}`);
+            } catch (erro) {
+                alert(`Falha ao reiniciar executor: ${erro.message}`);
             }
         }
         function renderizarOperacoes(dados) {
@@ -1143,8 +1791,8 @@
                     const lado = d.lado || "--";
                     const decisao = d.decisao || "--";
                     const resultado = d.resultado || "--";
-                    const pnl = (typeof d.pnl_bps === "number") ? d.pnl_bps : null;
-                    const pnlTxt = pnl === null ? "--" : `${pnl > 0 ? "+" : ""}${formatarNumero(pnl, 1)}`;
+                    const pnl = pnlUsdDaDecisao(d);
+                    const pnlTxt = pnl === null ? "--" : formatarUsd(pnl, 2);
                     const pnlCls = pnl === null ? "text-slate-300" : (pnl > 0 ? "text-[#00c805]" : pnl < 0 ? "text-[#ff3b30]" : "text-slate-300");
                     return `<tr class="border-b border-[#2a2a2a]/60">
                         <td class="py-2 pr-3">${hora}</td>
@@ -1158,6 +1806,235 @@
                     </tr>`;
                 }).join("");
             }
+        }
+
+        // Montante em USD das posicoes reais do MT5 (lucro + swap).
+        function renderizarMt5Posicoes(mt5) {
+            const caixa = document.getElementById("ops-mt5");
+            if (!caixa) return;
+            if (!mt5) {
+                caixa.innerHTML = '<span class="text-[#9aa0a6]">Sem leitura do MT5. O executor precisa estar rodando no Windows com o terminal aberto.</span>';
+                return;
+            }
+            const pos = Array.isArray(mt5.posicoes) ? mt5.posicoes : [];
+            const cab = `<div class="text-[11px] text-[#9aa0a6] mb-2">Conta ${mt5.conta ?? "--"} • ${mt5.moeda || "--"} • saldo ${formatarNumero(Number(mt5.saldo), 2)} • equity ${formatarNumero(Number(mt5.equity), 2)} • ${pos.length} posição(ões) • atualizado ${horaDe(mt5.atualizado_em)}</div>`;
+            if (!pos.length) {
+                caixa.innerHTML = cab + '<div class="text-[#9aa0a6]">Nenhuma posição real aberta no MT5.</div>';
+                return;
+            }
+            const linhas = pos.map((p) => {
+                const pnl = (Number(p.lucro_usd) || 0) + (Number(p.swap_usd) || 0);
+                const cls = pnl > 0 ? "text-[#00c805]" : pnl < 0 ? "text-[#ff3b30]" : "text-slate-300";
+                const ladoCls = p.lado === "COMPRA" ? "text-[#00c805]" : "text-[#ff3b30]";
+                return `<tr class="border-b border-[#2a2a2a]/60">
+                    <td class="py-2 pr-3">${horaDe(p.aberto_em ? new Date(p.aberto_em * 1000).toISOString() : null)}</td>
+                    <td class="py-2 pr-3 font-bold text-white">${p.ativo || p.simbolo || "--"}</td>
+                    <td class="py-2 pr-3 ${ladoCls}">${p.lado || "--"}</td>
+                    <td class="py-2 pr-3 text-right">${formatarNumero(Number(p.lote), 2)}</td>
+                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.preco_entrada))}</td>
+                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.preco_atual))}</td>
+                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.stop))}</td>
+                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.alvo))}</td>
+                    <td class="py-2 pr-3 text-right ${cls}">${pnl > 0 ? "+" : ""}US$ ${formatarNumero(pnl, 2)}</td>
+                    <td class="py-2 text-right text-[#9aa0a6]">#${p.ticket ?? "--"}</td>
+                </tr>`;
+            }).join("");
+            caixa.innerHTML = cab + `<div class="overflow-x-auto"><table class="w-full text-xs font-mono">
+                <thead class="text-[#9aa0a6] border-b border-[#2a2a2a]">
+                    <tr>
+                        <th class="text-left py-2 pr-3">Hora</th>
+                        <th class="text-left py-2 pr-3">Ativo</th>
+                        <th class="text-left py-2 pr-3">Lado</th>
+                        <th class="text-right py-2 pr-3">Lote</th>
+                        <th class="text-right py-2 pr-3">Entrada</th>
+                        <th class="text-right py-2 pr-3">Atual</th>
+                        <th class="text-right py-2 pr-3">Stop</th>
+                        <th class="text-right py-2 pr-3">Alvo</th>
+                        <th class="text-right py-2 pr-3">PnL (USD)</th>
+                        <th class="text-right py-2">Ticket</th>
+                    </tr>
+                </thead>
+                <tbody>${linhas}</tbody>
+            </table></div>`;
+        }
+
+        function renderizarGiro(giro) {
+            const caixa = document.getElementById("giro-renko");
+            const status = document.getElementById("giro-status");
+            if (!caixa) return;
+            giroDados = giro || null;
+            if (!giro) {
+                if (status) status.innerText = "SEM DADOS";
+                caixa.innerText = "Sem estado em b3:executor:giro. O executor precisa estar rodando com o giro ativo.";
+                return;
+            }
+            const cfg = giro.config || {};
+            const stats = giro.stats || {};
+            const ativos = giro.ativos || {};
+            const pnl = Number(stats.pnl_usd_total) || 0;
+            if (status) {
+                status.innerText = giro.ativo === false ? "DESLIGADO" : `${stats.giros || 0} giro(s) • ${formatarUsd(pnl, 2)}`;
+                status.className = `text-xs font-bold px-2 py-1 rounded ${giro.ativo === false ? "bg-[#2a2a2a] text-[#9aa0a6]" : "bg-[#00c805]/20 text-[#00c805]"}`;
+            }
+            const cab = `<div class="text-[11px] text-[#9aa0a6] mb-2">Tijolo ${formatarNumero(Number(cfg.brick_pontos) || 0, 0)} pts • ${cfg.blocos || 0} blocos a cada ${formatarNumero(Number(cfg.espaco_pontos) || 0, 0)} pts • alvo ${formatarNumero(Number(cfg.alvo_pontos) || 0, 0)} pts • stop ${formatarNumero(Number(cfg.stop_pontos) || 0, 0)} pts • lote ${formatarNumero(Number(cfg.lote) || 0, 2)} • atualizado ${horaDe(giro.atualizado_em)}</div>`;
+            const resumo = `<div class="text-[11px] text-[#9aa0a6] mb-3">Sinais ${stats.sinais || 0} • blocos ${stats.blocos || 0} • acertos ${stats.acertos || 0} • erros ${stats.erros || 0} • expirados ${stats.expirados || 0} • cancelados ${stats.cancelados || 0} • PnL ${formatarUsd(pnl, 2)} (${formatarNumero(Number(stats.pnl_pontos_total) || 0, 1)} pts)</div>`;
+            const linhasAtivos = Object.keys(ativos).sort().map((ativo) => {
+                const a = ativos[ativo] || {};
+                const renko = a.renko || {};
+                const giroAtivo = a.giro;
+                const sinal = a.ultimo_sinal ? `${a.ultimo_sinal.lado} @ ${formatarPreco(Number(a.ultimo_sinal.preco))}` : "--";
+                if (!giroAtivo) {
+                    return `<tr class="border-b border-[#2a2a2a]/60">
+                        <td class="py-2 pr-3 font-bold text-white">${ativo}</td>
+                        <td class="py-2 pr-3">${renko.direcao || "--"}</td>
+                        <td class="py-2 pr-3">${formatarPreco(Number(renko.preco_base))}</td>
+                        <td class="py-2 pr-3">${sinal}</td>
+                        <td class="py-2" colspan="5">sem giro aberto</td>
+                    </tr>`;
+                }
+                const blocos = Array.isArray(giroAtivo.blocos) ? giroAtivo.blocos : [];
+                const detalhes = blocos.map((b) => {
+                    const stt = b.status || "--";
+                    const cls = stt === "ABERTO" ? "text-amber-300" : stt === "PENDENTE" ? "text-slate-300" : (b.resultado === "ACERTO" ? "text-[#00c805]" : b.resultado === "ERRO" ? "text-[#ff3b30]" : "text-[#9aa0a6]");
+                    const pnlB = Number(b.pnl_usd) || 0;
+                    return `<div class="${cls}">B${(Number(b.indice) || 0) + 1} ${stt} • limit ${formatarPreco(Number(b.preco_limit))} • alvo ${formatarPreco(Number(b.preco_alvo))} • stop ${formatarPreco(Number(b.preco_stop))}${b.preco_entrada ? ` • entrada ${formatarPreco(Number(b.preco_entrada))}` : ""}${b.preco_saida ? ` • saída ${formatarPreco(Number(b.preco_saida))}` : ""}${b.resultado ? ` • ${b.resultado} ${formatarUsd(pnlB, 2)}` : ""}</div>`;
+                }).join("");
+                const ladoCls = giroAtivo.lado === "COMPRA" ? "text-[#00c805]" : "text-[#ff3b30]";
+                return `<tr class="border-b border-[#2a2a2a]/60">
+                    <td class="py-2 pr-3 font-bold text-white align-top">${ativo}</td>
+                    <td class="py-2 pr-3 ${ladoCls} align-top">${giroAtivo.lado || "--"}</td>
+                    <td class="py-2 pr-3 align-top">${formatarPreco(Number(a.preco))}</td>
+                    <td class="py-2 pr-3 align-top">sinal ${formatarPreco(Number(giroAtivo.preco_sinal))}</td>
+                    <td class="py-2" colspan="5">${detalhes}</td>
+                </tr>`;
+            }).join("");
+            if (!linhasAtivos) {
+                caixa.innerHTML = cab + resumo + '<div class="text-[#9aa0a6]">Nenhum ativo recebeu telemetria ainda.</div>';
+                return;
+            }
+            caixa.innerHTML = cab + resumo + `<div class="overflow-x-auto"><table class="w-full text-xs font-mono">
+                <thead class="text-[#9aa0a6] border-b border-[#2a2a2a]">
+                    <tr><th class="text-left py-2 pr-3">Ativo</th><th class="text-left py-2 pr-3">Giro</th><th class="text-left py-2 pr-3">Preço</th><th class="text-left py-2 pr-3">Sinal</th><th class="text-left py-2">Blocos</th></tr>
+                </thead>
+                <tbody>${linhasAtivos}</tbody>
+            </table></div>`;
+        }
+
+        function renderizarPosicoesSimuladas(abertas) {
+            const caixa = document.getElementById("ops-abertas");
+            if (!caixa) return;
+            const chaves = Object.keys(abertas || {});
+            if (!chaves.length) {
+                caixa.innerText = "Nenhuma posição aberta no executor.";
+                return;
+            }
+            const reais = new Set(((mt5Dados && mt5Dados.posicoes) || []).map((p) => String(p.ativo || p.simbolo || "").toUpperCase()));
+            const linhas = chaves.map((ativo) => {
+                const p = abertas[ativo] || {};
+                const noMt5 = reais.has(String(ativo).toUpperCase());
+                const aviso = (String(ativo).toUpperCase() === "BTCUSD") ? "simulado (sem MT5)" : (noMt5 ? "no MT5" : "sem posição no MT5");
+                return `<tr class="border-b border-[#2a2a2a]/60">
+                    <td class="py-2 pr-3 font-bold text-white">${ativo}</td>
+                    <td class="py-2 pr-3">${p.lado || "--"}</td>
+                    <td class="py-2 pr-3">${p.aberto_em ? horaDe(p.aberto_em) : "--"}</td>
+                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.preco_entrada))}</td>
+                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.preco_ultimo))}</td>
+                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.stop))}</td>
+                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.alvo))}</td>
+                    <td class="py-2 text-right text-[#9aa0a6]">${aviso}</td>
+                </tr>`;
+            }).join("");
+            caixa.innerHTML = `<div class="overflow-x-auto"><table class="w-full text-xs font-mono">
+                <thead class="text-[#9aa0a6] border-b border-[#2a2a2a]">
+                    <tr>
+                        <th class="text-left py-2 pr-3">Ativo</th>
+                        <th class="text-left py-2 pr-3">Lado</th>
+                        <th class="text-left py-2 pr-3">Aberto</th>
+                        <th class="text-right py-2 pr-3">Entrada</th>
+                        <th class="text-right py-2 pr-3">Último</th>
+                        <th class="text-right py-2 pr-3">Stop</th>
+                        <th class="text-right py-2 pr-3">Alvo</th>
+                        <th class="text-right py-2">MT5</th>
+                    </tr>
+                </thead>
+                <tbody>${linhas}</tbody>
+            </table></div>`;
+        }
+
+        // PnL em tempo real do ativo selecionado, no canto superior esquerdo e nos cards.
+        const UNIDADES_CONTRATO = { USTEC: 1, US500: 1, BTCUSD: 1, USDJPY: 100000, AUDJPY: 100000, CADJPY: 100000, NZDJPY: 100000, SGDJPY: 100000, EURUSD: 100000, GBPUSD: 100000, XAUUSD: 100, USDBRL: 1, AUDUSD: 100000, USDCHF: 100000, AUDCAD: 100000 };
+        const LOTES_MT5_FRONT = { USTEC: 1.0, US500: 1.0, BTCUSD: 0.01, USDJPY: 0.1, AUDJPY: 0.1, CADJPY: 0.1, NZDJPY: 0.1, SGDJPY: 0.1, EURUSD: 0.1, GBPUSD: 0.1, XAUUSD: 0.01, USDBRL: 1.0, AUDUSD: 0.1, USDCHF: 0.1, AUDCAD: 0.1 };
+        function loteFront(ativo) { return LOTES_MT5_FRONT[String(ativo || '').toUpperCase()] || 1.0; }
+        // Resultado financeiro (USD) de uma decisao: usa pnl_usd se veio do
+        // executor; senao converte o pnl_bps com o mesmo contrato do lote.
+        function pnlUsdDaDecisao(d) {
+            if (!d) return null;
+            if (typeof d.pnl_usd === "number") return d.pnl_usd;
+            if (typeof d.pnl_bps !== "number") return null;
+            const ativo = String(d.ativo || "").toUpperCase();
+            const entrada = Number(d.preco_entrada) || 0;
+            const unidades = UNIDADES_CONTRATO[ativo] || 1;
+            const par = /JPY$/.test(ativo) || ["EURUSD", "GBPUSD", "USDBRL"].includes(ativo);
+            const lote = loteFront(ativo);
+            const notional = par ? unidades * lote : entrada * unidades * lote;
+            return notional * d.pnl_bps / 10000;
+        }
+        function calcularPnlAtivo(ativo) {
+            ativo = String(ativo || "").toUpperCase();
+            const posReais = ((mt5Dados && mt5Dados.posicoes) || []).filter((p) => String(p.ativo || p.simbolo || "").toUpperCase() === ativo);
+            if (posReais.length) {
+                const pnl = posReais.reduce((s, p) => s + (Number(p.lucro_usd) || 0) + (Number(p.swap_usd) || 0), 0);
+                return {
+                    texto: `PnL aberto (MT5): ${pnl > 0 ? "+" : ""}US$ ${formatarNumero(pnl, 2)}`,
+                    curto: `${pnl > 0 ? "+" : ""}US$ ${formatarNumero(pnl, 2)}`,
+                    classe: pnl > 0 ? "text-[#00c805]" : pnl < 0 ? "text-[#ff3b30]" : "text-slate-300",
+                };
+            }
+            if (posicoesSimuladas[ativo]) {
+                const p = posicoesSimuladas[ativo];
+                const d = estado[ativo] || {};
+                const preco = Number(d.last) || Number(p.preco_ultimo) || Number(p.preco_entrada) || 0;
+                const entrada = Number(p.preco_entrada) || 0;
+                if (preco > 0 && entrada > 0) {
+                    const bruto = (preco - entrada) / entrada * 10000;
+                    const pnlBps = String(p.lado).toUpperCase() === "COMPRA" ? bruto : -bruto;
+                    const unidades = UNIDADES_CONTRATO[ativo] || 1;
+                    const notional = /JPY$/.test(ativo) || ["EURUSD", "GBPUSD", "USDBRL"].includes(ativo) ? unidades : entrada * unidades;
+                    const pnl = notional * pnlBps / 10000;
+                    return {
+                        texto: `PnL aberto (simulado): ${pnl > 0 ? "+" : ""}US$ ${formatarNumero(pnl, 2)}`,
+                        curto: `${pnl > 0 ? "+" : ""}US$ ${formatarNumero(pnl, 2)}`,
+                        classe: pnl > 0 ? "text-[#00c805]" : pnl < 0 ? "text-[#ff3b30]" : "text-slate-300",
+                    };
+                }
+            }
+            if (gainsPorAtivo[ativo] && typeof gainsPorAtivo[ativo].pnlUsd === "number") {
+                const pnl = gainsPorAtivo[ativo].pnlUsd;
+                return {
+                    texto: `PnL realizado: ${formatarUsd(pnl, 2)} (sem posição aberta)`,
+                    curto: `realizado ${formatarUsd(pnl, 2)}`,
+                    classe: pnl > 0 ? "text-[#00c805]" : pnl < 0 ? "text-[#ff3b30]" : "text-slate-300",
+                };
+            }
+            return { texto: "PnL do ativo: --", curto: "--", classe: "text-slate-300" };
+        }
+        function atualizarPnlCard(ativo) {
+            const card = document.getElementById(`card-${ativo}`);
+            if (!card) return;
+            const el = card.querySelector('[data-campo="pnl-card"]');
+            if (!el) return;
+            const r = calcularPnlAtivo(ativo);
+            el.innerText = `PnL: ${r.curto}`;
+            el.className = `mt-1 text-[11px] font-mono font-bold ${r.classe}`;
+        }
+        function atualizarPnlTopo() {
+            const alvo = document.getElementById("pnl-topo");
+            if (alvo) {
+                const r = calcularPnlAtivo(ativoSelecionado);
+                alvo.innerText = r.texto;
+                alvo.className = `mt-1 text-sm font-mono font-bold ${r.classe}`;
+            }
+            ORDEM_ATIVOS.forEach((a) => atualizarPnlCard(a));
         }
 
         async function carregarEficiencia() {
@@ -1181,13 +2058,15 @@
             const porAtivo = {};
             decisoes.forEach((d) => {
                 const a = (d.ativo || "DESCONHECIDO").toUpperCase();
-                if (!porAtivo[a]) porAtivo[a] = { entradas: 0, acertos: 0, erros: 0, expirados: 0, pnl: 0, ultimoPreco: null, ultimaDecisao: null, ultimoTs: null };
+                if (!porAtivo[a]) porAtivo[a] = { entradas: 0, acertos: 0, erros: 0, expirados: 0, pnl: 0, pnlUsd: 0, ultimoPreco: null, ultimaDecisao: null, ultimoTs: null };
                 const g = porAtivo[a];
                 g.entradas++;
                 if (d.resultado === "ACERTO") g.acertos++;
                 else if (d.resultado === "ERRO") g.erros++;
                 else if (d.resultado === "EXPIRADO") g.expirados++;
                 if (typeof d.pnl_bps === "number") g.pnl += d.pnl_bps;
+                const usd = pnlUsdDaDecisao(d);
+                if (usd !== null) g.pnlUsd += usd;
                 if (d.ts && (!g.ultimoTs || d.ts > g.ultimoTs)) { g.ultimoTs = d.ts; g.ultimaDecisao = d.decisao; g.ultimoPreco = d.preco_saida || d.preco_entrada; }
             });
             const ativos = Object.keys(porAtivo).sort();
@@ -1205,8 +2084,8 @@
                             <td class="py-2 pr-3 text-right text-[#ff3b30]">${g.erros}</td>
                             <td class="py-2 pr-3 text-right">${g.expirados}</td>
                             <td class="py-2 pr-3 text-right">${taxa.toFixed(1).replace(".", ",")}%</td>
-                            <td class="py-2 pr-3 text-right">${formatarNumero(g.pnl, 1)}</td>
-                            <td class="py-2 pr-3 text-right">${formatarNumero(g.entradas ? g.pnl / g.entradas : 0, 1)}</td>
+                            <td class="py-2 pr-3 text-right ${g.pnlUsd > 0 ? "text-[#00c805]" : g.pnlUsd < 0 ? "text-[#ff3b30]" : ""}">${formatarUsd(g.pnlUsd, 2)}</td>
+                            <td class="py-2 pr-3 text-right">${formatarUsd(g.entradas ? g.pnlUsd / g.entradas : 0, 2)}</td>
                             <td class="py-2 pr-3 text-right">${formatarPreco(g.ultimoPreco)}</td>
                             <td class="py-2 text-right">${g.ultimaDecisao || "--"}</td>
                         </tr>`;
@@ -1216,17 +2095,18 @@
             // totais
             const totais = ativos.reduce((acc, a) => {
                 const g = porAtivo[a];
-                acc.entradas += g.entradas; acc.encerradas += g.acertos + g.erros + g.expirados; acc.acertos += g.acertos; acc.erros += g.erros; acc.pnl += g.pnl;
+                acc.entradas += g.entradas; acc.encerradas += g.acertos + g.erros + g.expirados; acc.acertos += g.acertos; acc.erros += g.erros; acc.pnl += g.pnl; acc.pnlUsd += g.pnlUsd;
                 return acc;
-            }, { entradas: 0, encerradas: 0, acertos: 0, erros: 0, pnl: 0 });
+            }, { entradas: 0, encerradas: 0, acertos: 0, erros: 0, pnl: 0, pnlUsd: 0 });
             const el = (id) => document.getElementById(id);
             if (el("efi-entradas")) el("efi-entradas").innerText = formatarNumero(totais.entradas);
             if (el("efi-encerradas")) el("efi-encerradas").innerText = formatarNumero(totais.encerradas);
             if (el("efi-acertos")) el("efi-acertos").innerText = `${totais.acertos} / ${totais.erros}`;
             const taxaTot = (totais.acertos + totais.erros) > 0 ? (totais.acertos / (totais.acertos + totais.erros) * 100) : 0;
             if (el("efi-taxa")) el("efi-taxa").innerText = `${taxaTot.toFixed(1).replace(".", ",")}%`;
-            if (el("efi-pnl")) el("efi-pnl").innerText = formatarNumero(totais.pnl, 1);
-            if (el("efi-melhor")) el("efi-melhor").innerText = ativos.length ? ativos[0] : "--";
+            if (el("efi-pnl")) { el("efi-pnl").innerText = formatarUsd(totais.pnlUsd, 2); el("efi-pnl").className = `text-2xl font-mono font-bold ${totais.pnlUsd > 0 ? "text-[#00c805]" : totais.pnlUsd < 0 ? "text-[#ff3b30]" : "text-white"}`; }
+            const melhor = ativos.length ? ativos.reduce((a, b) => (porAtivo[b].acertos / Math.max(1, porAtivo[b].acertos + porAtivo[b].erros)) > (porAtivo[a].acertos / Math.max(1, porAtivo[a].acertos + porAtivo[a].erros)) ? b : a) : null;
+            if (el("efi-melhor")) el("efi-melhor").innerText = melhor || "--";
             const status = document.getElementById("efi-status");
             if (status) { status.innerText = `${ativos.length} ativos`; status.className = "text-xs font-bold px-2 py-1 rounded bg-[#00c805]/20 text-[#00c805]"; }
         }
@@ -1237,8 +2117,19 @@
                 if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
                 const dados = await resposta.json();
                 const config = dados.configuracao_risco;
+                configAtual = config || {};
+                controleAtivos = dados.controle_ativos || {};
+                ORDEM_ATIVOS.forEach((ativo) => {
+                    const card = document.getElementById(`card-${ativo}`);
+                    if (!card) return;
+                    const pausado = String(controleAtivos[ativo] || "PLAY").toUpperCase() === "PAUSE";
+                    aplicarEstadoControleCard(card, ativo, pausado);
+                });
                 adicionarLog("API", `status=${dados.status} redis=${dados.redis}`);
-                if (config) preencherFormulario(config);
+                // Sem config salva, desenha o formulario com os padroes para
+                // permitir escolher os ativos e salvar pela primeira vez.
+                preencherFormulario(config || {});
+                carregarAlertas();
             } catch (erro) {
                 adicionarLog("API", `falha ao ler /api/status: ${erro.message}`);
             }
@@ -1249,14 +2140,76 @@
             document.getElementById("cfg-stop").value = config.stop_loss_pct ?? 0.8;
             document.getElementById("cfg-gain").value = config.take_profit_pct ?? 1.6;
             document.getElementById("cfg-max-pos").value = config.max_posicoes_abertas ?? 1;
+            const cfgStopFin = document.getElementById("cfg-stop-financeiro");
+            if (cfgStopFin) cfgStopFin.value = config.stop_financeiro_usd ?? 0;
             document.getElementById("cfg-operar").checked = Boolean(config.operar ?? config.robo_ativo);
-            const autorizados = (Array.isArray(config.ativos) && config.ativos.length ? config.ativos : [config.ativo].filter(Boolean)).map((a) => String(a).toUpperCase());
+                        const autorizados = (Array.isArray(config.ativos) && config.ativos.length ? config.ativos : [config.ativo].filter(Boolean)).map((a) => String(a).toUpperCase());
+            autorizadosAtuais = autorizados;
             renderizarAtivosAutorizados(autorizados);
+            renderizarParametrosAtivos(config.parametros_ativos || {}, config);
+        }
+        function renderizarParametrosAtivos(parametros, config) {
+            const caixa = document.getElementById("cfg-parametros-ativos");
+            if (!caixa) return;
+            const lista = Array.from(new Set([
+                ...((config && Array.isArray(config.ativos)) ? config.ativos : []),
+                ...ativosConhecidos,
+                ...autorizadosAtuais,
+                ...Object.keys(parametros || {}),
+            ])).map((a) => String(a).toUpperCase());
+            caixa.innerHTML = "";
+            lista.forEach((ativo) => {
+                const p = (parametros || {})[ativo] || {};
+                const linha = document.createElement("div");
+                linha.className = "grid grid-cols-[minmax(64px,1fr)_repeat(4,minmax(72px,1fr))] gap-2 items-center";
+                linha.dataset.parametroAtivo = ativo;
+                const nome = document.createElement("span");
+                nome.className = "text-xs font-mono text-slate-300";
+                nome.textContent = ativo;
+                linha.appendChild(nome);
+                const campos = [
+                    { chave: "stop_loss_pct", valor: p.stop_loss_pct, placeholder: "global", passo: "0.001" },
+                    { chave: "take_profit_pct", valor: p.take_profit_pct, placeholder: "global", passo: "0.001" },
+                    { chave: "cooldown_s", valor: p.cooldown_s, placeholder: "120", passo: "1" },
+                    { chave: "lote", valor: p.lote, placeholder: "1.0", passo: "0.01" },
+                ];
+                campos.forEach((campo) => {
+                    const input = document.createElement("input");
+                    input.type = "number";
+                    input.min = campo.chave === "cooldown_s" ? "0" : "0.001";
+                    input.step = campo.passo;
+                    input.dataset.campo = campo.chave;
+                    input.className = "w-full bg-[#121212] border border-[#2a2a2a] rounded px-2 py-1 text-xs font-mono";
+                    input.placeholder = campo.placeholder;
+                    if (campo.valor !== undefined && campo.valor !== null) input.value = campo.valor;
+                    linha.appendChild(input);
+                });
+                caixa.appendChild(linha);
+            });
+        }
+        function parametrosAtivosDoFormulario() {
+                            const resultado = {};
+            document.querySelectorAll("#cfg-parametros-ativos [data-parametro-ativo]").forEach((linha) => {
+                const ativo = linha.dataset.parametroAtivo;
+                const stop = linha.querySelector('[data-campo="stop_loss_pct"]').value.trim();
+                const alvo = linha.querySelector('[data-campo="take_profit_pct"]').value.trim();
+                const cooldown = linha.querySelector('[data-campo="cooldown_s"]').value.trim();
+                const lote = linha.querySelector('[data-campo="lote"]').value.trim();
+                if (!stop && !alvo && !cooldown && !lote) return;
+                if (!stop || !alvo) throw new Error(`preencha stop e alvo de ${ativo} (ou deixe a linha vazia)`);
+                const stopNum = Number(stop);
+                const alvoNum = Number(alvo);
+                const cooldownNum = cooldown === "" ? 120 : Number(cooldown);
+                const loteNum = lote === "" ? 1.0 : Number(lote);
+                if (!(stopNum > 0) || !(alvoNum > 0) || !(cooldownNum >= 0) || !(loteNum > 0)) throw new Error(`valores inválidos em ${ativo}`);
+                resultado[ativo] = { stop_loss_pct: stopNum, take_profit_pct: alvoNum, cooldown_s: cooldownNum, lote: loteNum };
+            });
+            return resultado;
         }
         function renderizarAtivosAutorizados(autorizados) {
             const caixa = document.getElementById("cfg-ativos");
             if (!caixa) return;
-            const lista = ATIVOS_CONHECIDOS.concat(autorizados.filter((a) => !ATIVOS_CONHECIDOS.includes(a)));
+            const lista = ativosConhecidos.concat(autorizados.filter((a) => !ativosConhecidos.includes(a)));
             caixa.innerHTML = "";
             lista.forEach((ativo) => {
                 const rotulo = document.createElement("label");
@@ -1277,21 +2230,27 @@
         async function salvarConfiguracao() {
             const ativos = ativosSelecionados();
             if (!ativos.length) { adicionarLog("ERRO", "selecione ao menos um ativo autorizado."); return; }
+            let parametrosAtivos;
+            try { parametrosAtivos = parametrosAtivosDoFormulario(); } catch (erro) { adicionarLog("ERRO", erro.message); return; }
             const corpo = {
                 capital_total: Number(document.getElementById("cfg-capital").value),
                 risco_por_operacao_pct: Number(document.getElementById("cfg-risco").value),
                 stop_loss_pct: Number(document.getElementById("cfg-stop").value),
                 take_profit_pct: Number(document.getElementById("cfg-gain").value),
                 max_posicoes_abertas: Number(document.getElementById("cfg-max-pos").value),
+                stop_financeiro_usd: Number((document.getElementById("cfg-stop-financeiro") || {}).value || 0),
                 operar: document.getElementById("cfg-operar").checked,
                 ativos: ativos,
                 ativo: ativos[0],
+                parametros_ativos: parametrosAtivos,
             };
             try {
                 const resposta = await fetch(`${API_URL}/api/configuracao`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
                 const dados = await resposta.json();
                 if (!resposta.ok) { const detalhe = dados.detail; throw new Error(typeof detalhe === "string" ? detalhe : JSON.stringify(detalhe)); }
-                adicionarLog("API", `configuração salva: operar=${corpo.operar} ativos=${ativos.join(",")}`);
+                configAtual = corpo;
+                adicionarLog("API", `configuração salva: operar=${corpo.operar} ativos=${ativos.join(",")} stop_financeiro_usd=${corpo.stop_financeiro_usd}`);
+                renderizarCamadas();
             } catch (erro) {
                 adicionarLog("ERRO", `falha ao salvar configuração: ${erro.message}`);
             }
@@ -1311,9 +2270,9 @@
         // ---------- Init ----------
         renderizarTimeframes();
         renderizarTiposGrafico();
-        selecionarAtivo("USTEC");
+        selecionarAtivo(ativosConhecidos[0] || "USTEC");
         conectarWebSocket();
-        setInterval(() => { atualizarFrescor(); desenharGraficoPrincipal(); atualizarMetricas(); renderizarSidebar(); }, 2000);
+        setInterval(() => { atualizarFrescor(); desenharGraficoPrincipal(); atualizarMetricas(); renderizarSidebar(); atualizarGainsAtivos(); carregarAlertas(); if (document.getElementById("view-operacoes") && !document.getElementById("view-operacoes").classList.contains("hidden")) carregarOperacoes(); if (document.getElementById("view-eficiencia") && !document.getElementById("view-eficiencia").classList.contains("hidden")) carregarEficiencia(); if (document.getElementById("view-camadas") && !document.getElementById("view-camadas").classList.contains("hidden")) { carregarControlesAtivos(); carregarCamadas(); } }, 5000);
 
         // zoom/pan com mouse no grafico
         const chartCanvas = document.getElementById("yf-chart");

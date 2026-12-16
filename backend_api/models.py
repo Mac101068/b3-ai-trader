@@ -5,7 +5,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 # Ativos monitorados no momento (nomes exatamente como aparecem no MT5).
-ATIVOS_MONITORADOS = ("USTEC", "USDBRL", "BTCUSD")
+ATIVOS_MONITORADOS = ("USTEC", "US500", "USDJPY", "BTCUSD")
 ALIASES_ATIVOS = {
     "USTEC100": "USTEC",
     "USTEC 100": "USTEC",
@@ -25,11 +25,18 @@ def normalizar_simbolo(valor: str) -> str:
     """Canoniza o nome do simbolo e recusa ativos fora da lista monitorada."""
     chave = valor.strip().upper()
     chave = ALIASES_ATIVOS.get(chave, chave)
-    if chave not in ATIVOS_MONITORADOS:
-        raise ValueError(
-            f"ativo {valor!r} nao monitorado; use um de {list(ATIVOS_MONITORADOS)}"
-        )
+    if not chave:
+        raise ValueError("ativo vazio")
     return chave
+
+
+class ParametrosAtivo(BaseModel):
+    """Stop, alvo e cooldown individuais de um ativo."""
+
+    stop_loss_pct: float = Field(gt=0, le=100, description="Stop loss em percentual")
+    take_profit_pct: float = Field(gt=0, le=1000, description="Take profit em percentual")
+    cooldown_s: float = Field(default=120.0, ge=0, le=86400, description="Espera mínima entre entradas do ativo, em segundos")
+    lote: float = Field(default=1.0, gt=0, le=100, description="Tamanho do lote MT5 para este ativo")
 
 
 class ConfiguracaoRisco(BaseModel):
@@ -51,6 +58,15 @@ class ConfiguracaoRisco(BaseModel):
     ativos: list[str] = Field(
         default_factory=list,
         description="Ativos autorizados a operar; vazio = apenas o campo ativo",
+    )
+    stop_financeiro_usd: float = Field(
+        default=0.0,
+        ge=0,
+        description="Fecha a operação quando o ganho em USD atingir este valor (0 desliga)",
+    )
+    parametros_ativos: dict[str, ParametrosAtivo] = Field(
+        default_factory=dict,
+        description="Stop, alvo e cooldown por ativo; sobrescreve os percentuais globais",
     )
 
     @field_validator("ativo", mode="before")
@@ -78,6 +94,32 @@ class ConfiguracaoRisco(BaseModel):
                 ativos.append(simbolo)
         return ativos
 
+    @field_validator("parametros_ativos", mode="before")
+    @classmethod
+    def normalizar_parametros_ativos(cls, valor: object) -> object:
+        if valor is None:
+            return {}
+        if not isinstance(valor, dict):
+            return valor
+        normalizado: dict[str, object] = {}
+        for chave, item in valor.items():
+            normalizado[normalizar_simbolo(str(chave))] = item
+        return normalizado
+
+
+class ControleAtivo(BaseModel):
+    """Pedido do operador para um ativo: play, pause ou zerar."""
+
+    ativo: str = Field(min_length=1)
+    acao: Literal["play", "pause", "zerar"]
+
+    @field_validator("ativo", mode="before")
+    @classmethod
+    def normalizar_ativo(cls, valor: object) -> object:
+        if not isinstance(valor, str):
+            return valor
+        return normalizar_simbolo(valor)
+
 
 class ComandoControle(BaseModel):
     """Comando publicado no canal de comandos.
@@ -86,6 +128,13 @@ class ComandoControle(BaseModel):
     (por exemplo ``ATUALIZAR_CONFIGURACAO`` ou ``ZERAR_E_BLOQUEAR``).
     """
 
-    acao: Literal["ATUALIZAR_CONFIGURACAO", "ZERAR_E_BLOQUEAR"]
+    acao: Literal[
+        "ATUALIZAR_CONFIGURACAO",
+        "ZERAR_E_BLOQUEAR",
+        "CONTROLE_ATIVO",
+        "ZERAR_ATIVO",
+    ]
     origem: str = "backend_api"
     configuracao: Optional[ConfiguracaoRisco] = None
+    ativo: Optional[str] = None
+    controle: Optional[Literal["PLAY", "PAUSE"]] = None

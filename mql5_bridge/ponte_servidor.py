@@ -13,8 +13,12 @@ Protocolo (linhas terminadas em \\n):
                    VENDA|lotes|stop|gain
                    ZERAR
 
+Funciona igual no Windows nativo (python ponte_servidor.py) e no macOS.
+Os arquivos do EA ficam em MQL5\\Files do terminal
+(Windows: %APPDATA%\\MetaQuotes\\Terminal\\<ID>\\MQL5\\Files).
+
 Uso:
-  python3 ponte_servidor.py                 # escuta e imprime os snapshots
+  python ponte_servidor.py                  # escuta e imprime os snapshots
   e em outro terminal, para enviar comando, digite no stdin:
       COMPRA|1|100|200
       ZERAR

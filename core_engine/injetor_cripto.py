@@ -46,6 +46,11 @@ from typing import Optional
 
 import httpx
 
+try:
+    from caminhos_mt5 import dir_mt5_files
+except ImportError:  # executado como modulo (python -m core_engine.injetor_cripto)
+    from core_engine.caminhos_mt5 import dir_mt5_files
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [injetor] %(message)s")
 logger = logging.getLogger("injetor_cripto")
 # O httpx loga cada requisicao em INFO; aqui so interessam falhas.
@@ -58,13 +63,9 @@ ESCRITA_S = float(os.getenv("INJETOR_ESCRITA_S", "0.04"))
 CONSULTA_S = float(os.getenv("INJETOR_CONSULTA_S", "0.5"))
 FONTE = os.getenv("INJETOR_FONTE", "https://api.binance.com").rstrip("/")
 
-DIR_MT5_ARQUIVOS = os.getenv(
-    "PONTE_DIR_MT5",
-    os.path.expanduser(
-        "~/Library/Application Support/net.metaquotes.wine.metatrader5"
-        "/drive_c/Program Files/MetaTrader 5/MQL5/Files"
-    ),
-)
+# Windows nativo: %APPDATA%\MetaQuotes\Terminal\<ID>\MQL5\Files
+# macOS (Wine): caminho antigo. PONTE_DIR_MT5 tem prioridade.
+DIR_MT5_ARQUIVOS = str(dir_mt5_files())
 ARQUIVO = f"ponte_tele_{SIMBOLO}.json"
 
 # Mesmos bits do PonteMacB3.mq5 / ponte_macos.py.
@@ -97,6 +98,7 @@ def escrever_snapshot(preco: float, volume: float, flags: int, bid: float, ask: 
     }
     caminho = os.path.join(DIR_MT5_ARQUIVOS, ARQUIVO)
     temporario = caminho + ".tmp"
+    os.makedirs(DIR_MT5_ARQUIVOS, exist_ok=True)
     with open(temporario, "w", encoding="utf-8") as arquivo:
         json.dump(dados, arquivo, separators=(",", ":"))
     os.replace(temporario, caminho)

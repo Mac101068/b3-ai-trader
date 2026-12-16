@@ -2,6 +2,9 @@
 //| AbrirPares.mq5 - abre um grafico M1 por par e aplica o template  |
 //| PonteMacB3.tpl, que ja carrega o EA PonteMacB3.                  |
 //| Rode uma vez pelo Navigator > Scripts > AbrirPares.              |
+//| Funciona igual no Windows nativo e no macOS/Wine: os caminhos     |
+//| MQL5\Profiles\Templates e MQL5\Experts sao relativos a pasta de   |
+//| dados do terminal.                                                |
 //+------------------------------------------------------------------+
 #property script_show_inputs
 #property strict

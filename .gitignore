@@ -1,6 +1,7 @@
 # Segredos e ambiente
 .env
 .env.*
+!.env.example
 
 # Ambiente Python
 .venv/
