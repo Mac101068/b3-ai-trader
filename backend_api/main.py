@@ -18,7 +18,7 @@ from models import ComandoControle, ConfiguracaoRisco, ControleAtivo
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("backend_api")
 
-REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
+REDIS_URL = os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0")
 CHAVE_CONFIG_RISCO = "b3:config:risco"
 # Hash ativo -> ultimo payload de telemetria, para o painel abrir com estado.
 CHAVE_ESTADO_TELEMETRIA = "b3:estado:telemetria"
@@ -616,6 +616,9 @@ async def websocket_telemetria(websocket: WebSocket) -> None:
 
 # Serve o painel estatico (mesmo origin da API). Montado por ultimo para nao
 # mascarar as rotas /api e /ws definidas acima.
-_FRONTEND_DIR = os.getenv("FRONTEND_DIR", "/frontend")
-if os.path.isdir(_FRONTEND_DIR):
+_FRONTEND_DIR = os.getenv("FRONTEND_DIR", "/frontend")
+# Fallback para execucao local no Windows
+if not os.path.isdir(_FRONTEND_DIR):
+    _FRONTEND_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend_web")
+if os.path.isdir(_FRONTEND_DIR):
     app.mount("/", StaticFiles(directory=_FRONTEND_DIR, html=True), name="frontend")
