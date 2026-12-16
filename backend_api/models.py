@@ -133,6 +133,7 @@ class ComandoControle(BaseModel):
         "ZERAR_E_BLOQUEAR",
         "CONTROLE_ATIVO",
         "ZERAR_ATIVO",
+        "REINICIAR_EXECUTOR",
     ]
     origem: str = "backend_api"
     configuracao: Optional[ConfiguracaoRisco] = None
