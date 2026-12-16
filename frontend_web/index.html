@@ -44,6 +44,22 @@
             .yf-chart-canvas { height: 42vh !important; }
             main { padding-bottom: 2rem; }
         }
+        /* Animacao de confirmacao nos botoes de operacao */
+        .btn-pulse { animation: btn-pulse 0.6s ease-out; }
+        @keyframes btn-pulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+            100% { transform: scale(1); }
+        }
+        .btn-loading { opacity: 0.7; pointer-events: none; position: relative; }
+        .btn-loading::after {
+            content: ""; position: absolute; width: 14px; height: 14px; top: 50%; right: 12px;
+            margin-top: -7px; border: 2px solid rgba(255,255,255,0.3); border-top-color: #fff;
+            border-radius: 50%; animation: btn-spin 0.6s linear infinite;
+        }
+        @keyframes btn-spin { to { transform: rotate(360deg); } }
+        .btn-ok { background: #00c805 !important; color: #000 !important; }
+        .btn-erro { background: #ff3b30 !important; color: #fff !important; }
     </style>
 </head>
 <body class="bg-[#121212] text-slate-100 font-sans min-h-screen">
@@ -1768,12 +1784,14 @@
                             }
         }
         async function reiniciarExecutor() {
+            const botao = document.querySelector('button[onclick="reiniciarExecutor()"]');
+            if (botao) { botao.classList.add("btn-loading"); botao.disabled = true; botao.innerText = "Reiniciando..."; }
             try {
                 const resposta = await fetch(`${API_URL}/api/controle/executor/restart`, { method: "POST" });
                 const dados = await resposta.json();
-                alert(`Executor reiniciado. Assinantes notificados: ${dados.assinantes_notificados || 0}`);
+                if (botao) { botao.classList.remove("btn-loading"); botao.classList.add("btn-ok"); botao.innerText = "Executor Rodando"; setTimeout(() => { botao.classList.remove("btn-ok"); botao.classList.remove("btn-loading"); botao.disabled = false; botao.innerText = "Reiniciar Executor"; }, 2000); }
             } catch (erro) {
-                alert(`Falha ao reiniciar executor: ${erro.message}`);
+                if (botao) { botao.classList.remove("btn-loading"); botao.classList.add("btn-erro"); botao.innerText = "Falhou"; setTimeout(() => { botao.classList.remove("btn-erro"); botao.classList.remove("btn-loading"); botao.disabled = false; botao.innerText = "Reiniciar Executor"; }, 1800); }
             }
         }
         function renderizarOperacoes(dados) {
@@ -2228,10 +2246,12 @@
             return Array.from(document.querySelectorAll("#cfg-ativos input[data-ativo]")).filter((el) => el.checked).map((el) => el.dataset.ativo);
         }
         async function salvarConfiguracao() {
+            const botao = document.querySelector('button[onclick="salvarConfiguracao()"]');
+            if (botao) { botao.classList.add("btn-loading"); botao.disabled = true; }
             const ativos = ativosSelecionados();
-            if (!ativos.length) { adicionarLog("ERRO", "selecione ao menos um ativo autorizado."); return; }
+            if (!ativos.length) { adicionarLog("ERRO", "selecione ao menos um ativo autorizado."); if (botao) { botao.classList.remove("btn-loading"); botao.disabled = false; } return; }
             let parametrosAtivos;
-            try { parametrosAtivos = parametrosAtivosDoFormulario(); } catch (erro) { adicionarLog("ERRO", erro.message); return; }
+            try { parametrosAtivos = parametrosAtivosDoFormulario(); } catch (erro) { adicionarLog("ERRO", erro.message); if (botao) { botao.classList.remove("btn-loading"); botao.disabled = false; } return; }
             const corpo = {
                 capital_total: Number(document.getElementById("cfg-capital").value),
                 risco_por_operacao_pct: Number(document.getElementById("cfg-risco").value),
@@ -2253,7 +2273,9 @@
                 renderizarCamadas();
             } catch (erro) {
                 adicionarLog("ERRO", `falha ao salvar configuração: ${erro.message}`);
+                if (botao) { botao.classList.remove("btn-loading"); botao.classList.add("btn-erro"); botao.innerText = "Salvar..." ; setTimeout(() => { botao.classList.remove("btn-erro"); botao.classList.remove("btn-loading"); botao.disabled = false; botao.innerText = "Salvar Parâmetros no Redis"; }, 1800); }
             }
+            if (botao) { botao.classList.remove("btn-loading"); botao.classList.add("btn-ok"); botao.innerText = "Salvo"; setTimeout(() => { botao.classList.remove("btn-ok"); botao.classList.remove("btn-loading"); botao.disabled = false; botao.innerText = "Salvar Parâmetros no Redis"; }, 1800); }
         }
         async function acionarPanico() {
             if (!confirm("Zerar todas as posições e bloquear novas entradas nos dois ativos?")) return;
