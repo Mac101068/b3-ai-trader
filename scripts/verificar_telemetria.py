@@ -1,9 +1,12 @@
 import json
+import os
 import time
 
 import redis
+from dotenv import load_dotenv
 
-r = redis.from_url("redis://127.0.0.1:6379/0", decode_responses=True, socket_timeout=3)
+load_dotenv()
+r = redis.from_url(os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0"), decode_responses=True, socket_timeout=5)
 for ativo in ("USTEC", "US500", "USDJPY", "BTCUSD"):
     raw = r.hget("b3:estado:telemetria", ativo)
     t = json.loads(raw or "{}")

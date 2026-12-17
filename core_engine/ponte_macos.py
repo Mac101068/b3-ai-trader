@@ -34,6 +34,7 @@ import asyncio
 import json
 import logging
 import os
+import sys
 import time
 from collections import deque
 from datetime import datetime, timezone
@@ -48,7 +49,18 @@ try:
 except ImportError:  # executado como modulo (python -m core_engine.ponte_macos)
     from core_engine.caminhos_mt5 import dir_mt5_files
 
-load_dotenv()
+
+def _resolver_env_file() -> Optional[str]:
+    for i, arg in enumerate(sys.argv[1:], start=1):
+        if arg == "--env-file" and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+        if arg.startswith("--env-file="):
+            return arg.split("=", 1)[1]
+    return os.getenv("B3_ENV_FILE") or None
+
+
+_ENV_FILE = _resolver_env_file()
+load_dotenv(_ENV_FILE, override=bool(_ENV_FILE)) if _ENV_FILE else load_dotenv()
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [ponte] %(message)s")
 logger = logging.getLogger("ponte_macos")
@@ -71,9 +83,9 @@ CHAVE_ESTADO_IA = "b3:estado:ia"
 CHAVE_ESTADO_TELEMETRIA = "b3:estado:telemetria"
 CHAVE_CONFIG_RISCO = "b3:config:risco"
 CHAVE_CONTROLE_ATIVOS = "b3:controle:ativos"
-CANAL_TELEMETRIA = "b3:canal:telemetria"
-CANAL_COMANDOS = "b3:canal:comandos"
-CANAL_EXECUCAO = "b3:canal:execucao"
+CANAL_TELEMETRIA = os.getenv("REDIS_CANAL_TELEMETRIA", "b3:canal:telemetria")
+CANAL_COMANDOS = os.getenv("REDIS_CANAL_COMANDOS", "b3:canal:comandos")
+CANAL_EXECUCAO = os.getenv("REDIS_CANAL_EXECUCAO", "b3:canal:execucao")
 
 # Bits do campo "flags" do snapshot (ver PonteMacB3.mq5).
 FLAG_TICK = 1
@@ -90,8 +102,10 @@ CACHE_CONFIG_S = 1.0
 # Parametros do detector de absorcao/exaustao.
 MIN_TICKS_ABSORCAO = 10
 JANELA_AGRESSAO_TICKS = 30        # ticks recentes onde o fluxo agressivo e medido
-LIMIAR_VOLUME_AGREDIDO = float(os.getenv("PONTE_LIMIAR_VOLUME_AGREDIDO", "1.0"))  # vezes o volume agredido medio por tick da janela
-LIMIAR_AMPLITUDE_BPS = 20.0        # amplitude maxima de preco na janela
+LIMIAR_VOLUME_AGREDIDO = float(os.getenv("PONTE_LIMIAR_VOLUME_AGREDIDO", "1.30"))  # vezes o volume agredido medio por tick da janela
+LIMIAR_AMPLITUDE_BPS = float(os.getenv("PONTE_LIMIAR_AMPLITUDE_BPS", "10.0"))        # amplitude maxima de preco na janela
+LIMIAR_TENDENCIA_M1_BPS = float(os.getenv("PONTE_LIMIAR_TENDENCIA_M1_BPS", "3.0"))   # desvio EMA20 vs EMA60 (M1) para definir tendencia
+ATIVOS_ALTA_VOL = {"XAUUSD", "BTCUSD", "USTEC", "US500"}
 LIMIAR_DEFESA_BOOK = 0.20         # imbalance minimo indicando defesa passiva
 # Cambio na MetaQuotes-Demo publica profundidade quase simetrica (imbalance ~0).
 # Abaixo deste desvio o book nao serve para medir defesa passiva.
@@ -110,10 +124,18 @@ ATIVOS_24H = {
     if ativo.strip()
 }
 
+# Ativos ignorados pela ponte (nao entram na telemetria nem no Redis).
+ATIVOS_IGNORADOS = {
+    ativo.strip().upper()
+    for ativo in os.getenv("PONTE_ATIVOS_IGNORADOS", "").split(",")
+    if ativo.strip()
+}
+
 # Alguns simbolos (cripto na MetaQuotes-Demo) nao tem book: o imbalance fica
 # sempre 0 e o detector nunca dispararia. Nesse caso mantem as outras travas
 # (agressao alta + preco travado) e usa o lado do fluxo agressor.
 ABSORCAO_SEM_BOOK = os.getenv("PONTE_ABSORCAO_SEM_BOOK", "1").lower() not in {"0", "false", "nao"}
+ABSORCAO_SEM_BOOK_MODO = os.getenv("PONTE_ABSORCAO_SEM_BOOK_MODO", "reversao").strip().lower()
 LIMIAR_AGRESSAO_LIQUIDA = float(os.getenv("PONTE_LIMIAR_AGRESSAO_SEM_BOOK", "0.10"))
 
 # Nomes aceitos para o mesmo ativo (o MT5 manda o simbolo cru).
@@ -198,6 +220,75 @@ class PonteMacOS:
         self._ativos_arquivo: "set[str]" = set()
         # Ativo canonico -> simbolo cru do MT5 (nome dos arquivos de comando).
         self.simbolos: Dict[str, str] = {}
+        # Historico de fechamentos M1 por ativo ({ts_vela: close}) para tendencia EMA20/60.
+        self._velas_m1: Dict[str, Dict[int, float]] = {}
+
+    async def semear_velas_m1(self) -> None:
+        """Carrega velas M1 ja salvas no Redis (b3:historico:velas1m:*) para EMA20/60 imediata."""
+        semeados = 0
+        try:
+            chaves = await self.redis.keys("b3:historico:velas1m:*")
+            for chave in chaves:
+                ativo = canonizar_ativo(str(chave).rsplit(":", 1)[-1])
+                bruto = await self.redis.get(chave)
+                if not bruto:
+                    continue
+                velas = json.loads(bruto)
+                if not isinstance(velas, list):
+                    continue
+                mapa = self._velas_m1.setdefault(ativo, {})
+                for v in velas[-240:]:
+                    if isinstance(v, dict):
+                        ts = int(v.get("t") or v.get("time") or 0)
+                        c = float(v.get("c") or v.get("close") or 0.0)
+                        if ts > 0 and c > 0:
+                            mapa[ts] = c
+                if mapa:
+                    semeados += 1
+        except Exception as exc:
+            logger.warning("nao consegui semear velas M1 do Redis: %s", exc)
+        logger.info("tendencia M1 semeada para %d ativo(s)", semeados)
+
+    def _atualizar_vela_m1(self, ativo: str, bar: Any) -> None:
+        if not isinstance(bar, dict):
+            return
+        try:
+            ts = int(bar.get("t") or bar.get("time") or 0)
+            c = float(bar.get("c") or bar.get("close") or 0.0)
+        except (TypeError, ValueError):
+            return
+        if ts <= 0 or c <= 0:
+            return
+        mapa = self._velas_m1.setdefault(ativo, {})
+        mapa[ts] = c
+        if len(mapa) > 260:
+            cortar = sorted(mapa.keys())[:-240]
+            for k in cortar:
+                mapa.pop(k, None)
+
+    def tendencia_m1(self, ativo: str) -> Optional[str]:
+        """Calcula tendencia estrutural real (EMA20 vs EMA60 em M1)."""
+        mapa = self._velas_m1.get(ativo)
+        if not mapa or len(mapa) < 60:
+            return None
+        closes = [mapa[t] for t in sorted(mapa.keys())[-180:]]
+        ema20 = closes[0]
+        ema60 = closes[0]
+        k20 = 2.0 / 21.0
+        k60 = 2.0 / 61.0
+        for c in closes[1:]:
+            ema20 = c * k20 + ema20 * (1.0 - k20)
+            ema60 = c * k60 + ema60 * (1.0 - k60)
+        ultimo = closes[-1]
+        if ultimo <= 0:
+            return None
+        desvio_bps = (ema20 - ema60) / ultimo * 10000.0
+        limiar = LIMIAR_TENDENCIA_M1_BPS * (2.0 if ativo in ATIVOS_ALTA_VOL else 1.0)
+        if desvio_bps >= limiar:
+            return "TENDENCIA_ALTA"
+        if desvio_bps <= -limiar:
+            return "TENDENCIA_BAIXA"
+        return "LATERAL"
 
     def janela_de(self, ativo: str) -> Deque[Dict[str, Any]]:
         """Janela circular do ativo, criada sob demanda."""
@@ -457,8 +548,8 @@ class PonteMacOS:
         return "LATERAL"
 
     def detectar_absorcao(self, regime: Optional[str], ativo: str) -> Optional[Dict[str, Any]]:
-        """Absorcao/exaustao: volume agredido alto, preco travado e book defendido."""
-        if regime in REGIMES_SEM_ABSORCAO:
+        """Absorcao/exaustao: volume agredido alto, preco travado e filtro de tendencia M1."""
+        if regime == "BLOQUEADO":
             return None
         janela = list(self.janelas.get(ativo, ()))
         if len(janela) < MIN_TICKS_ABSORCAO:
@@ -473,22 +564,27 @@ class PonteMacOS:
         if referencia <= 0 or agressao_recente < LIMIAR_VOLUME_AGREDIDO * referencia:
             return None
         dados = dados_recentes
-        if dados["amplitude_bps"] > LIMIAR_AMPLITUDE_BPS:
+        limiar_amp = LIMIAR_AMPLITUDE_BPS * (2.0 if ativo in ATIVOS_ALTA_VOL else 1.0)
+        if dados["amplitude_bps"] > limiar_amp:
             return None
 
         delta = dados["delta"]
         imbalance = dados["imbalance"]
         sem_book = not self.book_util(janela)
         if sem_book:
-            # Sem book nao da para medir defesa passiva: exige fluxo agressor
-            # claramente dominante e segue o lado dele.
+            # Sem book nao da para medir defesa passiva: no modo reversao
+            # (padrao), agressao alta com preco travado indica absorcao pelo
+            # lado passivo oposto; no modo tendencia, segue o agressor.
             if not ABSORCAO_SEM_BOOK:
                 return None
             agressao = dados["agressao_compra"] + dados["agressao_venda"]
             liquida = abs(delta) / agressao if agressao > 0 else 0.0
             if liquida < LIMIAR_AGRESSAO_LIQUIDA or delta == 0:
                 return None
-            lado = "COMPRA" if delta > 0 else "VENDA"
+            if ABSORCAO_SEM_BOOK_MODO == "tendencia":
+                lado = "COMPRA" if delta > 0 else "VENDA"
+            else:
+                lado = "VENDA" if delta > 0 else "COMPRA"
         elif delta > 0 and imbalance <= -LIMIAR_DEFESA_BOOK:
             lado = "COMPRA"  # compradores agridem, vendedores defendem o ask
         elif delta < 0 and imbalance >= LIMIAR_DEFESA_BOOK:
@@ -496,9 +592,11 @@ class PonteMacOS:
         else:
             return None
 
-        # Nao entra contra tendencia clara: usa o regime da IA e, sem ela, o
-        # regime medido na propria janela.
-        tendencia = regime if regime in REGIMES_SEM_ABSORCAO else self.regime_local(janela)
+        # Nao entra contra tendencia clara: prioriza EMA20/EMA60 em M1 (1 hora),
+        # caindo para regime da IA ou janela curta de ticks se ainda nao houver M1.
+        tendencia = self.tendencia_m1(ativo) or (
+            regime if regime in REGIMES_SEM_ABSORCAO else self.regime_local(janela)
+        )
         if tendencia == "TENDENCIA_ALTA" and lado == "VENDA":
             return None
         if tendencia == "TENDENCIA_BAIXA" and lado == "COMPRA":
@@ -511,6 +609,7 @@ class PonteMacOS:
             "imbalance": imbalance,
             "amplitude_bps": dados["amplitude_bps"],
             "sem_book": sem_book,
+            "tendencia_m1": tendencia,
         }
 
     # ------------------------------------------------------------ telemetria
@@ -526,6 +625,8 @@ class PonteMacOS:
                 return
             simbolo = str(dados.get("ativo") or "").strip().upper() or "DESCONHECIDO"
             ativo = canonizar_ativo(simbolo)
+            if ativo in ATIVOS_IGNORADOS or simbolo in ATIVOS_IGNORADOS:
+                return
             self.simbolos[ativo] = simbolo
             snapshot = {
                 "ativo": ativo,
@@ -552,6 +653,8 @@ class PonteMacOS:
 
         janela = self.janela_de(ativo)
         janela.append(snapshot)
+        self._atualizar_vela_m1(ativo, snapshot.get("bar1m_prev"))
+        self._atualizar_vela_m1(ativo, snapshot.get("bar1m"))
 
         agora = time.monotonic()
         if agora - self._ultima_telemetria.get(ativo, 0.0) < THROTTLE_TELEMETRIA_S:
@@ -589,7 +692,7 @@ class PonteMacOS:
             "vol": snapshot["vol"],
             "flags": snapshot["flags"],
             "regime": regime,
-            "regime_local": self.regime_local(list(janela)),
+            "regime_local": self.tendencia_m1(ativo) or self.regime_local(list(janela)),
             "multiplicador_mao": estado_ia.get("multiplicador_mao"),
             "motivo": estado_ia.get("motivo"),
             "robo_ativo": robo_ativo,
@@ -738,10 +841,19 @@ class PonteMacOS:
             await servidor.serve_forever()
 
 
+def _mascarar_url(url: str) -> str:
+    if "://" not in url or "@" not in url:
+        return url
+    esq, dir_ = url.split("@", 1)
+    esquema, cred = esq.split("://", 1)
+    return f"{esquema}://{cred.split(':', 1)[0]}:***@{dir_}" if ":" in cred else f"{esquema}://***@{dir_}"
+
+
 async def main() -> None:
     ponte = PonteMacOS()
     await ponte.redis.ping()
-    logger.info("Redis conectado em %s", url_redis())
+    logger.info("Redis conectado em %s", _mascarar_url(url_redis()))
+    await ponte.semear_velas_m1()
     await asyncio.gather(
         ponte.escutar_eas(),
         ponte.escutar_arquivos(),

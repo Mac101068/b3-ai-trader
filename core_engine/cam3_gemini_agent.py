@@ -37,6 +37,7 @@ import asyncio
 import json
 import logging
 import os
+import sys
 import urllib.request
 from typing import Literal, Optional
 
@@ -51,7 +52,18 @@ except ImportError:  # sem o pacote google-genai o agente local continua funcion
     genai = None
     types = None
 
-load_dotenv()
+
+def _resolver_env_file() -> Optional[str]:
+    for i, arg in enumerate(sys.argv[1:], start=1):
+        if arg == "--env-file" and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+        if arg.startswith("--env-file="):
+            return arg.split("=", 1)[1]
+    return os.getenv("B3_ENV_FILE") or None
+
+
+_ENV_FILE = _resolver_env_file()
+load_dotenv(_ENV_FILE, override=bool(_ENV_FILE)) if _ENV_FILE else load_dotenv()
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [cam3] %(message)s")
 logger = logging.getLogger("cam3_gemini_agent")
@@ -247,9 +259,11 @@ async def main() -> None:
 
     redis = aioredis.from_url(url_redis(), decode_responses=True)
     await redis.ping()
+    _u = url_redis()
+    _u_seg = f"{_u.split('://', 1)[0]}://***@{_u.split('@', 1)[1]}" if "://" in _u and "@" in _u else _u
     logger.info(
         "Redis conectado em %s; provedor=%s modelo=%s intervalo=%ds",
-        url_redis(),
+        _u_seg,
         PROVEDOR,
         MODELO if PROVEDOR == "gemini" else IA_MODELO,
         INTERVALO_S,

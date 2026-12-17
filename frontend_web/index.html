@@ -69,25 +69,19 @@
         <!-- ================= SIDEBAR ================= -->
         <div id="yf-backdrop" class="yf-sidebar-backdrop" onclick="fecharSidebar()"></div>
         <aside id="yf-sidebar" class="yf-sidebar w-64 shrink-0 bg-[#121212] border-r border-[#2a2a2a] flex flex-col">
-            <div class="p-4 border-b border-[#2a2a2a]">
-                <div class="flex items-center gap-2 bg-[#1e1e1e] border border-[#2a2a2a] rounded-full px-3 py-2">
-                    <svg class="w-4 h-4 text-[#9aa0a6]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z"/></svg>
-                    <input id="yf-busca" type="text" placeholder="Buscar" class="bg-transparent outline-none text-sm text-slate-100 placeholder-[#9aa0a6] w-full">
+            <div class="px-3.5 py-3 border-b border-[#2a2a2a] flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-2 h-2 rounded-full bg-[#00c805] shrink-0"></span>
+                    <span class="text-sm font-extrabold tracking-tight text-white truncate">AI Trader</span>
                 </div>
-            </div>
-
-            <div class="px-4 pt-3 pb-1">
-                <h2 class="text-sm font-bold text-white">Notícias Financeiras</h2>
-                <p class="text-[11px] text-[#9aa0a6]">De Yahoo Finance</p>
+                <div class="inline-flex items-center bg-[#1e1e1e] border border-[#2a2a2a] rounded-lg p-0.5 shrink-0" role="group" aria-label="Selecionar mercado">
+                    <button id="btn-mercado-forex" type="button" onclick="trocarMercado('forex')" class="px-2.5 py-1 text-[11px] font-semibold rounded-md transition cursor-pointer">Forex</button>
+                    <button id="btn-mercado-b3" type="button" onclick="trocarMercado('b3')" class="px-2.5 py-1 text-[11px] font-semibold rounded-md transition cursor-pointer">B3</button>
+                </div>
             </div>
 
             <div id="yf-lista" class="flex-1 overflow-y-auto px-2 py-2 space-y-1">
                 <!-- preenchido por JS -->
-            </div>
-
-            <div class="px-4 py-3 border-t border-[#2a2a2a] flex items-center justify-between text-xs text-[#9aa0a6]">
-                <span class="font-bold text-white">yahoo! <span class="text-[#7b61ff]">finance</span></span>
-                <span id="yf-mercado-status">Mercado Fechado</span>
             </div>
         </aside>
 
@@ -239,64 +233,75 @@
                     </section>
 
                     <section class="yf-card p-5">
-                        <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6] mb-4">Camada 6 • Gestão de Risco</h2>
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                            <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Camada 6 • Gestão de Risco</h2>
+                            <label class="inline-flex items-center gap-2.5 bg-[#121212] border border-[#2a2a2a] rounded-lg px-3 py-1.5 cursor-pointer select-none">
+                                <span class="text-xs font-semibold text-slate-200">Robô Autorizado a Operar</span>
+                                <input id="cfg-operar" type="checkbox" class="w-4 h-4 accent-[#00c805] cursor-pointer">
+                            </label>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                             <div>
-                                <label class="text-xs text-[#9aa0a6] block mb-1">Capital Total (R$)</label>
-                                <input id="cfg-capital" type="number" value="5000" min="1" step="100" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-[#00c805]">
+                                <label class="text-xs text-[#9aa0a6] block mb-1">Capital Total</label>
+                                <input id="cfg-capital" type="number" value="50000" min="1" step="100" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-[#00c805]">
                             </div>
                             <div>
                                 <label class="text-xs text-[#9aa0a6] block mb-1">Risco por Operação (%)</label>
-                                <input id="cfg-risco" type="number" value="0.5" min="0.01" step="0.1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-[#00c805]">
+                                <input id="cfg-risco" type="number" value="1" min="0.01" step="0.1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-[#00c805]">
                             </div>
                             <div>
-                                <label class="text-xs text-[#9aa0a6] block mb-1">Stop Loss (%)</label>
-                                <input id="cfg-stop" type="number" value="0.2" min="0.001" step="0.01" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono">
-                            </div>
-                            <div>
-                                <label class="text-xs text-[#9aa0a6] block mb-1">Take Profit (%)</label>
-                                <input id="cfg-gain" type="number" value="0.3" min="0.001" step="0.01" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono">
+                                <label class="text-xs text-[#9aa0a6] block mb-1">Conta Demo</label>
+                                <input id="cfg-conta-demo" type="number" value="25408677" min="1" step="1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-[#00c805]">
                             </div>
                             <div>
                                 <label class="text-xs text-[#9aa0a6] block mb-1">Máx. Posições Abertas</label>
-                                <input id="cfg-max-pos" type="number" value="1" min="1" step="1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono">
+                                <input id="cfg-max-pos" type="number" value="3" min="1" step="1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-[#00c805]">
                             </div>
                             <div>
-                                <label class="text-xs text-[#9aa0a6] block mb-1">Stop Financeiro — Gain (USD)</label>
-                                <input id="cfg-stop-financeiro" type="number" value="0" min="0" step="1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono" title="Fecha a operação quando o ganho em USD atingir este valor. 0 = desligado.">
+                                <label class="text-xs text-[#9aa0a6] block mb-1">Stop Loss Global (%)</label>
+                                <input id="cfg-stop" type="number" value="0.15" min="0.001" step="0.01" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-[#00c805]">
                             </div>
                             <div>
-                                <label class="text-xs text-[#9aa0a6] block mb-1">Ativos Autorizados</label>
-                                <div id="cfg-ativos" class="flex items-center gap-3 flex-wrap min-h-[34px]">
-                                    <span class="text-xs text-[#9aa0a6]">Carregando ativos...</span>
-                                </div>
+                                <label class="text-xs text-[#9aa0a6] block mb-1">Take Profit Global (%)</label>
+                                <input id="cfg-gain" type="number" value="0.30" min="0.001" step="0.01" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-[#00c805]">
+                            </div>
+                            <div class="sm:col-span-2">
+                                <label class="text-xs text-[#9aa0a6] block mb-1">Stop Financeiro — Gain (USD · 0 = desligado)</label>
+                                <input id="cfg-stop-financeiro" type="number" value="0" min="0" step="1" class="w-full bg-[#121212] border border-[#2a2a2a] rounded px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-[#00c805]" title="Fecha a operação quando o ganho em USD atingir este valor. 0 = desligado.">
                             </div>
                         </div>
-                        <div class="mt-4">
+
+                        <div class="mt-4 pt-3 border-t border-[#2a2a2a]">
+                            <label class="text-xs text-[#9aa0a6] block mb-2">Ativos Autorizados</label>
+                            <div id="cfg-ativos" class="flex items-center gap-x-4 gap-y-2 flex-wrap bg-[#121212]/70 border border-[#2a2a2a] rounded-lg px-3 py-2.5 min-h-[40px]">
+                                <span class="text-xs text-[#9aa0a6]">Carregando ativos...</span>
+                            </div>
+                        </div>
+
+                        <div class="mt-4 pt-3 border-t border-[#2a2a2a]">
                             <div class="flex items-center justify-between mb-2">
-                                <span class="text-xs text-[#9aa0a6]">Parâmetros por ativo (stop %, alvo %, cooldown em s)</span>
+                                <span class="text-xs text-[#9aa0a6]">Parâmetros por ativo (stop %, alvo %, cooldown em s, lote)</span>
                                 <span class="text-[11px] text-[#9aa0a6]">vazio usa os globais</span>
                             </div>
-                            <div class="grid grid-cols-[minmax(64px,1fr)_repeat(4,minmax(72px,1fr))] gap-2 text-[11px] text-[#9aa0a6] mb-1">
-                                <span>Ativo</span><span>Stop %</span><span>Alvo %</span><span>Cooldown</span><span>Lote</span>
+                            <div class="grid grid-cols-[minmax(76px,1.2fr)_repeat(4,minmax(72px,1fr))] gap-2 text-[11px] text-[#9aa0a6] px-1 mb-1.5">
+                                <span>Ativo</span><span>Stop %</span><span>Alvo %</span><span>Cooldown (s)</span><span>Lote</span>
                             </div>
-                            <div id="cfg-parametros-ativos" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
+                            <div id="cfg-parametros-ativos" class="space-y-1.5 max-h-96 overflow-y-auto pr-1"></div>
                         </div>
-                        <div class="flex items-center justify-between pt-4 mt-2 border-t border-[#2a2a2a]">
-                            <span class="text-sm text-slate-300">Robô Autorizado a Operar</span>
-                            <input id="cfg-operar" type="checkbox" class="w-5 h-5 accent-[#00c805] cursor-pointer">
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4 pt-3 border-t border-[#2a2a2a]">
+                            <button onclick="salvarConfiguracao()" class="w-full bg-[#00c805] hover:opacity-90 text-black font-semibold py-2 rounded-lg text-sm transition cursor-pointer">
+                                Salvar Parâmetros no Redis
+                            </button>
+                            <button onclick="reiniciarExecutor()" class="w-full bg-[#ff3b30] hover:opacity-90 text-white font-semibold py-2 rounded-lg text-sm transition cursor-pointer">
+                                Reiniciar Executor
+                            </button>
                         </div>
-                        <button onclick="salvarConfiguracao()" class="mt-4 w-full bg-[#00c805] hover:opacity-90 text-black font-semibold py-2 rounded-lg text-sm transition cursor-pointer">
-                            Salvar Parâmetros no Redis
-                        </button>
-                        <button onclick="reiniciarExecutor()" class="mt-4 w-full bg-[#ff3b30] hover:opacity-90 text-white font-semibold py-2 rounded-lg text-sm transition cursor-pointer">
-                            Reiniciar Executor
-                        </button>
                     </section>
 
                     <section id="cards-micro" class="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div class="yf-card p-5 text-sm text-[#9aa0a6]">
-                            Aguardando telemetria do motor Python (USTEC, USDBRL e BTCUSD)...
+                            Aguardando telemetria do motor Python...
                         </div>
                     </section>
 
@@ -470,13 +475,14 @@
         // Painel e API no mesmo origin (mesma porta): URLs relativas.
         const API_URL = "";
         const WS_URL = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/telemetria`;
+        const ATIVOS_OCULTOS = new Set(["USDBRL", "HK50"]);
         const ATIVOS_SEED = ["USTEC", "US500", "USDJPY", "BTCUSD"];
         let ativosConhecidos = ATIVOS_SEED.slice();
         let ORDEM_ATIVOS = ativosConhecidos;
         let autorizadosAtuais = [];
         function garantirAtivo(ativo) {
             ativo = String(ativo || "").trim().toUpperCase();
-            if (!ativo || ativo === "DESCONHECIDO") return ativo;
+            if (!ativo || ativo === "DESCONHECIDO" || ATIVOS_OCULTOS.has(ativo)) return "";
             if (!ativosConhecidos.includes(ativo)) {
                 ativosConhecidos.push(ativo);
                 ORDEM_ATIVOS = ativosConhecidos;
@@ -521,20 +527,145 @@
         let arrastoX0 = 0, arrastoY0 = 0, arrastoStart0 = 0, arrastoPanY0 = 0;
 
         const TIPOS_GRAFICO = ["linha", "candle", "renko"];
-        const BRICK_SIZE_POR_ATIVO = { USTEC: 5, US500: 0.25, BTCUSD: 10, USDJPY: 0.01 };
+        // Tamanho de tijolo padrao por ativo (editavel individualmente no card).
+        const BRICK_SIZE_POR_ATIVO = {
+            USTEC: 5, US500: 0.5, BTCUSD: 15, XAUUSD: 0.5,
+            USDJPY: 0.02, AUDJPY: 0.02, CADJPY: 0.02,
+            AUDUSD: 0.0002, AUDCAD: 0.0002, GBPUSD: 0.0002,
+            USDCAD: 0.0002, USDCHF: 0.0002, EURUSD: 0.0002,
+            WING27: 50, WINZ26: 50, WDOF27: 2,
+        };
+        const RENKO_STORAGE_KEY = "b3_renko_blocos_v1";
+        let renkoBlocosCustom = {};
+        try {
+            const salvo = JSON.parse(localStorage.getItem(RENKO_STORAGE_KEY) || "{}");
+            if (salvo && typeof salvo === "object") {
+                Object.keys(salvo).forEach((k) => {
+                    const v = Number(salvo[k]);
+                    if (isFinite(v) && v > 0) renkoBlocosCustom[String(k).toUpperCase()] = v;
+                });
+            }
+        } catch (e) {}
+        const estadoRenko = {};
+
+        function precisaoDoAtivo(ativo) {
+            const d = estado[ativo || ativoSelecionado] || {};
+            const pt = Number(d.point);
+            if (isFinite(pt) && pt > 0 && pt < 1) {
+                const prec = Math.max(0, Math.min(6, Math.round(-Math.log10(pt))));
+                return { precision: prec, minMove: Number(pt.toFixed(prec)) || Math.pow(10, -prec) };
+            }
+            const sym = String(ativo || ativoSelecionado || "").toUpperCase();
+            if (/JPY$/.test(sym)) return { precision: 3, minMove: 0.001 };
+            const preco = Number(d.last);
+            if (isFinite(preco) && preco > 0 && preco < 20) return { precision: 5, minMove: 0.00001 };
+            return { precision: 2, minMove: 0.01 };
+        }
         function brickSizeDoAtivo(ativo) {
-            if (BRICK_SIZE_POR_ATIVO[ativo]) return BRICK_SIZE_POR_ATIVO[ativo];
-            const d = estado[ativo];
+            const sym = String(ativo || "").toUpperCase();
+            if (renkoBlocosCustom[sym] && renkoBlocosCustom[sym] > 0) return renkoBlocosCustom[sym];
+            if (BRICK_SIZE_POR_ATIVO[sym]) return BRICK_SIZE_POR_ATIVO[sym];
+            const d = estado[sym];
+            const pt = d ? Number(d.point) : NaN;
+            if (isFinite(pt) && pt > 0) return Number((pt * 10).toFixed(6));
             const preco = d ? Number(d.last) : NaN;
-            return isFinite(preco) && preco > 0 ? preco * 0.001 : 1;
+            return isFinite(preco) && preco > 0 ? Number((preco * 0.0005).toFixed(4)) : 1;
+        }
+        function passoBlocoRenko(ativo) {
+            const atual = brickSizeDoAtivo(ativo);
+            const pf = precisaoDoAtivo(ativo);
+            if (atual >= 10) return 1;
+            if (atual >= 1) return 0.5;
+            if (atual >= 0.1) return 0.1;
+            if (atual >= 0.01) return 0.005;
+            if (atual >= 0.001) return 0.0005;
+            return Math.max(pf.minMove, 0.00005);
+        }
+        function atualizarCampoRenkoCard(ativo) {
+            const sym = String(ativo || "").toUpperCase();
+            const card = document.getElementById(`card-${sym}`);
+            if (!card) return;
+            const brick = brickSizeDoAtivo(sym);
+            const pf = precisaoDoAtivo(sym);
+            const input = card.querySelector('[data-campo="renko-brick"]');
+            if (input && document.activeElement !== input) {
+                input.step = String(passoBlocoRenko(sym));
+                input.value = String(Number(brick.toFixed(Math.max(pf.precision, 2))));
+            }
+            const elPts = card.querySelector('[data-campo="renko-pts"]');
+            if (elPts) {
+                const pt = Number((estado[sym] || {}).point);
+                if (isFinite(pt) && pt > 0) {
+                    const pts = Math.round(brick / pt);
+                    elPts.innerText = `${formatarNumero(pts)} pts`;
+                } else {
+                    elPts.innerText = `step ${passoBlocoRenko(sym)}`;
+                }
+            }
+        }
+        function ajustarBlocoRenko(ativo, direcao) {
+            const sym = String(ativo || "").toUpperCase();
+            const atual = brickSizeDoAtivo(sym);
+            const passo = passoBlocoRenko(sym);
+            const pf = precisaoDoAtivo(sym);
+            const casas = Math.max(pf.precision, 2);
+            const novo = Number(Math.max(pf.minMove, atual + direcao * passo).toFixed(casas));
+            definirBlocoRenko(sym, novo);
+        }
+        async function definirBlocoRenko(ativo, valorBruto) {
+            const sym = String(ativo || "").toUpperCase();
+            const valor = Number(String(valorBruto).replace(",", "."));
+            if (!isFinite(valor) || valor <= 0) {
+                atualizarCampoRenkoCard(sym);
+                return;
+            }
+            renkoBlocosCustom[sym] = valor;
+            delete estadoRenko[sym];
+            try { localStorage.setItem(RENKO_STORAGE_KEY, JSON.stringify(renkoBlocosCustom)); } catch (e) {}
+            atualizarCampoRenkoCard(sym);
+            if (sym === ativoSelecionado && tipoGraficoSelecionado === "renko") {
+                desenharGraficoPrincipal(true);
+            }
+            const pt = Number((estado[sym] || {}).point);
+            const ptsTxt = (isFinite(pt) && pt > 0) ? ` (${Math.round(valor / pt)} pts)` : "";
+            adicionarLog("RENKO", `${sym}: bloco atualizado para ${valor}${ptsTxt}`);
+            try {
+                await fetch(`${API_URL}/api/configuracao/renko`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ ativo: sym, brick_size: valor }),
+                });
+            } catch (e) {}
+        }
+        // Lightweight Charts renderiza timestamps como UTC; converte UTC real
+        // para o horario local do navegador (ex.: Brasilia -03:00).
+        const FUSO_LOCAL_OFFSET_S = new Date().getTimezoneOffset() * 60;
+        function normalizarTempoUtc(tRaw) {
+            let t = Math.floor(Number(tRaw));
+            if (!isFinite(t) || t <= 0) return 0;
+            const agora = Math.floor(Date.now() / 1000);
+            if (t > agora + 120) {
+                t -= Math.round((t - agora) / 900) * 900;
+            }
+            return t;
+        }
+        function paraTempoGrafico(tUtc) {
+            return tUtc - FUSO_LOCAL_OFFSET_S;
         }
 
         const TIMEFRAMES = ["1m","5m","15m","1h","4h","1D","1S","1M","3M","6M","YTD","1A","2A","5A","10A","TUDO"];
 
-        const casasDecimais = (preco) => (preco < 100 ? 4 : 2);
-        function formatarPreco(preco) {
+        const casasDecimais = (preco, ativo) => {
+            if (ativo) return precisaoDoAtivo(ativo).precision;
+            if (typeof preco === "number" && isFinite(preco) && preco > 0) {
+                if (preco < 20) return 5;
+                if (preco < 500) return 3;
+            }
+            return 2;
+        };
+        function formatarPreco(preco, ativo) {
             if (typeof preco !== "number" || !isFinite(preco)) return "--";
-            const casas = casasDecimais(preco);
+            const casas = casasDecimais(preco, ativo);
             return preco.toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
         }
         function formatarNumero(valor, casas = 0) {
@@ -575,26 +706,36 @@
             const preco = Number(dados.last);
             if (isFinite(preco) && preco > 0) {
                 serie.precos.push(preco);
-                // Armazena o tempo de chegada de cada tick (estavel, sem tremor).
-                const t = Math.floor(Date.now() / 1000);
-                const ultimo = serie.tempos.length ? serie.tempos[serie.tempos.length - 1] : 0;
-                serie.tempos.push(Math.max(t, ultimo + 1));
+                // Tempo real UTC de chegada (sem empurrar o relogio para o futuro).
+                const tNow = Math.floor(agora / 1000);
+                serie.tempos.push(tNow);
                 if (serie.precos.length > HIST_MAX) serie.precos.shift();
                 if (serie.tempos.length > HIST_MAX) serie.tempos.shift();
 
-                // Velas de 1 minuto reais do MT5 (iguais ao grafico do terminal).
+                // Velas de 1 minuto reais do MT5 (normalizadas para UTC real).
+                let alterouOrdem = false;
                 const adicionarVela = (barra) => {
                     if (!barra || typeof barra.t !== "number" || !isFinite(barra.t)) return;
-                    const vela = { time: Math.floor(barra.t), open: Number(barra.o), high: Number(barra.h), low: Number(barra.l), close: Number(barra.c) };
-                    if (!isFinite(vela.open) || !isFinite(vela.close)) return;
-                    const idx = serie.velas1m.findIndex((v) => v.time === vela.time);
-                    if (idx >= 0) serie.velas1m[idx] = vela; else serie.velas1m.push(vela);
-                    serie.velas1m.sort((a, b) => a.time - b.time);
-                    while (serie.velas1m.length > VELAS_MAX) serie.velas1m.shift();
+                    const tUtc = normalizarTempoUtc(barra.t);
+                    if (!tUtc) return;
+                    const vela = { time: tUtc, open: Number(barra.o), high: Number(barra.h), low: Number(barra.l), close: Number(barra.c) };
+                    if (!isFinite(vela.open) || !isFinite(vela.close) || !isFinite(vela.high) || !isFinite(vela.low)) return;
+                    const n = serie.velas1m.length;
+                    if (n > 0 && serie.velas1m[n - 1].time === vela.time) {
+                        serie.velas1m[n - 1] = vela;
+                    } else if (n === 0 || vela.time > serie.velas1m[n - 1].time) {
+                        serie.velas1m.push(vela);
+                    } else {
+                        const idx = serie.velas1m.findIndex((v) => v.time === vela.time);
+                        if (idx >= 0) serie.velas1m[idx] = vela;
+                        else { serie.velas1m.push(vela); alterouOrdem = true; }
+                    }
                 };
-                adicionarVela(dados.bar1m);
-                adicionarVela(dados.bar1m_prev);
                 if (Array.isArray(dados.velas1m)) dados.velas1m.forEach(adicionarVela);
+                adicionarVela(dados.bar1m_prev);
+                adicionarVela(dados.bar1m);
+                if (alterouOrdem) serie.velas1m.sort((a, b) => a.time - b.time);
+                if (serie.velas1m.length > VELAS_MAX) serie.velas1m.splice(0, serie.velas1m.length - VELAS_MAX);
             }
             serie.deltas.push(Number(dados.delta) || 0);
             if (serie.deltas.length > HIST_MAX) serie.deltas.shift();
@@ -688,13 +829,18 @@
 
         function aplicarSnapshot(snapshot) {
             const telemetria = snapshot.telemetria || {};
+            if (Object.keys(telemetria).length === 0) {
+                adicionarLog("SISTEMA", "Snapshot: sem telemetria no Redis - aguardando atualizacoes em tempo real");
+                return;
+            }
             Object.keys(telemetria).forEach((ativo) => {
                 const dados = telemetria[ativo];
                 if (!dados || !dados.ativo) return;
-                garantirAtivo(dados.ativo || ativo);
-                estado[ativo] = dados;
-                registrarAmostra(ativo, dados, true);
-                renderizarCard(ativo, dados);
+                const ativoOk = garantirAtivo(dados.ativo || ativo);
+                if (!ativoOk) return;
+                estado[ativoOk] = dados;
+                registrarAmostra(ativoOk, dados, true);
+                renderizarCard(ativoOk, dados);
             });
             if (snapshot.ia) renderizarIA(snapshot.ia, true);
             renderizarExecutor(snapshot.executor);
@@ -705,7 +851,7 @@
             atualizarPnlTopo();
             atualizarFrescor();
             renderizarSidebar();
-            desenharGraficoPrincipal();
+            desenharGraficoPrincipal(true);
             atualizarMetricas();
             adicionarLog("SISTEMA", `snapshot: ${Object.keys(telemetria).join(", ") || "sem telemetria"}` + (snapshot.ia ? ` • IA ${snapshot.ia.regime || "?"}` : " • IA vazia"));
         }
@@ -714,6 +860,7 @@
         let ultimaSidebar = 0;
         function atualizarInterface(dados) {
             const ativo = garantirAtivo(dados.ativo || "DESCONHECIDO");
+            if (!ativo) return;
             const agora = Date.now();
             estado[ativo] = dados;
             registrarAmostra(ativo, dados);
@@ -721,7 +868,14 @@
             renderizarIA(dados, false);
             // Sidebar inteira e reconstruida: no maximo 2x por segundo.
             if (agora - ultimaSidebar >= 500) { ultimaSidebar = agora; renderizarSidebar(); }
-            if (ativo === ativoSelecionado) { desenharGraficoPrincipal(); atualizarMetricas(); atualizarHeaderYahoo(); atualizarPnlTopo(); }
+            if (ativo === ativoSelecionado) {
+                agendarAtualizacaoGrafico();
+                atualizarHeaderYahoo();
+                atualizarMetricas();
+                atualizarPnlTopo();
+            } else {
+                atualizarPnlCard(ativo);
+            }
             // Console: no maximo 1 linha por ativo a cada 400 ms, para nao travar a tela.
             if (!ultimoLogAtivo[ativo] || agora - ultimoLogAtivo[ativo] >= 400) {
                 ultimoLogAtivo[ativo] = agora;
@@ -854,6 +1008,17 @@
                         <span class="text-xs text-[#9aa0a6] block">PnL Realizado (US$)</span>
                         <span data-campo="pnl-ativo" class="text-xs font-mono font-bold text-slate-300">--</span>
                     </div>
+                    <div class="col-span-2 bg-[#121212]/60 p-2.5 rounded-lg border border-[#2a2a2a] flex items-center justify-between gap-2">
+                        <div>
+                            <span class="text-xs text-[#9aa0a6] block">Bloco Renko</span>
+                            <span data-campo="renko-pts" class="text-[10px] font-mono text-[#9aa0a6]">-- pts</span>
+                        </div>
+                        <div class="flex items-center gap-1">
+                            <button type="button" onclick="ajustarBlocoRenko('${ativo}', -1)" title="Diminuir bloco Renko" class="w-6 h-6 rounded bg-[#2a2a2a] hover:bg-[#3a3a3a] text-xs font-bold text-slate-200 cursor-pointer">−</button>
+                            <input data-campo="renko-brick" type="number" step="any" min="0.00001" onchange="definirBlocoRenko('${ativo}', this.value)" onkeydown="if(event.key==='Enter'){this.blur();}" class="w-24 bg-[#1e1e1e] border border-[#333] rounded px-2 py-1 text-xs font-mono text-right text-white" />
+                            <button type="button" onclick="ajustarBlocoRenko('${ativo}', 1)" title="Aumentar bloco Renko" class="w-6 h-6 rounded bg-[#2a2a2a] hover:bg-[#3a3a3a] text-xs font-bold text-slate-200 cursor-pointer">+</button>
+                        </div>
+                    </div>
                 </div>
             `;
             return secao;
@@ -895,6 +1060,7 @@
             const pausado = String(controleAtivos[ativo] || "PLAY").toUpperCase() === "PAUSE";
             aplicarEstadoControleCard(card, ativo, pausado);
             atualizarPnlCard(ativo);
+            atualizarCampoRenkoCard(ativo);
             if (pausado) {
                 elStatus.innerText = "PAUSADO";
                 elStatus.className = "text-xs font-bold px-2 py-1 rounded bg-amber-500/20 text-amber-300";
@@ -1212,249 +1378,40 @@
             });
         }
 
-        // ---------- Main chart ----------
-        const FATOR_TF = {"1m":20,"5m":40,"15m":60,"1h":80,"4h":100,"1D":120,"1S":120,"1M":120,"3M":120,"6M":120,"YTD":120,"1A":120,"2A":120,"5A":120,"10A":120,"TUDO":120};
-        function baseCountTf() { return FATOR_TF[timeframeSelecionado] || 120; }
+        // ---------- Main chart (TradingView Lightweight Charts) ----------
         function zoomX(fator) {
             const chart = garantirGrafico();
             if (!chart) return;
-            if (fator >= 1) chart.timeScale().zoomIn(); else chart.timeScale().zoomOut();
+            const ts = chart.timeScale();
+            const range = ts.getVisibleLogicalRange();
+            if (!range) { ts.fitContent(); return; }
+            const span = range.to - range.from;
+            const novoSpan = Math.max(10, Math.min(2000, span / (fator || 1.25)));
+            ts.setVisibleLogicalRange({ from: range.to - novoSpan, to: range.to });
         }
         function panX(frac) {
             const chart = garantirGrafico();
             if (!chart) return;
-            const pos = chart.timeScale().scrollPosition();
-            chart.timeScale().scrollToPosition(pos + (frac > 0 ? -10 : 10), false);
+            const ts = chart.timeScale();
+            const range = ts.getVisibleLogicalRange();
+            if (!range) return;
+            const passo = Math.max(5, (range.to - range.from) * 0.2) * (frac > 0 ? 1 : -1);
+            ts.setVisibleLogicalRange({ from: range.from + passo, to: range.to + passo });
         }
         function zoomYFn(fator) { /* escala de preco e automatica na biblioteca */ }
         function panYFn(dir) { /* escala de preco e automatica na biblioteca */ }
         function resetView() {
-            viewXStart = 0;
-            viewXCount = null;
-            zoomY = 1;
-            panY = 0;
             const chart = garantirGrafico();
             if (chart) chart.timeScale().fitContent();
-            desenharGraficoPrincipal();
-        }
-        function aplicarEscalaY(minD, maxD) {
-            const centro = (minD + maxD) / 2;
-            const faixa = (maxD - minD) || Math.abs(maxD) * 1e-4 || 1;
-            const faixaZoom = Math.max(faixa * 1e-6, faixa / zoomY);
-            // clamp panY para evitar deslocamento excessivo / inversao
-            const panClamped = Math.max(-2, Math.min(2, panY));
-            panY = panClamped;
-            const desloc = faixa * panClamped;
-            let min = centro - faixaZoom / 2 + desloc;
-            let max = centro + faixaZoom / 2 + desloc;
-            if (!isFinite(min) || !isFinite(max) || max - min < 1e-9) {
-                min = centro - 1; max = centro + 1;
-            }
-            if (min > max) { const t = min; min = max; max = t; }
-            return { min, max };
-        }
-
-        function desenharGraficoCanvasAntigo() {
-            const canvas = document.getElementById("yf-chart");
-            if (!canvas || !canvas.getContext) return;
-            const dpr = window.devicePixelRatio || 1;
-            const largura = canvas.clientWidth || 800;
-            const altura = canvas.clientHeight || 360;
-            if (canvas.width !== Math.round(largura * dpr) || canvas.height !== Math.round(altura * dpr)) {
-                canvas.width = Math.round(largura * dpr);
-                canvas.height = Math.round(altura * dpr);
-            }
-            const ctx = canvas.getContext("2d");
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.clearRect(0, 0, largura, altura);
-
-            const serieCompleta = (historico[ativoSelecionado] || {}).precos || [];
-            const base = baseCountTf();
-            if (viewXCount === null) viewXCount = Math.min(base, serieCompleta.length || base);
-            if (serieCompleta.length) {
-                viewXCount = Math.max(2, Math.min(serieCompleta.length, viewXCount || base));
-                const maxStart = Math.max(0, serieCompleta.length - viewXCount);
-                viewXStart = Math.max(0, Math.min(maxStart, viewXStart || 0));
-            } else {
-                viewXStart = 0;
-                viewXCount = base;
-            }
-            const serie = serieCompleta.length ? serieCompleta.slice(viewXStart, viewXStart + viewXCount) : [];
-            if (serie.length < 2) {
-                ctx.fillStyle = "#9aa0a6";
-                ctx.font = "12px sans-serif";
-                ctx.fillText("Sem dados suficientes para o gráfico", 20, altura / 2);
-                const info = document.getElementById("view-info");
-                if (info) info.innerText = `${serie.length} pts`;
-                return;
-            }
-
-            const margemEsq = 50, margemDir = 10, margemTop = 10, margemBot = 40;
-            const areaW = largura - margemEsq - margemDir;
-            const areaH = altura - margemTop - margemBot;
-
-            // grid + eixos desenhados por tipo; base min/max da serie
-            let minD = Math.min(...serie), maxD = Math.max(...serie);
-            let escala = aplicarEscalaY(minD, maxD);
-            let min = escala.min, max = escala.max;
-            const faixa = (max - min) || Math.abs(max) * 1e-4 || 1;
-            const passo = areaW / Math.max(1, serie.length - 1);
-            const x = (i) => margemEsq + i * passo;
-            const y = (p) => margemTop + areaH - ((p - min) / faixa) * areaH;
-
-            // grid horizontal
-            ctx.strokeStyle = "#2a2a2a";
-            ctx.setLineDash([4, 4]);
-            ctx.lineWidth = 1;
-            for (let i = 0; i <= 4; i++) {
-                const yy = margemTop + (areaH / 4) * i;
-                ctx.beginPath();
-                ctx.moveTo(margemEsq, yy);
-                ctx.lineTo(largura - margemDir, yy);
-                ctx.stroke();
-                const valor = max - (faixa / 4) * i;
-                ctx.fillStyle = "#9aa0a6";
-                ctx.font = "10px monospace";
-                ctx.fillText(formatarPreco(valor), 4, yy + 3);
-            }
-            ctx.setLineDash([]);
-
-            // volume bars
-            const volH = areaH * 0.18;
-            ctx.fillStyle = "rgba(154,160,166,0.25)";
-            for (let i = 1; i < serie.length; i++) {
-                const amp = Math.abs(serie[i] - serie[i-1]);
-                const h = Math.min(volH, (amp / faixa) * volH * 6);
-                ctx.fillRect(x(i) - passo * 0.3, altura - margemBot - h, passo * 0.6, h);
-            }
-
-            let tipoEfetivo = tipoGraficoSelecionado;
-            // candle
-            if (tipoEfetivo === "candle") {
-                const porVela = 5;
-                const numVelas = Math.floor(serie.length / porVela);
-                const velas = [];
-                for (let i = 0; i < numVelas; i++) {
-                    const fatia = serie.slice(i * porVela, (i + 1) * porVela);
-                    velas.push({ o: fatia[0], h: Math.max(...fatia), l: Math.min(...fatia), c: fatia[fatia.length - 1] });
-                }
-                if (velas.length >= 2) {
-                    const minV = Math.min(...velas.map((v) => v.l));
-                    const maxV = Math.max(...velas.map((v) => v.h));
-                    const e = aplicarEscalaY(minV, maxV);
-                    const minVV = e.min, maxVV = e.max, faixaV = (maxVV - minVV) || 1e-4;
-                    const passoV = areaW / Math.max(1, velas.length);
-                    const xV = (i) => margemEsq + (i + 0.5) * passoV;
-                    const yV = (p) => margemTop + areaH - ((p - minVV) / faixaV) * areaH;
-                    velas.forEach((v, i) => {
-                        const cor = v.c >= v.o ? "#00c805" : "#ff3b30";
-                        ctx.strokeStyle = cor;
-                        ctx.lineWidth = 1;
-                        ctx.beginPath();
-                        ctx.moveTo(xV(i), yV(v.h));
-                        ctx.lineTo(xV(i), yV(v.l));
-                        ctx.stroke();
-                        const top = yV(Math.max(v.o, v.c));
-                        const bot = yV(Math.min(v.o, v.c));
-                        const bodyH = Math.max(1, bot - top);
-                        const bodyW = Math.max(1, passoV * 0.45);
-                        ctx.fillStyle = cor;
-                        ctx.fillRect(xV(i) - bodyW / 2, top, bodyW, bodyH);
-                    });
-                } else {
-                    tipoEfetivo = "linha";
-                }
-            }
-
-            // renko
-            if (tipoEfetivo === "renko") {
-                const brickSize = brickSizeDoAtivo(ativoSelecionado);
-                let currentPrice = serie[0];
-                const bricks = [];
-                for (let i = 1; i < serie.length; i++) {
-                    const p = serie[i];
-                    let guard = 0;
-                    while (p - currentPrice >= brickSize && guard < 1000) {
-                        bricks.push({ dir: 1, open: currentPrice, close: currentPrice + brickSize });
-                        currentPrice += brickSize;
-                        guard++;
-                    }
-                    guard = 0;
-                    while (currentPrice - p >= brickSize && guard < 1000) {
-                        bricks.push({ dir: -1, open: currentPrice, close: currentPrice - brickSize });
-                        currentPrice -= brickSize;
-                        guard++;
-                    }
-                }
-                if (bricks.length >= 2) {
-                    // limita a quantidade de bricks ao que cabe com largura minima (4px)
-                    const maxBricks = Math.max(2, Math.floor(areaW / 4));
-                    const bricksVis = bricks.length > maxBricks ? bricks.slice(-maxBricks) : bricks;
-                    const allPrices = bricksVis.flatMap((b) => [b.open, b.close]);
-                    const minR = Math.min(...allPrices);
-                    const maxR = Math.max(...allPrices);
-                    const e = aplicarEscalaY(minR, maxR);
-                    const minRR = e.min, maxRR = e.max, faixaR = (maxRR - minRR) || 1e-4;
-                    const passoR = areaW / Math.max(1, bricksVis.length);
-                    const yR = (p) => margemTop + areaH - ((p - minRR) / faixaR) * areaH;
-                    // blocos pequenos: 55% do passo, no minimo 1px e no maximo 14px
-                    const brickW = Math.max(1, Math.min(14, passoR * 0.275));
-                    bricksVis.forEach((b, i) => {
-                        const x0 = margemEsq + i * passoR + (passoR - brickW) / 2;
-                        const yTop = yR(Math.max(b.open, b.close));
-                        const yBot = yR(Math.min(b.open, b.close));
-                        const h = Math.max(1, yBot - yTop);
-                        ctx.fillStyle = b.dir > 0 ? "#00c805" : "#ff3b30";
-                        ctx.fillRect(x0, yTop, brickW, h);
-                        ctx.strokeStyle = "rgba(0,0,0,0.35)";
-                        ctx.strokeRect(x0, yTop, brickW, h);
-                    });
-                } else {
-                    tipoEfetivo = "linha";
-                }
-            }
-
-            if (tipoEfetivo === "linha") {
-                const subiu = serie[serie.length - 1] >= serie[0];
-                const cor = subiu ? "#00c805" : "#ff3b30";
-                // area suave sob a linha
-                ctx.beginPath();
-                serie.forEach((p, i) => i ? ctx.lineTo(x(i), y(p)) : ctx.moveTo(x(0), y(serie[0])));
-                ctx.lineTo(x(serie.length - 1), margemTop + areaH);
-                ctx.lineTo(x(0), margemTop + areaH);
-                ctx.closePath();
-                const gradiente = ctx.createLinearGradient(0, margemTop, 0, margemTop + areaH);
-                gradiente.addColorStop(0, subiu ? "rgba(0,200,5,0.22)" : "rgba(255,59,48,0.22)");
-                gradiente.addColorStop(1, "rgba(0,0,0,0)");
-                ctx.fillStyle = gradiente;
-                ctx.fill();
-                // linha
-                ctx.beginPath();
-                serie.forEach((p, i) => i ? ctx.lineTo(x(i), y(p)) : ctx.moveTo(x(0), y(serie[0])));
-                ctx.strokeStyle = cor;
-                ctx.lineWidth = 1.6;
-                ctx.lineJoin = "round";
-                ctx.stroke();
-                // ponto do ultimo preco
-                ctx.beginPath();
-                ctx.arc(x(serie.length - 1), y(serie[serie.length - 1]), 2.5, 0, Math.PI * 2);
-                ctx.fillStyle = cor;
-                ctx.fill();
-            }
-
-            const labels = [0, Math.floor(serie.length/4), Math.floor(serie.length/2), Math.floor(3*serie.length/4), serie.length-1];
-            const eixo = document.getElementById("yf-xaxis");
-            if (eixo) {
-                eixo.innerHTML = labels.map((i) => `<span>${viewXStart + i}</span>`).join("");
-            }
-            const info = document.getElementById("view-info");
-            if (info) info.innerText = `${serie.length} pts (de ${serieCompleta.length}) · zoomY ${zoomY.toFixed(1)}x`;
+            desenharGraficoPrincipal(true);
         }
 
         // ---------- Grafico profissional (TradingView Lightweight Charts) ----------
         let graficoPrincipal = null;
         let serieGrafico = null;
         let chaveSerieAtual = null;
+        let ultimoTempoSeriePlotado = 0;
+        let rafGraficoPendente = false;
 
         function garantirGrafico() {
             const container = document.getElementById("yf-chart");
@@ -1466,7 +1423,7 @@
                     grid: { vertLines: { color: "#1f1f1f" }, horzLines: { color: "#1f1f1f" } },
                     // Escala de preco a direita, como nos graficos de mercado.
                     rightPriceScale: { borderColor: "#2a2a2a", scaleMargins: { top: 0.08, bottom: 0.08 } },
-                    timeScale: { borderColor: "#2a2a2a", timeVisible: true, secondsVisible: true, rightOffset: 4 },
+                    timeScale: { borderColor: "#2a2a2a", timeVisible: true, secondsVisible: false, rightOffset: 6 },
                     crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
                     handleScroll: true,
                     handleScale: true,
@@ -1475,77 +1432,115 @@
             return graficoPrincipal;
         }
 
-        // Tempos avancam com o relogio: cada redesenho move o eixo para a direita.
-        function temposSinteticos(n) {
-            const agora = Math.floor(Date.now() / 1000);
-            const inicio = agora - n + 1;
-            return Array.from({ length: n }, (_, i) => inicio + i);
+        function agendarAtualizacaoGrafico() {
+            if (rafGraficoPendente) return;
+            rafGraficoPendente = true;
+            requestAnimationFrame(() => {
+                rafGraficoPendente = false;
+                desenharGraficoPrincipal(false);
+            });
         }
 
-        function dadosCandle(serie, tempos, porVela = 5) {
-            const velas = [];
-            const num = Math.floor(serie.length / porVela);
-            for (let i = 0; i < num; i++) {
-                const fatia = serie.slice(i * porVela, (i + 1) * porVela);
-                velas.push({
-                    time: tempos[(i + 1) * porVela - 1],
-                    open: fatia[0],
-                    high: Math.max(...fatia),
-                    low: Math.min(...fatia),
-                    close: fatia[fatia.length - 1],
-                });
-            }
-            return velas;
-        }
+        function construirEstadoRenko(ativo, velas1m, brick) {
+            const fechados = [];
+            if (!velas1m.length || !(brick > 0)) return null;
+            const p0 = Number(velas1m[0].open ?? velas1m[0].close);
+            if (!isFinite(p0) || p0 <= 0) return null;
+            let base = Math.round(p0 / brick) * brick;
+            let ultimoTempo = 0;
 
-        function dadosRenko(serie, tempos, brickSize) {
-            const tijolos = [];
-            let atual = serie[0];
-            for (let i = 1; i < serie.length; i++) {
-                const p = serie[i];
+            const empurrarPreco = (p, tUtc) => {
+                if (!isFinite(p)) return;
+                let tDisp = paraTempoGrafico(Number(tUtc) || 0);
                 let guarda = 0;
-                while (p - atual >= brickSize && guarda < 1000) {
-                    const open = atual;
-                    const close = atual + brickSize;
-                    const maisUm = (p - (atual + brickSize)) >= brickSize;
-                    const high = maisUm ? close : Math.max(close, p);
-                    tijolos.push({ time: tempos[i], open, high, low: open, close });
-                    atual += brickSize;
+                while (p - base >= brick - 1e-12 && guarda < 400) {
+                    const open = base;
+                    const close = base + brick;
+                    if (tDisp <= ultimoTempo) tDisp = ultimoTempo + 1;
+                    fechados.push({ time: tDisp, open, high: close, low: open, close });
+                    ultimoTempo = tDisp;
+                    base = close;
                     guarda++;
                 }
                 guarda = 0;
-                while (atual - p >= brickSize && guarda < 1000) {
-                    const open = atual;
-                    const close = atual - brickSize;
-                    const maisUm = (atual - brickSize - p) >= brickSize;
-                    const low = maisUm ? close : Math.min(close, p);
-                    tijolos.push({ time: tempos[i], open, high: open, low, close });
-                    atual -= brickSize;
+                while (base - p >= brick - 1e-12 && guarda < 400) {
+                    const open = base;
+                    const close = base - brick;
+                    if (tDisp <= ultimoTempo) tDisp = ultimoTempo + 1;
+                    fechados.push({ time: tDisp, open, high: open, low: close, close });
+                    ultimoTempo = tDisp;
+                    base = close;
                     guarda++;
                 }
+            };
+
+            // Usa velas M1 fechadas para construir o historico de tijolos de forma deterministica.
+            const limite = Math.max(1, velas1m.length - 1);
+            for (let i = 0; i < limite; i++) {
+                const v = velas1m[i];
+                if (v.close >= v.open) {
+                    empurrarPreco(v.low, v.time);
+                    empurrarPreco(v.high, v.time);
+                } else {
+                    empurrarPreco(v.high, v.time);
+                    empurrarPreco(v.low, v.time);
+                }
+                empurrarPreco(v.close, v.time);
             }
-            // Tijodo parcial em formacao: oscila conforme o preco ao vivo, mesmo
-            // sem fechar um brick completo (faz o bloco ticar dinamicamente).
-            const ultimoPreco = serie[serie.length - 1];
-            if (isFinite(ultimoPreco) && isFinite(atual) && Math.abs(ultimoPreco - atual) > 0) {
-                const open = atual;
-                const close = ultimoPreco;
-                const high = Math.max(open, close);
-                const low = Math.min(open, close);
-                tijolos.push({ time: tempos[tempos.length - 1], open, high, low, close });
+            const ultimaVela = velas1m[velas1m.length - 1];
+            const precoVivo = Number((estado[ativo] || {}).last) || Number(ultimaVela.close);
+            empurrarPreco(precoVivo, ultimaVela.time);
+
+            const tUltimo = ultimoTempo || paraTempoGrafico(ultimaVela.time);
+            const st = {
+                brick,
+                base,
+                fechados: fechados.slice(-1500),
+                tempoAberto: tUltimo + 60,
+                ultimoFechadoCount: fechados.length,
+                plotado: false,
+            };
+            estadoRenko[ativo] = st;
+            return st;
+        }
+
+        function atualizarRenkoIncremental(ativo, precoVivo, brick) {
+            const st = estadoRenko[ativo];
+            if (!st || st.brick !== brick || !isFinite(precoVivo) || precoVivo <= 0) return null;
+            const novos = [];
+            let guarda = 0;
+            while (precoVivo - st.base >= brick - 1e-12 && guarda < 50) {
+                const open = st.base;
+                const close = st.base + brick;
+                const tijolo = { time: st.tempoAberto, open, high: close, low: open, close };
+                st.fechados.push(tijolo);
+                novos.push(tijolo);
+                st.base = close;
+                st.tempoAberto += 60;
+                guarda++;
             }
-            // A biblioteca exige tempos unicos e crescentes: cada tijodo recebe um
-            // tempo crescente (sem colapsar tijodos do mesmo segundo).
-            const resultado = [];
-            let ultimoTempo = 0;
-            tijolos.forEach((t) => {
-                let tempo = Number(t.time);
-                if (!isFinite(tempo)) tempo = ultimoTempo + 1;
-                if (tempo <= ultimoTempo) tempo = ultimoTempo + 1;
-                resultado.push(Object.assign({}, t, { time: tempo }));
-                ultimoTempo = tempo;
-            });
-            return resultado;
+            guarda = 0;
+            while (st.base - precoVivo >= brick - 1e-12 && guarda < 50) {
+                const open = st.base;
+                const close = st.base - brick;
+                const tijolo = { time: st.tempoAberto, open, high: open, low: close, close };
+                st.fechados.push(tijolo);
+                novos.push(tijolo);
+                st.base = close;
+                st.tempoAberto += 60;
+                guarda++;
+            }
+            if (st.fechados.length > 1500) st.fechados.splice(0, st.fechados.length - 1500);
+
+            // Bloco em formacao com timestamp FIXO (tempoAberto): nunca pula no eixo X.
+            const aberto = {
+                time: st.tempoAberto,
+                open: st.base,
+                high: Math.max(st.base, precoVivo),
+                low: Math.min(st.base, precoVivo),
+                close: precoVivo,
+            };
+            return { st, novos, aberto };
         }
 
         const TF_SEGUNDOS = {"1m":60,"5m":300,"15m":900,"1h":3600,"4h":14400,"1D":86400,"1S":86400,"1M":86400,"3M":86400,"6M":86400,"YTD":86400,"1A":86400,"2A":86400,"5A":86400,"10A":86400,"TUDO":86400};
@@ -1553,8 +1548,9 @@
             const mapa = new Map();
             velas.forEach((v) => {
                 const bucket = Math.floor(v.time / segundos) * segundos;
-                if (!mapa.has(bucket)) mapa.set(bucket, { time: bucket, open: v.open, high: v.high, low: v.low, close: v.close });
-                else {
+                if (!mapa.has(bucket)) {
+                    mapa.set(bucket, { time: paraTempoGrafico(bucket), open: v.open, high: v.high, low: v.low, close: v.close });
+                } else {
                     const b = mapa.get(bucket);
                     b.high = Math.max(b.high, v.high);
                     b.low = Math.min(b.low, v.low);
@@ -1564,103 +1560,156 @@
             return Array.from(mapa.values()).sort((a, b) => a.time - b.time);
         }
 
-        function desenharGraficoPrincipal() {
+        function desenharGraficoPrincipal(forcarRecriar = false) {
             const chart = garantirGrafico();
             if (!chart) return;
             const historicoAtivo = historico[ativoSelecionado] || {};
             const velas1m = historicoAtivo.velas1m || [];
             const info = document.getElementById("view-info");
+            const tipo = tipoGraficoSelecionado;
+            const pf = precisaoDoAtivo(ativoSelecionado);
+            const priceFormat = { type: "price", precision: pf.precision, minMove: pf.minMove };
+
             if (velas1m.length < 2) {
                 const serieCompleta = historicoAtivo.precos || [];
-                if (serieCompleta.length < 2) { if (info) info.innerText = "sem dados"; return; }
-                const tempos = (historicoAtivo.tempos && historicoAtivo.tempos.length === serieCompleta.length)
-                    ? historicoAtivo.tempos.slice() : temposSinteticos(serieCompleta.length);
-                const tipo = tipoGraficoSelecionado;
-                const chave = `${ativoSelecionado}|${tipo}|ticks`;
-                const precisaAjustar = chave !== chaveSerieAtual;
-                if (precisaAjustar) {
+                if (serieCompleta.length < 2) { if (info) info.innerText = "aguardando velas..."; return; }
+                const temposRaw = (historicoAtivo.tempos && historicoAtivo.tempos.length === serieCompleta.length)
+                    ? historicoAtivo.tempos : serieCompleta.map((_, i) => Math.floor(Date.now() / 1000) - serieCompleta.length + 1 + i);
+                const chave = `${ativoSelecionado}|${tipo}|ticks|${pf.precision}`;
+                const precisaRecriar = forcarRecriar || chave !== chaveSerieAtual || !serieGrafico;
+                if (precisaRecriar) {
                     if (serieGrafico) { chart.removeSeries(serieGrafico); serieGrafico = null; }
-                    if (tipo === "candle") serieGrafico = chart.addCandlestickSeries({ upColor:"#00c805", downColor:"#ff3b30", borderVisible:false, wickUpColor:"#00c805", wickDownColor:"#ff3b30" });
-                    else if (tipo === "renko") serieGrafico = chart.addCandlestickSeries({ upColor:"#00c805", downColor:"#ff3b30", borderVisible:false, wickVisible:true, wickUpColor:"#00c805", wickDownColor:"#ff3b30" });
-                    else serieGrafico = chart.addAreaSeries({ lineColor:"#00c805", topColor:"rgba(0,200,5,0.25)", bottomColor:"rgba(0,0,0,0)", lineWidth:2 });
+                    if (tipo === "candle" || tipo === "renko") {
+                        serieGrafico = chart.addCandlestickSeries({
+                            upColor: "#00c805", downColor: "#ff3b30", borderVisible: false,
+                            wickUpColor: "#00c805", wickDownColor: "#ff3b30", priceFormat,
+                        });
+                    } else {
+                        serieGrafico = chart.addAreaSeries({
+                            lineColor: "#00c805", topColor: "rgba(0,200,5,0.25)",
+                            bottomColor: "rgba(0,0,0,0)", lineWidth: 2, priceFormat,
+                        });
+                    }
                     chaveSerieAtual = chave;
+                    ultimoTempoSeriePlotado = 0;
                 }
-                // Alinha todos os tipos ao mesmo conjunto de velas (5 ticks), para que o
-                // historico e o eixo de tempo sejam iguais entre linha, candle e renko.
-                const velasTicks = dadosCandle(serieCompleta, tempos);
-                const baseTempos = velasTicks.length >= 2 ? velasTicks.map((v) => v.time) : tempos;
-                const baseCloses = velasTicks.length >= 2 ? velasTicks.map((v) => v.close) : serieCompleta;
-                if (tipo === "candle") {
-                    if (velasTicks.length >= 2) serieGrafico.setData(velasTicks);
-                    else serieGrafico.setData(serieCompleta.map((p, i) => ({ time: tempos[i], open: p, high: p, low: p, close: p })));
-                } else if (tipo === "renko") {
-                    const tijolos = dadosRenko(baseCloses, baseTempos, brickSizeDoAtivo(ativoSelecionado));
-                    if (tijolos.length >= 2) serieGrafico.setData(tijolos);
-                    else serieGrafico.setData(baseCloses.map((p, i) => ({ time: baseTempos[i], value: p })));
+                if (tipo === "renko") {
+                    const brick = brickSizeDoAtivo(ativoSelecionado);
+                    const p0 = serieCompleta[0], pN = serieCompleta[serieCompleta.length - 1];
+                    const tDisp = paraTempoGrafico(temposRaw[temposRaw.length - 1]);
+                    serieGrafico.setData([{ time: tDisp, open: p0, high: Math.max(...serieCompleta), low: Math.min(...serieCompleta), close: pN }]);
+                    if (precisaRecriar) chart.timeScale().fitContent();
+                    if (info) info.innerText = `bloco ${brick} · aguardando velas M1 · renko`;
+                    return;
                 } else {
-                    serieGrafico.setData(baseCloses.map((p, i) => ({ time: baseTempos[i], value: p })));
+                    const pontos = [];
+                    let ultT = 0;
+                    for (let i = 0; i < serieCompleta.length; i++) {
+                        let tDisp = paraTempoGrafico(temposRaw[i]);
+                        if (tDisp <= ultT) tDisp = ultT + 1;
+                        ultT = tDisp;
+                        const p = serieCompleta[i];
+                        pontos.push(tipo === "candle" ? { time: tDisp, open: p, high: p, low: p, close: p } : { time: tDisp, value: p });
+                    }
+                    serieGrafico.setData(pontos);
                 }
-                if (precisaAjustar) chart.timeScale().fitContent();
-                try { chart.timeScale().scrollToRealTime(); } catch (e) {}
-                if (info) info.innerText = `${baseCloses.length} pts (ticks) · ${tipo}`;
+                if (precisaRecriar) chart.timeScale().fitContent();
+                if (info) info.innerText = `${serieCompleta.length} ticks · ${tipo}`;
                 return;
             }
+
             const segundos = TF_SEGUNDOS[timeframeSelecionado] || 60;
             const velas = agregarVelas(velas1m, segundos);
-            if (velas.length < 2) { if (info) info.innerText = "sem dados"; return; }
-            const tipo = tipoGraficoSelecionado;
-            const chave = `${ativoSelecionado}|${tipo}|${timeframeSelecionado}`;
-            const precisaAjustar = chave !== chaveSerieAtual;
+            if (!velas.length) { if (info) info.innerText = "sem dados"; return; }
 
-            if (precisaAjustar) {
+            const brickAtual = tipo === "renko" ? brickSizeDoAtivo(ativoSelecionado) : null;
+            const chave = tipo === "renko"
+                ? `${ativoSelecionado}|renko|${brickAtual}|${pf.precision}`
+                : `${ativoSelecionado}|${tipo}|${timeframeSelecionado}|${pf.precision}`;
+            const precisaRecriar = forcarRecriar || chave !== chaveSerieAtual || !serieGrafico;
+
+            if (precisaRecriar) {
                 if (serieGrafico) { chart.removeSeries(serieGrafico); serieGrafico = null; }
-                if (tipo === "candle") {
-                    serieGrafico = chart.addCandlestickSeries({
-                        upColor: "#00c805", downColor: "#ff3b30",
-                        borderVisible: false, wickUpColor: "#00c805", wickDownColor: "#ff3b30",
-                    });
-                } else if (tipo === "renko") {
+                if (tipo === "candle" || tipo === "renko") {
                     serieGrafico = chart.addCandlestickSeries({
                         upColor: "#00c805", downColor: "#ff3b30",
                         borderVisible: false, wickVisible: true,
                         wickUpColor: "#00c805", wickDownColor: "#ff3b30",
+                        priceFormat,
                     });
                 } else {
                     serieGrafico = chart.addAreaSeries({
                         lineColor: "#00c805", topColor: "rgba(0,200,5,0.25)",
                         bottomColor: "rgba(0,0,0,0)", lineWidth: 2,
+                        priceFormat,
                     });
                 }
                 chaveSerieAtual = chave;
+                ultimoTempoSeriePlotado = 0;
             }
 
-            // Atualiza a ultima vela com o preco ao vivo, para o grafico ticar
-            // a cada tick (nao apenas a cada minuto fechado).
-            const ultimoPrecoVivo = Number((estado[ativoSelecionado] || {}).last);
-            if (velas.length && isFinite(ultimoPrecoVivo) && ultimoPrecoVivo > 0) {
-                const ultimaVela = velas[velas.length - 1];
-                ultimaVela.close = ultimoPrecoVivo;
-                ultimaVela.high = Math.max(ultimaVela.high, ultimoPrecoVivo);
-                ultimaVela.low = Math.min(ultimaVela.low, ultimoPrecoVivo);
+            if (tipo === "renko") {
+                const brick = brickAtual;
+                const precisaReconstruir = precisaRecriar || !estadoRenko[ativoSelecionado] || estadoRenko[ativoSelecionado].brick !== brick;
+                if (precisaReconstruir) {
+                    const st = construirEstadoRenko(ativoSelecionado, velas1m, brick);
+                    if (!st) {
+                        serieGrafico.setData(velas);
+                        if (info) info.innerText = `bloco ${brick} · sem tijolos · renko`;
+                        return;
+                    }
+                    const precoVivo = Number((estado[ativoSelecionado] || {}).last) || Number(velas1m[velas1m.length - 1].close);
+                    const aberto = {
+                        time: st.tempoAberto,
+                        open: st.base,
+                        high: Math.max(st.base, precoVivo),
+                        low: Math.min(st.base, precoVivo),
+                        close: precoVivo,
+                    };
+                    serieGrafico.setData([...st.fechados, aberto]);
+                    st.plotado = true;
+                    chart.timeScale().fitContent();
+                    if (info) info.innerText = `${st.fechados.length} tijolos (bloco ${brick}) · renko`;
+                    return;
+                }
+
+                // Atualizacao 100% incremental: bloco em formacao mantem timestamp fixo via update().
+                const precoVivo = Number((estado[ativoSelecionado] || {}).last) || Number(velas1m[velas1m.length - 1].close);
+                const res = atualizarRenkoIncremental(ativoSelecionado, precoVivo, brick);
+                if (res) {
+                    try {
+                        res.novos.forEach((tij) => serieGrafico.update(tij));
+                        serieGrafico.update(res.aberto);
+                    } catch (e) {
+                        serieGrafico.setData([...res.st.fechados, res.aberto]);
+                    }
+                    if (info) info.innerText = `${res.st.fechados.length} tijolos (bloco ${brick}) · renko`;
+                }
+                return;
             }
-            if (tipo === "candle") {
-                serieGrafico.setData(velas);
-            } else if (tipo === "renko") {
-                // Renko a partir dos closes das velas agregadas.
-                const closes = velas.map((v) => v.close);
-                const tempos = velas.map((v) => v.time);
-                const tijolos = dadosRenko(closes, tempos, brickSizeDoAtivo(ativoSelecionado));
-                if (tijolos.length >= 2) {
-                    serieGrafico.setData(tijolos);
+
+            // Candle e Linha: usa setData() so na carga/troca e update() incremental nos ticks!
+            const ultima = velas[velas.length - 1];
+            const pontoFinal = tipo === "candle" ? ultima : { time: ultima.time, value: ultima.close };
+            if (precisaRecriar || ultimoTempoSeriePlotado === 0 || ultima.time < ultimoTempoSeriePlotado) {
+                if (tipo === "candle") {
+                    serieGrafico.setData(velas);
                 } else {
                     serieGrafico.setData(velas.map((v) => ({ time: v.time, value: v.close })));
                 }
+                ultimoTempoSeriePlotado = ultima.time;
+                if (precisaRecriar) chart.timeScale().fitContent();
             } else {
-                serieGrafico.setData(velas.map((v) => ({ time: v.time, value: v.close })));
+                try {
+                    serieGrafico.update(pontoFinal);
+                    ultimoTempoSeriePlotado = ultima.time;
+                } catch (e) {
+                    // Fallback seguro caso chegue vela fora de sequencia
+                    if (tipo === "candle") serieGrafico.setData(velas);
+                    else serieGrafico.setData(velas.map((v) => ({ time: v.time, value: v.close })));
+                    ultimoTempoSeriePlotado = ultima.time;
+                }
             }
-
-            if (precisaAjustar) chart.timeScale().fitContent();
-            try { chart.timeScale().scrollToRealTime(); } catch (e) { /* ignore */ }
             if (info) info.innerText = `${velas.length} velas · ${timeframeSelecionado} · ${tipo}`;
         }
 
@@ -1889,7 +1938,56 @@
             const cfg = giro.config || {};
             const stats = giro.stats || {};
             const ativos = giro.ativos || {};
+            const ehHedgeB3 = (giro.modo || cfg.modo) === "hedge_b3";
             const pnl = Number(stats.pnl_usd_total) || 0;
+            const fmtBrl = (v) => `${v >= 0 ? "+" : "-"}R$ ${formatarNumero(Math.abs(v), 2)}`;
+            if (ehHedgeB3) {
+                if (status) {
+                    status.innerText = giro.ativo === false ? "DESLIGADO" : `HEDGE B3 • ${stats.acertos || 0} TPs • ${fmtBrl(pnl)}`;
+                    status.className = `text-xs font-bold px-2 py-1 rounded ${pnl >= 0 ? "bg-[#00c805]/20 text-[#00c805]" : "bg-[#ff3b30]/20 text-[#ff3b30]"}`;
+                }
+                const cabH = `<div class="text-[11px] text-[#9aa0a6] mb-1.5">Modo <span class="text-white font-semibold">GIRO HEDGE B3</span> • WIN ${cfg.hedge_brick_win || 50} pts / gain ${cfg.hedge_gain_win || 50} (sem stop) • WDO ${cfg.hedge_brick_wdo || 2} pts / gain ${cfg.hedge_gain_wdo || 2} (sem stop) • máx/lado ${cfg.hedge_max_por_lado || 1} • atualizado ${horaDe(giro.atualizado_em)}</div>`;
+                const resH = `<div class="text-[11px] text-[#9aa0a6] mb-3">Tijolos ${stats.tijolos || 0} • Entradas ${stats.blocos || 0} • TPs ${stats.acertos || 0} • Zeragens (~0) ${stats.zeragens_zero || 0} • PnL Total <span class="${pnl >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"} font-bold">${fmtBrl(pnl)}</span> (${formatarNumero(Number(stats.pnl_pontos_total) || 0, 1)} pts)</div>`;
+                const linhasH = Object.keys(ativos).sort().map((ativo) => {
+                    const a = ativos[ativo] || {};
+                    const renko = a.renko || {};
+                    const h = a.hedge || {};
+                    const abertas = Array.isArray(h.abertas) ? h.abertas : [];
+                    const pend = h.pendente;
+                    const badge = h.houve_hedge
+                        ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold">HEDGEADO</span>`
+                        : (abertas.length ? `<span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">ABERTO</span>` : `<span class="text-[#9aa0a6]">AGUARDANDO</span>`);
+                    const pernasHtml = abertas.length ? abertas.map((p) => {
+                        const cls = p.lado === "COMPRA" ? "text-[#00c805]" : "text-[#ff3b30]";
+                        const pBrl = Number(p.pnl_brl) || 0;
+                        return `<div><span class="${cls} font-bold">${p.lado}</span> @ ${formatarPreco(Number(p.preco_entrada))} → TP ${formatarPreco(Number(p.preco_alvo))} <span class="text-[#9aa0a6]">(sem stop)</span> • <span class="${pBrl >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}">${formatarNumero(Number(p.pnl_pts) || 0, 1)} pts (${fmtBrl(pBrl)})</span></div>`;
+                    }).join("") : `<div class="text-[#9aa0a6]">sem perna aberta</div>`;
+                    const pendHtml = pend
+                        ? `<div class="text-[11px] text-sky-300 mt-1">Limite ${pend.lado} @ ${formatarPreco(Number(pend.preco))} → TP ${formatarPreco(Number(pend.preco_alvo))}</div>`
+                        : "";
+                    const cicloPts = Number(h.pnl_ciclo_pts) || 0;
+                    const cicloBrl = Number(h.pnl_ciclo_brl) || 0;
+                    const totBrl = Number(h.pnl_total_brl) || 0;
+                    return `<tr class="border-b border-[#2a2a2a]/60">
+                        <td class="py-2 pr-3 font-bold text-white align-top">${ativo}<div class="text-[10px] text-[#9aa0a6] font-normal">bloco ${h.brick || "--"} pts</div></td>
+                        <td class="py-2 pr-3 align-top">${badge}<div class="text-[11px] text-[#9aa0a6] mt-0.5">${renko.direcao || "--"} · ${formatarPreco(Number(renko.preco_base))}</div></td>
+                        <td class="py-2 pr-3 align-top">${pernasHtml}${pendHtml}</td>
+                        <td class="py-2 pr-3 align-top">Real: ${formatarNumero(Number(h.realizado_ciclo_pts) || 0, 1)} pts<br>Flut: ${formatarNumero(Number(h.flutuante_pts) || 0, 1)} pts<br><span class="${cicloPts >= 0 ? "text-[#00c805]" : "text-amber-300"} font-bold">Ciclo: ${formatarNumero(cicloPts, 1)} pts (${fmtBrl(cicloBrl)})</span></td>
+                        <td class="py-2 align-top text-right">TPs ${h.tps || 0} · Z0 ${h.zeragens_zero || 0}<br><span class="${totBrl >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"} font-bold">${fmtBrl(totBrl)}</span></td>
+                    </tr>`;
+                }).join("");
+                if (!linhasH) {
+                    caixa.innerHTML = cabH + resH + '<div class="text-[#9aa0a6]">Aguardando abertura da B3 (09:00–17:15) para iniciar tijolos Renko de WING27 (50 pts) e WDOF27 (2 pts).</div>';
+                    return;
+                }
+                caixa.innerHTML = cabH + resH + `<div class="overflow-x-auto"><table class="w-full text-xs font-mono">
+                    <thead class="text-[#9aa0a6] border-b border-[#2a2a2a]">
+                        <tr><th class="text-left py-2 pr-3">Ativo</th><th class="text-left py-2 pr-3">Estado</th><th class="text-left py-2 pr-3">Pernas &amp; Ordem Limite</th><th class="text-left py-2 pr-3">Ciclo Hedge</th><th class="text-right py-2">Acumulado</th></tr>
+                    </thead>
+                    <tbody>${linhasH}</tbody>
+                </table></div>`;
+                return;
+            }
             if (status) {
                 status.innerText = giro.ativo === false ? "DESLIGADO" : `${stats.giros || 0} giro(s) • ${formatarUsd(pnl, 2)}`;
                 status.className = `text-xs font-bold px-2 py-1 rounded ${giro.ativo === false ? "bg-[#2a2a2a] text-[#9aa0a6]" : "bg-[#00c805]/20 text-[#00c805]"}`;
@@ -1980,8 +2078,8 @@
         }
 
         // PnL em tempo real do ativo selecionado, no canto superior esquerdo e nos cards.
-        const UNIDADES_CONTRATO = { USTEC: 1, US500: 1, BTCUSD: 1, USDJPY: 100000, AUDJPY: 100000, CADJPY: 100000, NZDJPY: 100000, SGDJPY: 100000, EURUSD: 100000, GBPUSD: 100000, XAUUSD: 100, USDBRL: 1, AUDUSD: 100000, USDCHF: 100000, AUDCAD: 100000 };
-        const LOTES_MT5_FRONT = { USTEC: 1.0, US500: 1.0, BTCUSD: 0.01, USDJPY: 0.1, AUDJPY: 0.1, CADJPY: 0.1, NZDJPY: 0.1, SGDJPY: 0.1, EURUSD: 0.1, GBPUSD: 0.1, XAUUSD: 0.01, USDBRL: 1.0, AUDUSD: 0.1, USDCHF: 0.1, AUDCAD: 0.1 };
+        const UNIDADES_CONTRATO = { USTEC: 1, US500: 1, HK50: 1, BTCUSD: 1, USDJPY: 100000, AUDJPY: 100000, CADJPY: 100000, NZDJPY: 100000, SGDJPY: 100000, EURUSD: 100000, GBPUSD: 100000, XAUUSD: 100, USDBRL: 1, AUDUSD: 100000, USDCHF: 100000, AUDCAD: 100000, USDCAD: 100000 };
+        const LOTES_MT5_FRONT = { USTEC: 1.0, US500: 1.0, HK50: 1.0, BTCUSD: 0.01, USDJPY: 0.1, AUDJPY: 0.1, CADJPY: 0.1, NZDJPY: 0.1, SGDJPY: 0.1, EURUSD: 0.1, GBPUSD: 0.1, XAUUSD: 0.01, USDBRL: 1.0, AUDUSD: 0.1, USDCHF: 0.1, AUDCAD: 0.1, USDCAD: 0.1 };
         function loteFront(ativo) { return LOTES_MT5_FRONT[String(ativo || '').toUpperCase()] || 1.0; }
         // Resultado financeiro (USD) de uma decisao: usa pnl_usd se veio do
         // executor; senao converte o pnl_bps com o mesmo contrato do lote.
@@ -2137,12 +2235,24 @@
                 const config = dados.configuracao_risco;
                 configAtual = config || {};
                 controleAtivos = dados.controle_ativos || {};
+                if (dados.renko_blocos && typeof dados.renko_blocos === "object") {
+                    Object.keys(dados.renko_blocos).forEach((k) => {
+                        const v = Number(dados.renko_blocos[k]);
+                        if (isFinite(v) && v > 0) renkoBlocosCustom[String(k).toUpperCase()] = v;
+                    });
+                    try { localStorage.setItem(RENKO_STORAGE_KEY, JSON.stringify(renkoBlocosCustom)); } catch (e) {}
+                }
                 ORDEM_ATIVOS.forEach((ativo) => {
                     const card = document.getElementById(`card-${ativo}`);
                     if (!card) return;
                     const pausado = String(controleAtivos[ativo] || "PLAY").toUpperCase() === "PAUSE";
                     aplicarEstadoControleCard(card, ativo, pausado);
+                    atualizarCampoRenkoCard(ativo);
                 });
+                if (tipoGraficoSelecionado === "renko") {
+                    delete estadoRenko[ativoSelecionado];
+                    desenharGraficoPrincipal(true);
+                }
                 adicionarLog("API", `status=${dados.status} redis=${dados.redis}`);
                 // Sem config salva, desenha o formulario com os padroes para
                 // permitir escolher os ativos e salvar pela primeira vez.
@@ -2153,15 +2263,30 @@
             }
         }
         function preencherFormulario(config) {
-            document.getElementById("cfg-capital").value = config.capital_total ?? 5000;
-            document.getElementById("cfg-risco").value = config.risco_por_operacao_pct ?? 0.5;
-            document.getElementById("cfg-stop").value = config.stop_loss_pct ?? 0.8;
-            document.getElementById("cfg-gain").value = config.take_profit_pct ?? 1.6;
-            document.getElementById("cfg-max-pos").value = config.max_posicoes_abertas ?? 1;
+            document.getElementById("cfg-capital").value = config.capital_total ?? 50000;
+            document.getElementById("cfg-risco").value = config.risco_por_operacao_pct ?? 1;
+            document.getElementById("cfg-stop").value = config.stop_loss_pct ?? 0.15;
+            document.getElementById("cfg-gain").value = config.take_profit_pct ?? 0.30;
+            document.getElementById("cfg-max-pos").value = config.max_posicoes_abertas ?? 3;
+            const cfgConta = document.getElementById("cfg-conta-demo");
+            if (cfgConta && config.conta_demo) cfgConta.value = config.conta_demo;
             const cfgStopFin = document.getElementById("cfg-stop-financeiro");
             if (cfgStopFin) cfgStopFin.value = config.stop_financeiro_usd ?? 0;
             document.getElementById("cfg-operar").checked = Boolean(config.operar ?? config.robo_ativo);
-                        const autorizados = (Array.isArray(config.ativos) && config.ativos.length ? config.ativos : [config.ativo].filter(Boolean)).map((a) => String(a).toUpperCase());
+            const autorizados = (Array.isArray(config.ativos) && config.ativos.length ? config.ativos : [config.ativo].filter(Boolean))
+                .map((a) => String(a).toUpperCase())
+                .filter((a) => !ATIVOS_OCULTOS.has(a));
+            // Se for perfil B3 (so contratos WIN/WDO), remove o seed Forex da lista da tela
+            if (autorizados.length && autorizados.every((a) => /^(WIN|WDO|BIT)/.test(a))) {
+                ativosConhecidos = autorizados.slice();
+                ORDEM_ATIVOS = ativosConhecidos;
+                if (!ativosConhecidos.includes(ativoSelecionado)) {
+                    selecionarAtivo(ativosConhecidos[0]);
+                }
+                renderizarSidebar();
+            } else {
+                autorizados.forEach((a) => garantirAtivo(a));
+            }
             autorizadosAtuais = autorizados;
             renderizarAtivosAutorizados(autorizados);
             renderizarParametrosAtivos(config.parametros_ativos || {}, config);
@@ -2174,12 +2299,12 @@
                 ...ativosConhecidos,
                 ...autorizadosAtuais,
                 ...Object.keys(parametros || {}),
-            ])).map((a) => String(a).toUpperCase());
+            ])).map((a) => String(a).toUpperCase()).filter((a) => !ATIVOS_OCULTOS.has(a));
             caixa.innerHTML = "";
             lista.forEach((ativo) => {
                 const p = (parametros || {})[ativo] || {};
                 const linha = document.createElement("div");
-                linha.className = "grid grid-cols-[minmax(64px,1fr)_repeat(4,minmax(72px,1fr))] gap-2 items-center";
+                linha.className = "grid grid-cols-[minmax(76px,1.2fr)_repeat(4,minmax(72px,1fr))] gap-2 items-center";
                 linha.dataset.parametroAtivo = ativo;
                 const nome = document.createElement("span");
                 nome.className = "text-xs font-mono text-slate-300";
@@ -2227,7 +2352,9 @@
         function renderizarAtivosAutorizados(autorizados) {
             const caixa = document.getElementById("cfg-ativos");
             if (!caixa) return;
-            const lista = ativosConhecidos.concat(autorizados.filter((a) => !ativosConhecidos.includes(a)));
+            const lista = ativosConhecidos
+                .concat(autorizados.filter((a) => !ativosConhecidos.includes(a)))
+                .filter((a) => !ATIVOS_OCULTOS.has(a));
             caixa.innerHTML = "";
             lista.forEach((ativo) => {
                 const rotulo = document.createElement("label");
@@ -2259,6 +2386,7 @@
                 take_profit_pct: Number(document.getElementById("cfg-gain").value),
                 max_posicoes_abertas: Number(document.getElementById("cfg-max-pos").value),
                 stop_financeiro_usd: Number((document.getElementById("cfg-stop-financeiro") || {}).value || 0),
+                conta_demo: Number(document.getElementById("cfg-conta-demo").value) || 25408677,
                 operar: document.getElementById("cfg-operar").checked,
                 ativos: ativos,
                 ativo: ativos[0],
@@ -2289,91 +2417,49 @@
             }
         }
 
+        // ---------- Seletor Forex / B3 + Titulo/URL/Favicon ----------
+        function definirFavicon(corFundo, corTexto, sigla) {
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${corFundo}"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="Arial,sans-serif" font-weight="900" font-size="30" fill="${corTexto}">${sigla}</text></svg>`;
+            let link = document.querySelector("link[rel='icon']");
+            if (!link) {
+                link = document.createElement("link");
+                link.rel = "icon";
+                document.head.appendChild(link);
+            }
+            link.href = "data:image/svg+xml," + encodeURIComponent(svg);
+        }
+        function atualizarSeletorMercado() {
+            const ehB3 = location.port === "8001";
+            const btnForex = document.getElementById("btn-mercado-forex");
+            const btnB3 = document.getElementById("btn-mercado-b3");
+            const ativoCls = "px-2.5 py-1 text-[11px] font-bold rounded-md transition cursor-pointer bg-[#00c805] text-black";
+            const inativoCls = "px-2.5 py-1 text-[11px] font-semibold rounded-md transition cursor-pointer text-[#9aa0a6] hover:text-white";
+            if (btnForex) btnForex.className = ehB3 ? inativoCls : ativoCls;
+            if (btnB3) btnB3.className = ehB3 ? ativoCls : inativoCls;
+            document.title = ehB3 ? "AI Trader · B3 (WIN/WDO)" : "AI Trader · Forex & Ouro";
+            definirFavicon(ehB3 ? "#2563eb" : "#00c805", ehB3 ? "#ffffff" : "#000000", ehB3 ? "B3" : "FX");
+            const rotaEsperada = ehB3 ? "/b3" : "/forex";
+            if (location.pathname === "/" || location.pathname === "/index.html") {
+                try { history.replaceState(null, "", rotaEsperada); } catch (e) {}
+            }
+        }
+        function trocarMercado(destino) {
+            const hostAtual = location.hostname || "localhost";
+            const host = hostAtual === "127.0.0.1" ? "localhost" : hostAtual;
+            const proto = location.protocol || "http:";
+            const portaAlvo = destino === "b3" ? "8001" : "8000";
+            const rotaAlvo = destino === "b3" ? "/b3" : "/forex";
+            if (location.port === portaAlvo && location.pathname === rotaAlvo) return;
+            window.location.href = `${proto}//${host}:${portaAlvo}${rotaAlvo}`;
+        }
+
         // ---------- Init ----------
+        atualizarSeletorMercado();
         renderizarTimeframes();
         renderizarTiposGrafico();
         selecionarAtivo(ativosConhecidos[0] || "USTEC");
         conectarWebSocket();
-        setInterval(() => { atualizarFrescor(); desenharGraficoPrincipal(); atualizarMetricas(); renderizarSidebar(); atualizarGainsAtivos(); carregarAlertas(); if (document.getElementById("view-operacoes") && !document.getElementById("view-operacoes").classList.contains("hidden")) carregarOperacoes(); if (document.getElementById("view-eficiencia") && !document.getElementById("view-eficiencia").classList.contains("hidden")) carregarEficiencia(); if (document.getElementById("view-camadas") && !document.getElementById("view-camadas").classList.contains("hidden")) { carregarControlesAtivos(); carregarCamadas(); } }, 5000);
-
-        // zoom/pan com mouse no grafico
-        const chartCanvas = document.getElementById("yf-chart");
-        if (chartCanvas) {
-            chartCanvas.addEventListener("wheel", (e) => {
-                e.preventDefault();
-                if (e.shiftKey) { zoomYFn(e.deltaY < 0 ? 1.25 : 0.8); }
-                else { zoomX(e.deltaY < 0 ? 1.25 : 0.8); }
-            }, { passive: false });
-            chartCanvas.addEventListener("mousedown", (e) => {
-                arrastando = true;
-                arrastoX0 = e.clientX;
-                arrastoY0 = e.clientY;
-                arrastoStart0 = viewXStart;
-                arrastoPanY0 = panY;
-            });
-            window.addEventListener("mousemove", (e) => {
-                if (!arrastando) return;
-                const dx = e.clientX - arrastoX0;
-                const dy = e.clientY - arrastoY0;
-                const len = (historico[ativoSelecionado] || {}).precos?.length || 1;
-                if (viewXCount === null) viewXCount = Math.min(baseCountTf(), len);
-                const pxPorPonto = (chartCanvas.clientWidth - 60) / Math.max(1, viewXCount);
-                const shiftPts = -Math.round(dx / Math.max(1, pxPorPonto));
-                viewXStart = Math.max(0, Math.min(len - viewXCount, arrastoStart0 + shiftPts));
-                panY = Math.max(-2, Math.min(2, arrastoPanY0 - dy / 100));
-                desenharGraficoPrincipal();
-            });
-            window.addEventListener("mouseup", () => { arrastando = false; });
-            // toque no celular: arrastar para pan, pinça para zoom
-            let toqueInicialDist = null;
-            let toqueInicialCount = null;
-            chartCanvas.addEventListener("touchstart", (e) => {
-                if (e.touches.length === 1) {
-                    arrastando = true;
-                    arrastoX0 = e.touches[0].clientX;
-                    arrastoY0 = e.touches[0].clientY;
-                    arrastoStart0 = viewXStart;
-                    arrastoPanY0 = panY;
-                } else if (e.touches.length === 2) {
-                    arrastando = false;
-                    const dx = e.touches[0].clientX - e.touches[1].clientX;
-                    const dy = e.touches[0].clientY - e.touches[1].clientY;
-                    toqueInicialDist = Math.hypot(dx, dy) || 1;
-                    toqueInicialCount = viewXCount;
-                }
-            }, { passive: true });
-            chartCanvas.addEventListener("touchmove", (e) => {
-                e.preventDefault();
-                if (e.touches.length === 1 && arrastando) {
-                    const dx = e.touches[0].clientX - arrastoX0;
-                    const dy = e.touches[0].clientY - arrastoY0;
-                    const len = (historico[ativoSelecionado] || {}).precos?.length || 1;
-                    if (viewXCount === null) viewXCount = Math.min(baseCountTf(), len);
-                    const pxPorPonto = (chartCanvas.clientWidth - 60) / Math.max(1, viewXCount);
-                    const shiftPts = -Math.round(dx / Math.max(1, pxPorPonto));
-                    viewXStart = Math.max(0, Math.min(len - viewXCount, arrastoStart0 + shiftPts));
-                    panY = Math.max(-2, Math.min(2, arrastoPanY0 - dy / 100));
-                    desenharGraficoPrincipal();
-                } else if (e.touches.length === 2 && toqueInicialDist) {
-                    const dx = e.touches[0].clientX - e.touches[1].clientX;
-                    const dy = e.touches[0].clientY - e.touches[1].clientY;
-                    const dist = Math.hypot(dx, dy) || 1;
-                    const fator = dist / toqueInicialDist;
-                    const len = (historico[ativoSelecionado] || {}).precos?.length || 1;
-                    const base = toqueInicialCount || Math.min(baseCountTf(), len);
-                    const novo = Math.max(2, Math.min(len, Math.round(base / fator)));
-                    viewXCount = novo;
-                    desenharGraficoPrincipal();
-                }
-            }, { passive: false });
-            chartCanvas.addEventListener("touchend", () => { arrastando = false; toqueInicialDist = null; toqueInicialCount = null; }, { passive: true });
-        }
-        // redraw quando o canvas muda de tamanho (tela cheia vs painel)
-        if (window.ResizeObserver && chartCanvas) {
-            const ro = new ResizeObserver(() => desenharGraficoPrincipal());
-            ro.observe(chartCanvas);
-        }
-        window.addEventListener("resize", () => desenharGraficoPrincipal());
+        setInterval(() => { atualizarFrescor(); atualizarMetricas(); renderizarSidebar(); atualizarGainsAtivos(); carregarAlertas(); if (document.getElementById("view-operacoes") && !document.getElementById("view-operacoes").classList.contains("hidden")) carregarOperacoes(); if (document.getElementById("view-eficiencia") && !document.getElementById("view-eficiencia").classList.contains("hidden")) carregarEficiencia(); if (document.getElementById("view-camadas") && !document.getElementById("view-camadas").classList.contains("hidden")) { carregarControlesAtivos(); carregarCamadas(); } }, 5000);
     </script>
 </body>
 </html>

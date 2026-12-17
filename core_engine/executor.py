@@ -112,6 +112,8 @@ import logging
 
 import os
 
+import sys
+
 from dataclasses import dataclass, field
 
 from datetime import datetime, timezone
@@ -140,7 +142,17 @@ except ImportError:  # executado como modulo (python -m core_engine.executor)
 
 
 
-load_dotenv()
+def _resolver_env_file() -> Optional[str]:
+    for i, arg in enumerate(sys.argv[1:], start=1):
+        if arg == "--env-file" and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+        if arg.startswith("--env-file="):
+            return arg.split("=", 1)[1]
+    return os.getenv("B3_ENV_FILE") or None
+
+
+_ENV_FILE = _resolver_env_file()
+load_dotenv(_ENV_FILE, override=bool(_ENV_FILE)) if _ENV_FILE else load_dotenv()
 
 
 
@@ -150,9 +162,9 @@ logger = logging.getLogger("executor_simulado")
 
 
 
-CANAL_TELEMETRIA = "b3:canal:telemetria"
+CANAL_TELEMETRIA = os.getenv("REDIS_CANAL_TELEMETRIA", "b3:canal:telemetria")
 
-CANAL_EXECUCAO = "b3:canal:execucao"
+CANAL_EXECUCAO = os.getenv("REDIS_CANAL_EXECUCAO", "b3:canal:execucao")
 
 CHAVE_ESTATISTICAS = "b3:executor:simulado"
 
@@ -182,13 +194,14 @@ CHAVE_GIRO = "b3:executor:giro"
 
 INTERVALO_MT5_S = 2.0
 
-CANAL_COMANDOS = "b3:canal:comandos"
+CANAL_COMANDOS = os.getenv("REDIS_CANAL_COMANDOS", "b3:canal:comandos")
 
 # Unidades do contrato por lote, para converter bps em USD aproximado.
 
 CONTRATO_UNIDADES = {
     "USTEC": 1.0,
     "US500": 1.0,
+    "HK50": 1.0,
     "BTCUSD": 1.0,
     "USDJPY": 100000.0,
     "AUDJPY": 100000.0,
@@ -202,6 +215,7 @@ CONTRATO_UNIDADES = {
     "AUDUSD": 100000.0,
     "USDCHF": 100000.0,
     "AUDCAD": 100000.0,
+    "USDCAD": 100000.0,
 }
 
 
@@ -258,9 +272,15 @@ GAIN_BPS_CAMBIO = float(os.getenv("EXECUTOR_GAIN_BPS_CAMBIO", "6"))
 
 # fecha no negativo. Zero desliga.
 
-TRAILING_ATIVACAO = float(os.getenv("EXECUTOR_TRAILING_ATIVACAO", "0.5"))
+TRAILING_ATIVACAO = float(os.getenv("EXECUTOR_TRAILING_ATIVACAO", "0.70"))
 
-TRAILING_DISTANCIA = float(os.getenv("EXECUTOR_TRAILING_DISTANCIA", "0.5"))
+TRAILING_DISTANCIA = float(os.getenv("EXECUTOR_TRAILING_DISTANCIA", "0.40"))
+
+MAX_SPREAD_FRACAO_STOP = float(os.getenv("EXECUTOR_MAX_SPREAD_FRACAO_STOP", "0.25"))
+
+COOLDOWN_POS_STOP_MULT = float(os.getenv("EXECUTOR_COOLDOWN_POS_STOP_MULT", "2.0"))
+
+BLOQUEIO_MESMO_LADO_STOP_S = float(os.getenv("EXECUTOR_BLOQUEIO_MESMO_LADO_STOP_S", "900"))
 
 TIMEOUT_S = float(os.getenv("EXECUTOR_TIMEOUT_S", "600"))
 
@@ -340,6 +360,7 @@ LOTE_MT5 = float(os.getenv("EXECUTOR_LOTE_MT5", "1.0"))
 LOTES_PADRAO_POR_ATIVO = {
     "USTEC": 1.0,
     "US500": 1.0,
+    "HK50": 1.0,
     "BTCUSD": 0.01,
     "USDJPY": 0.1,
     "AUDJPY": 0.1,
@@ -353,14 +374,15 @@ LOTES_PADRAO_POR_ATIVO = {
     "AUDUSD": 0.1,
     "USDCHF": 0.1,
     "AUDCAD": 0.1,
+    "USDCAD": 0.1,
 }
 
 LOTE_POR_ATIVO = {
     ativo: float(os.getenv(f"EXECUTOR_LOTE_{ativo.upper()}", str(LOTES_PADRAO_POR_ATIVO.get(ativo, 1.0))))
     for ativo in [
-        "USTEC", "US500", "BTCUSD", "USDJPY", "AUDJPY", "CADJPY",
+        "USTEC", "US500", "HK50", "BTCUSD", "USDJPY", "AUDJPY", "CADJPY",
         "NZDJPY", "SGDJPY", "EURUSD", "GBPUSD", "XAUUSD", "USDBRL",
-        "AUDUSD", "USDCHF", "AUDCAD",
+        "AUDUSD", "USDCHF", "AUDCAD", "USDCAD",
     ]
 }
 
@@ -911,6 +933,12 @@ class ExecutorSimulado:
         self._ultimo_rastreado: Dict[tuple, float] = {}
 
         self.ultima_entrada: Dict[str, float] = {}
+
+        # Cooldown explicito apos fechamento (dobrado em stop) e bloqueio do mesmo lado apos stop.
+
+        self._cooldown_ate: Dict[str, float] = {}
+
+        self._ultimo_stop_lado: Dict[str, tuple[str, float]] = {}
 
         # Borda de subida: so decide quando a absorcao aparece, nao a cada tick.
 
@@ -1853,17 +1881,57 @@ class ExecutorSimulado:
 
             return
 
+        config = await self._ler_config()
 
+        try:
+
+            max_pos = int(config.get("max_posicoes_abertas") or 0)
+
+        except (TypeError, ValueError):
+
+            max_pos = 0
+
+        if max_pos > 0 and len(self.abertas) >= max_pos:
+
+            self._iniciar_rastreador(
+
+                ativo, lado, _preco_de_entrada(payload, lado), "recusado", "max_posicoes_abertas"
+
+            )
+
+            if self._deve_logar(ativo, f"max_posicoes|{lado}"):
+
+                logger.info(
+
+                    "IGNORADO ativo=%s lado=%s motivo=max_posicoes_abertas (%d/%d)",
+
+                    ativo,
+
+                    lado,
+
+                    len(self.abertas),
+
+                    max_pos,
+
+                )
+
+            return
 
         _, _, cooldown_s = await self._resolver_parametros(ativo)
 
-        decorrido = float("inf")
+        agora_mono = asyncio.get_running_loop().time()
+
+        faltam_cd = 0.0
 
         if ativo in self.ultima_entrada:
 
-            decorrido = asyncio.get_running_loop().time() - self.ultima_entrada[ativo]
+            faltam_cd = max(faltam_cd, cooldown_s - (agora_mono - self.ultima_entrada[ativo]))
 
-        if decorrido < cooldown_s:
+        if ativo in self._cooldown_ate:
+
+            faltam_cd = max(faltam_cd, self._cooldown_ate[ativo] - agora_mono)
+
+        if faltam_cd > 0:
 
             self._iniciar_rastreador(
 
@@ -1881,11 +1949,41 @@ class ExecutorSimulado:
 
                     lado,
 
-                    cooldown_s - decorrido,
+                    faltam_cd,
 
                 )
 
             return
+
+        if BLOQUEIO_MESMO_LADO_STOP_S > 0 and ativo in self._ultimo_stop_lado:
+
+            lado_stop, ts_stop = self._ultimo_stop_lado[ativo]
+
+            faltam_lado = BLOQUEIO_MESMO_LADO_STOP_S - (agora_mono - ts_stop)
+
+            if lado == lado_stop and faltam_lado > 0:
+
+                self._iniciar_rastreador(
+
+                    ativo, lado, _preco_de_entrada(payload, lado), "recusado", "mesmo_lado_pos_stop"
+
+                )
+
+                if self._deve_logar(ativo, f"mesmo_lado_pos_stop|{lado}"):
+
+                    logger.info(
+
+                        "IGNORADO ativo=%s lado=%s motivo=mesmo_lado_pos_stop (faltam %.0fs)",
+
+                        ativo,
+
+                        lado,
+
+                        faltam_lado,
+
+                    )
+
+                return
 
 
 
@@ -1936,6 +2034,21 @@ class ExecutorSimulado:
 
 
         stop_bps, alvo_bps, cooldown_s = await self._resolver_parametros(ativo)
+
+        if MAX_SPREAD_FRACAO_STOP > 0 and bid > 0 and ask > bid:
+            mid = (bid + ask) / 2.0
+            spread_bps = (ask - bid) / mid * 10000.0
+            limite_spread = stop_bps * MAX_SPREAD_FRACAO_STOP
+            if spread_bps > limite_spread:
+                if self._deve_logar(ativo, f"spread_alto|{lado}"):
+                    logger.info(
+                        "IGNORADO ativo=%s lado=%s motivo=spread_alto (spread=%.2fbps > limite=%.2fbps)",
+                        ativo,
+                        lado,
+                        spread_bps,
+                        limite_spread,
+                    )
+                return
 
         distancia_stop = _bps(preco, stop_bps)
 
@@ -2519,6 +2632,26 @@ class ExecutorSimulado:
 
         self.abertas.pop(posicao.ativo, None)
 
+        agora_mono = asyncio.get_running_loop().time()
+
+        self._em_absorcao.add(posicao.ativo)
+
+        self.ultima_entrada[posicao.ativo] = agora_mono
+
+        _, _, cooldown_s = await self._resolver_parametros(posicao.ativo)
+
+        if resultado == "ERRO":
+
+            self._cooldown_ate[posicao.ativo] = agora_mono + cooldown_s * max(1.0, COOLDOWN_POS_STOP_MULT)
+
+            self._ultimo_stop_lado[posicao.ativo] = (posicao.lado, agora_mono)
+
+        else:
+
+            self._cooldown_ate[posicao.ativo] = agora_mono + cooldown_s
+
+            self._ultimo_stop_lado.pop(posicao.ativo, None)
+
         preco_bruto = preco
 
         if aplicar_slippage:
@@ -2721,7 +2854,9 @@ class ExecutorSimulado:
 
             return None
 
-        if not mt5.initialize():
+        mt5_path = os.getenv("MT5_TERMINAL_PATH", "").strip()
+        ok_init = mt5.initialize(path=mt5_path) if mt5_path else mt5.initialize()
+        if not ok_init:
 
             return None
 
@@ -3033,6 +3168,8 @@ async def main() -> None:
 
     parser.add_argument("--resumo", action="store_true", help="mostra a taxa de acerto e sai")
 
+    parser.add_argument("--env-file", default="", help="arquivo .env alternativo (ex.: .env.b3)")
+
     argumentos = parser.parse_args()
 
 
@@ -3041,7 +3178,9 @@ async def main() -> None:
 
     await redis.ping()
 
-    logger.info("Redis conectado em %s", url_redis())
+    _u = url_redis()
+    _u_seg = f"{_u.split('://', 1)[0]}://***@{_u.split('@', 1)[1]}" if "://" in _u and "@" in _u else _u
+    logger.info("Redis conectado em %s", _u_seg)
 
 
 

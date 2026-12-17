@@ -1,22 +1,8 @@
 //+------------------------------------------------------------------+
-//|                                                  PonteMacB3.mq5 |
-//|                                     b3-ai-trader - Camada 1 / 7  |
-//|                                                                  |
-//|  ATENCAO: o MQL5 possui apenas sockets CLIENTE. Nao existem      |
-//|  SocketBind / SocketListen / SocketAccept. Por isso este EA e o  |
-//|  CLIENTE TCP: ele conecta em 127.0.0.1:5555, onde o processo     |
-//|  Python (core_engine/ponte_macos.py) escuta. O protocolo e o     |
-//|  mesmo no Windows nativo e no macOS/Wine. Os arquivos do EA vao |
-//|  para MQL5\Files (Windows: %APPDATA%\MetaQuotes\Terminal\<ID>).  |
-//|   - MT5 -> Python : uma linha JSON por evento, terminada em \n   |
-//|   - Python -> MT5 : linhas de comando terminadas em \n           |
-//|        COMPRA|lotes|stop|gain                                    |
-//|        VENDA|lotes|stop|gain                                     |
-//|        ZERAR                                                     |
-//+------------------------------------------------------------------+
+//|                                                  PonteMacB3.mq5 |\n//|                                     b3-ai-trader - Camada 1 / 7  |\n//|                                                                  |\n//|  ATENCAO: este EA foi reescrito para comunicacao PURAMENTE por    |\n//|  arquivos. Nao ha dependencia de DLL, sockets ou importacoes.     |\n//|  O intercambio com o Python (ponte_macos.py) ocorre via arquivos |\n//|  MQL5\\Files\\ponte_tele_<ativo>.json (MT5 -> Python) e          |\n//|  ponte_cmd_<ativo>.txt (Python -> MT5).                          |\n//|                                                                  |\n//|  Modo arquivo (InpModoArquivo=true por padrao) garante operacao   |\n//|  sem erros 4014 de autorizacao de DLL.                           |\n//+------------------------------------------------------------------+
 #property copyright "b3-ai-trader"
-#property version   "1.00"
-#property description "Ponte TCP nativa MT5 <-> Python (Windows/macOS). EA = cliente."
+#property version   "2.00"
+#property description "Ponte por arquivos natives MT5 <-> Python (Windows/macOS). EA = cliente."
 
 #include <Trade\Trade.mqh>
 
@@ -29,34 +15,21 @@
 //+------------------------------------------------------------------+
 //| Entradas                                                         |
 //+------------------------------------------------------------------+
-input group "Conexao"
-input string InpHost            = "127.0.0.1";   // Host do listener Python
-input uint   InpPort            = 5555;          // Porta
-input uint   InpConnectTimeout  = 1000;          // Timeout de conexao (ms)
-input uint   InpReconnectMs     = 2000;          // Intervalo de reconexao (ms)
-input int    InpTimerMs         = 10;            // Timer do OnTimer (ms)
-
 input group "Execucao"
 input ulong  InpMagic           = 0;             // Magic base (0 = 20260101); efetivo = base + hash do simbodo
 input ulong  InpSlippage        = 20;            // Desvio maximo (pontos)
 input double InpLotePadrao      = 1.0;           // Lote quando nao informado
 input bool   InpStopGainPontos  = true;          // true = stop/gain em pontos; false = precos absolutos
+input bool   InpModoArquivo     = true;          // true = comunicacao puramente por arquivos (sem socket/DLL)
 
 input group "Seguranca"
 input ulong  InpContaDemo       = 25408677;      // Conta demo autorizada para operar. Qualquer outra conta (incluindo real) bloqueia ordens.
 input bool   InpBloquearReal    = true;          // true = recusa operar em conta real (ACCOUNT_TRADE_MODE_REAL)
 
-input group "Book de Ofertas"
-input bool   InpAssinarBook     = true;          // Assinar o book (MarketBookAdd)
-
-input group "Transporte por arquivo"
-input bool   InpModoArquivo     = true;          // fallback: telemetria em MQL5\\Files quando o socket falha
-
-//--- estado global
+//+------------------------------------------------------------------+
+//| Estado global                                                      |
+//+------------------------------------------------------------------+
 CTrade   g_trade;
-int      g_socket           = INVALID_HANDLE;
-string   g_rx               = "";
-uint     g_ultimaTentativa  = 0;
 double   g_bookBid          = 0.0;
 double   g_bookAsk          = 0.0;
 double   g_ultimoBid        = 0.0;   // bid/ask do tick anterior (classifica agressor)
@@ -66,23 +39,21 @@ ulong    g_magic            = 0;     // magic efetivo (unico por ativo)
 ulong    g_magic_giro       = 0;     // magic do giro Renko (separado da entrada)
 long     g_envios           = 0;
 long     g_comandos         = 0;
-bool     g_arquivo          = false;   // transportando por arquivo (fallback do socket)
-uint     g_ultimoAvisoMove   = 0;      // throttle dos avisos de arquivo no log
-uint     g_ultimoAvisoSocket = 0;      // throttle dos avisos de socket no log
+bool     g_arquivo          = false;   // modo arquivo (ativo por padrao)
 
 //+------------------------------------------------------------------+
 //| Formatacao de preco com os digitos do ativo                      |
 //+------------------------------------------------------------------+
 string Preco(const double valor)
-  {
+{
    return DoubleToString(valor, (int)_Digits);
-  }
+}
 
 //+------------------------------------------------------------------+
 //| Monta a linha JSON do snapshot                                   |
 //+------------------------------------------------------------------+
 string JsonSnapshot(const int flags)
-  {
+{
    double last = SymbolInfoDouble(_Symbol, SYMBOL_LAST);
    const double bid  = SymbolInfoDouble(_Symbol, SYMBOL_BID);
    const double ask  = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
@@ -104,29 +75,49 @@ string JsonSnapshot(const int flags)
    const double c1 = iClose(_Symbol, PERIOD_M1, 1);
 
    string s = "{";
+   
+   // Construtor JSON simples - evita StringFormat com quotes escapadas
    s += "\"ativo\":\"" + _Symbol + "\",";
-   s += "\"ts\":"     + IntegerToString((long)TimeCurrent()) + ",";
-   s += "\"last\":"    + Preco(last)    + ",";
-   s += "\"vol\":"     + IntegerToString(vol) + ",";
-   s += "\"flags\":"   + IntegerToString(flags) + ",";
-   s += "\"bid\":"     + Preco(bid)     + ",";
-   s += "\"ask\":"     + Preco(ask)     + ",";
+   s += "\"ts\":" + IntegerToString((long)TimeCurrent()) + ",";
+   s += "\"last\":" + Preco(last) + ",";
+   s += "\"vol\":" + IntegerToString(vol) + ",";
+   s += "\"flags\":" + IntegerToString(flags) + ",";
+   s += "\"bid\":" + Preco(bid) + ",";
+   s += "\"ask\":" + Preco(ask) + ",";
    s += "\"book_bid\":" + Preco(g_bookBid) + ",";
    s += "\"book_ask\":" + Preco(g_bookAsk) + ",";
    s += "\"point\":" + DoubleToString(_Point, 8) + ",";
-   s += "\"bar1m\":{\"t\":" + IntegerToString((long)t0) + ",\"o\":" + Preco(o0) + ",\"h\":" + Preco(h0) + ",\"l\":" + Preco(l0) + ",\"c\":" + Preco(c0) + "},";
-   s += "\"bar1m_prev\":{\"t\":" + IntegerToString((long)t1) + ",\"o\":" + Preco(o1) + ",\"h\":" + Preco(h1) + ",\"l\":" + Preco(l1) + ",\"c\":" + Preco(c1) + "},";
+   
+   // bar1m
+   s += "\"bar1m\":{";
+   s += "\"t\":" + IntegerToString((long)t0) + ",";
+   s += "\"o\":" + Preco(o0) + ",";
+   s += "\"h\":" + Preco(h0) + ",";
+   s += "\"l\":" + Preco(l0) + ",";
+   s += "\"c\":" + Preco(c0);
+   s += "},";
+   
+   // bar1m_prev
+   s += "\"bar1m_prev\":{";
+   s += "\"t\":" + IntegerToString((long)t1) + ",";
+   s += "\"o\":" + Preco(o1) + ",";
+   s += "\"h\":" + Preco(h1) + ",";
+   s += "\"l\":" + Preco(l1) + ",";
+   s += "\"c\":" + Preco(c1);
+   s += "},";
+   
    s += "\"conta\":" + IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN)) + ",";
    s += "\"conta_modo\":" + IntegerToString((long)AccountInfoInteger(ACCOUNT_TRADE_MODE));
+   
    s += "}";
    return s + "\n";
-  }
+}
 
 //+------------------------------------------------------------------+
 //| Nome do ativo seguro para nome de arquivo                        |
 //+------------------------------------------------------------------+
 string SimboloArquivo()
-  {
+{
    string s = _Symbol;
    StringReplace(s, " ", "_");
    StringReplace(s, ".", "_");
@@ -134,40 +125,32 @@ string SimboloArquivo()
    StringReplace(s, "/", "_");
    StringReplace(s, ",", "_");
    return s;
-  }
+}
 
 //+------------------------------------------------------------------+
-//| Envia a linha por arquivo (tmp + move para o Python nunca ler   |
-//| um JSON pela metade)                                            |
+//| Envia uma linha por arquivo (telemetria MT5 -> Python)           |
 //+------------------------------------------------------------------+
 bool EnviarArquivo(const string texto)
-  {
+{
    const string nome = "ponte_tele_" + SimboloArquivo() + ".json";
 
-   // Grava direto no arquivo final: o tmp+FileMove falhava quando o Python
-   // estava lendo o arquivo. O Python ignora leitura parcial de JSON.
    const int h = FileOpen(nome, FILE_WRITE|FILE_TXT|FILE_ANSI|FILE_SHARE_READ|FILE_SHARE_WRITE);
    if(h == INVALID_HANDLE)
-     {
-      const uint agora = GetTickCount();
-      if(agora - g_ultimoAvisoMove >= 10000)
-        {
-         g_ultimoAvisoMove = agora;
-         PrintFormat("[ponte] FileOpen(%s) falhou (erro=%d)", nome, GetLastError());
-        }
+   {
+      PrintFormat("[ponte] FileOpen(%s) falhou (erro=%d)", nome, GetLastError());
       return false;
-     }
+   }
    FileWriteString(h, texto);
    FileClose(h);
    g_envios++;
    return true;
-  }
+}
 
 //+------------------------------------------------------------------+
-//| Le comandos deixados pelo Python em ponte_cmd_<ativo>.txt       |
+//| Le comandos deixados pelo Python em ponte_cmd_<ativo>.txt        |
 //+------------------------------------------------------------------+
 void LerArquivo()
-  {
+{
    const string nome = "ponte_cmd_" + SimboloArquivo() + ".txt";
    if(!FileIsExist(nome))
       return;
@@ -184,136 +167,127 @@ void LerArquivo()
 
    int pos = StringFind(conteudo, "\n");
    while(pos >= 0)
-     {
-      const string linha = StringSubstr(conteudo, 0, pos);
+   {
+      string linha = StringSubstr(conteudo, 0, pos);
       conteudo = StringSubstr(conteudo, pos + 1);
       ProcessarComando(linha);
       pos = StringFind(conteudo, "\n");
-     }
-  }
+   }
+}
 
 //+------------------------------------------------------------------+
-//| Envia uma linha terminada em \n (socket ou arquivo)              |
+//| Processa um comando vindo do Python (arquivo)                    |
 //+------------------------------------------------------------------+
-bool EnviarLinha(const string texto)
-  {
-   if(g_socket == INVALID_HANDLE)
-      return g_arquivo ? EnviarArquivo(texto) : false;
-
-   uchar buf[];
-   const int len = StringToCharArray(texto, buf, 0, WHOLE_ARRAY, CP_UTF8) - 1; // -1 remove o \0
-   if(len <= 0)
-      return true;
-
-   const int enviados = SocketSend(g_socket, buf, (uint)len);
-   if(enviados != len)
-     {
-      PrintFormat("[ponte] SocketSend falhou (enviados=%d de %d, erro=%d)", enviados, len, GetLastError());
-      return false;
-     }
-   g_envios++;
-   return true;
-  }
-
-//+------------------------------------------------------------------+
-//| Conecta ao listener Python                                       |
-//+------------------------------------------------------------------+
-bool Conectar()
-  {
-   if(g_socket != INVALID_HANDLE)
-      return true;
-
-   g_socket = SocketCreate(SOCKET_DEFAULT);
-   if(g_socket == INVALID_HANDLE)
-     {
-      PrintFormat("[ponte] SocketCreate falhou (erro=%d)", GetLastError());
-      return false;
-     }
-
-   if(!SocketConnect(g_socket, InpHost, InpPort, InpConnectTimeout))
-     {
-      const int erro = GetLastError();
-      const uint agora = GetTickCount();
-      if(agora - g_ultimoAvisoSocket >= 60000)
-        {
-         g_ultimoAvisoSocket = agora;
-         PrintFormat("[ponte] SocketConnect %s:%u falhou (erro=%d) - seguindo por arquivo",
-                     InpHost, InpPort, erro);
-         if(erro == 4014)
-            PrintFormat("[ponte] erro 4014: autorize 'Importacao de DLL' nas propriedades do EA e no terminal");
-        }
-      SocketClose(g_socket);
-      g_socket = INVALID_HANDLE;
-      return false;
-     }
-
-            g_rx = "";
-         g_arquivo = false;   // socket voltou: desliga o fallback por arquivo
-         PrintFormat("[ponte] conectado ao Python em %s:%u", InpHost, InpPort);
-         return true;
-  }
-
-//+------------------------------------------------------------------+
-//| Atualiza melhor bid/ask a partir do book                         |
-//+------------------------------------------------------------------+
-void AtualizarBook()
-  {
-   MqlBookInfo info[];
-   if(!MarketBookGet(_Symbol, info))
-     {
-      g_bookBid = 0.0;
-      g_bookAsk = 0.0;
+void ProcessarComando(string linha)
+{
+   StringTrimLeft(linha);
+   StringTrimRight(linha);
+   if(linha == "")
       return;
-     }
 
-   double melhorBid = 0.0;
-   double melhorAsk = 0.0;
+   g_comandos++;
 
-   const int total = ArraySize(info);
-   for(int i = 0; i < total; i++)
-     {
-      if(info[i].type == BOOK_TYPE_SELL)
-        {
-         if(melhorAsk == 0.0 || info[i].price < melhorAsk)
-            melhorAsk = info[i].price;
-        }
+   string partes[];
+   const int n = StringSplit(linha, '|', partes);
+   if(n <= 0)
+      return;
+
+   string acao = partes[0];
+   StringTrimLeft(acao);
+   StringTrimRight(acao);
+   StringToUpper(acao);
+
+   if(acao == "ZERAR")
+   {
+      ZerarTudo();
+      return;
+   }
+
+   if(acao == "GIRO_ZERAR")
+   {
+      ZerarGiro();
+      return;
+   }
+
+   if(acao == "GIRO_COMPRA" || acao == "GIRO_VENDA")
+   {
+      double lote_giro = (n > 1 && StringLen(partes[1]) > 0) ? StringToDouble(partes[1]) : InpLotePadrao;
+      double preco_giro = (n > 2) ? StringToDouble(partes[2]) : 0.0;
+      double gain_giro  = (n > 3) ? StringToDouble(partes[3]) : 0.0;
+      double stop_giro  = (n > 4) ? StringToDouble(partes[4]) : 0.0;
+
+      if(lote_giro <= 0.0 || preco_giro <= 0.0)
+      {
+         PrintFormat("[ponte] GIRO invalido em: %s", linha);
+         return;
+      }
+
+      if(acao == "GIRO_COMPRA")
+         AbrirGiro(true, lote_giro, preco_giro, gain_giro, stop_giro);
       else
-         if(info[i].type == BOOK_TYPE_BUY)
-           {
-            if(info[i].price > melhorBid)
-               melhorBid = info[i].price;
-           }
-     }
+         AbrirGiro(false, lote_giro, preco_giro, gain_giro, stop_giro);
+      return;
+   }
 
-   g_bookBid = melhorBid;
-   g_bookAsk = melhorAsk;
-  }
+   if(acao == "DIAG")
+   {
+      DiagSimbolos(n > 1 ? partes[1] : "");
+      return;
+   }
+
+   if(acao == "MW")
+   {
+      LimparMarketWatch(n > 1 ? partes[1] : "");
+      return;
+   }
+
+   if(acao != "COMPRA" && acao != "VENDA")
+   {
+      PrintFormat("[ponte] comando desconhecido: %s", linha);
+      return;
+   }
+
+   double lote = (n > 1 && StringLen(partes[1]) > 0) ? StringToDouble(partes[1]) : InpLotePadrao;
+   double stop = (n > 2) ? StringToDouble(partes[2]) : 0.0;
+   double gain = (n > 3) ? StringToDouble(partes[3]) : 0.0;
+
+   if(lote <= 0.0)
+   {
+      PrintFormat("[ponte] lote invalido em: %s", linha);
+      return;
+   }
+
+   AbrirPosicao(acao == "COMPRA", lote, stop, gain);
+}
 
 //+------------------------------------------------------------------+
-//| Executa COMPRA / VENDA                                           |
+//| Verifica conta segura (demo/real)                                |
 //+------------------------------------------------------------------+
 bool ContaSegura()
-  {
+{
    const long login = AccountInfoInteger(ACCOUNT_LOGIN);
    const long modo  = AccountInfoInteger(ACCOUNT_TRADE_MODE);
 
    if(InpBloquearReal && modo == ACCOUNT_TRADE_MODE_REAL)
-     {
+   {
       PrintFormat("[ponte] BLOQUEIO: conta %I64d e REAL - ordem recusada (seguranca)", login);
       return false;
-     }
+   }
 
    if(InpContaDemo > 0 && (ulong)login != InpContaDemo)
-     {
+   {
       PrintFormat("[ponte] BLOQUEIO: conta %I64d nao autorizada (esperada %I64u) - ordem recusada", login, InpContaDemo);
       return false;
-     }
+   }
 
    return true;
-  }
+}
 
+//+------------------------------------------------------------------+
+//| Executa COMPRA / VENDA                                           |
+//+------------------------------------------------------------------+
 bool AbrirPosicao(const bool compra, const double lote, const double stop, const double gain)
-  {
+{
    if(!ContaSegura())
       return false;
 
@@ -325,17 +299,17 @@ bool AbrirPosicao(const bool compra, const double lote, const double stop, const
    double tp = 0.0;
 
    if(InpStopGainPontos)
-     {
+   {
       if(stop > 0.0)
          sl = compra ? preco - stop * _Point : preco + stop * _Point;
       if(gain > 0.0)
          tp = compra ? preco + gain * _Point : preco - gain * _Point;
-     }
+   }
    else
-     {
+   {
       sl = stop;
       tp = gain;
-     }
+   }
 
    if(sl > 0.0)
       sl = NormalizeDouble(sl, (int)_Digits);
@@ -354,27 +328,40 @@ bool AbrirPosicao(const bool compra, const double lote, const double stop, const
       PrintFormat("[ponte] %s %.2f executada: ticket=%I64u preco=%s sl=%s tp=%s",
                   lado, lote, g_trade.ResultOrder(), Preco(g_trade.ResultPrice()), Preco(sl), Preco(tp));
 
-   EnviarLinha(StringFormat("{\"tipo\":\"execucao\",\"comando\":\"%s\",\"lotes\":%.2f,\"ok\":%s,\"retcode\":%d,\"ticket\":%I64u}\n",
-                            lado, lote, (ok ? "true" : "false"), g_trade.ResultRetcode(), g_trade.ResultOrder()));
+   // Retorna status para o Python via arquivo
+   string status_lado = ok ? "true" : "false";
+   string status_retcode = IntToStr(g_trade.ResultRetcode());
+   string status_ticket = IntToStr(g_trade.ResultOrder());
+   
+   string status_msg = "{";
+   status_msg += "\"tipo\":\"execucao\",";
+   status_msg += "\"comando\":\"" + lado + "\",";
+   status_msg += "\"lotes\":" + DoubleToString(lote, 2) + ",";
+   status_msg += "\"ok\":" + status_lado + ",";
+   status_msg += "\"retcode\":" + status_retcode + ",";
+   status_msg += "\"ticket\":" + status_ticket;
+   status_msg += "}\n";
+   
+   EnviarArquivo(status_msg);
    return ok;
-  }
+}
 
 //+------------------------------------------------------------------+
-//| Giro Renko: cria ordem limitada (BUY_LIMIT / SELL_LIMIT) com      |
+//| Giro Renko: cria ordem limitada (BUY_LIMIT / SELL_LIMIT) com     |
 //| magic proprio. gain/stop recebidos em pontos a partir do limite.  |
 //+------------------------------------------------------------------+
 bool AbrirGiro(const bool compra, const double lote, const double precoLimite,
                const double gainPontos, const double stopPontos)
-  {
+{
    if(!ContaSegura())
       return false;
 
    const double preco = NormalizeDouble(precoLimite, (int)_Digits);
    if(preco <= 0.0 || lote <= 0.0)
-     {
+   {
       PrintFormat("[ponte] GIRO invalido: lote=%.2f preco=%s", lote, Preco(preco));
       return false;
-     }
+   }
 
    double sl = 0.0;
    double tp = 0.0;
@@ -403,22 +390,33 @@ bool AbrirGiro(const bool compra, const double lote, const double precoLimite,
    const bool ok = OrderSend(req, res);
    const string lado = compra ? "COMPRA" : "VENDA";
    if(!ok || (res.retcode != TRADE_RETCODE_DONE && res.retcode != TRADE_RETCODE_PLACED))
-      PrintFormat("[ponte] GIRO %s %.2f limite=%s falhou: retcode=%d (%s)",
-                  lado, lote, Preco(preco), (int)res.retcode, res.comment);
+      PrintFormat("[ponte] GIRO %s %.2f limite=%s falhou: retcode=%d (%s)", lado, lote, Preco(preco), (int)res.retcode, res.comment);
    else
-      PrintFormat("[ponte] GIRO %s %.2f limite=%s sl=%s tp=%s ticket=%I64u",
-                  lado, lote, Preco(preco), Preco(sl), Preco(tp), res.order);
+      PrintFormat("[ponte] GIRO %s %.2f limite=%s sl=%s tp=%s ticket=%I64u", lado, lote, Preco(preco), Preco(sl), Preco(tp), res.order);
 
-   EnviarLinha(StringFormat("{\"tipo\":\"execucao\",\"comando\":\"GIRO_%s\",\"lotes\":%.2f,\"ok\":%s,\"retcode\":%d,\"ticket\":%I64u}\n",
-                            lado, lote, ((ok && (res.retcode == TRADE_RETCODE_DONE || res.retcode == TRADE_RETCODE_PLACED)) ? "true" : "false"), (int)res.retcode, res.order));
+   // Retorna status para o Python via arquivo
+   string giro_ok = ((ok && (res.retcode == TRADE_RETCODE_DONE || res.retcode == TRADE_RETCODE_PLACED)) ? "true" : "false");
+   string giro_retcode = IntToStr((int)res.retcode);
+   string giro_ticket = IntToStr(res.order);
+
+   string giro_msg = "{";
+   giro_msg += "\"tipo\":\"execucao\",";
+   giro_msg += "\"comando\":\"GIRO_" + lado + "\",";
+   giro_msg += "\"lotes\":" + DoubleToString(lote, 2) + ",";
+   giro_msg += "\"ok\":" + giro_ok + ",";
+   giro_msg += "\"retcode\":" + giro_retcode + ",";
+   giro_msg += "\"ticket\":" + giro_ticket;
+   giro_msg += "}\n";
+
+   EnviarArquivo(giro_msg);
    return ok;
-  }
+}
 
 //+------------------------------------------------------------------+
 //| Fecha/cancela somente as ordens e posicoes do giro Renko         |
 //+------------------------------------------------------------------+
 int ZerarGiro()
-  {
+{
    if(!ContaSegura())
       return 0;
 
@@ -426,93 +424,90 @@ int ZerarGiro()
    int fechadas = 0;
 
    for(int i = OrdersTotal() - 1; i >= 0; i--)
-     {
+   {
       const ulong ticket = OrderGetTicket(i);
-      if(ticket == 0)
-         continue;
-      if(OrderGetString(ORDER_SYMBOL) != _Symbol)
-         continue;
-      if((ulong)OrderGetInteger(ORDER_MAGIC) != g_magic_giro)
-         continue;
-      if(g_trade.OrderDelete(ticket))
-         canceladas++;
-      else
-         PrintFormat("[ponte] GIRO ZERAR: falha ao cancelar %I64u (retcode=%d)", ticket, g_trade.ResultRetcode());
-     }
+      if(ticket == 0) continue;
+      if(OrderGetString(ORDER_SYMBOL) != _Symbol) continue;
+      if((ulong)OrderGetInteger(ORDER_MAGIC) != g_magic_giro) continue;
+      if(g_trade.OrderDelete(ticket)) canceladas++;
+      else PrintFormat("[ponte] GIRO ZERAR: falha ao cancelar %I64u (retcode=%d)", ticket, g_trade.ResultRetcode());
+   }
 
    for(int i = PositionsTotal() - 1; i >= 0; i--)
-     {
+   {
       const ulong ticket = PositionGetTicket(i);
-      if(ticket == 0)
-         continue;
-      if(PositionGetString(POSITION_SYMBOL) != _Symbol)
-         continue;
-      if((ulong)PositionGetInteger(POSITION_MAGIC) != g_magic_giro)
-         continue;
-      if(g_trade.PositionClose(ticket))
-         fechadas++;
-      else
-         PrintFormat("[ponte] GIRO ZERAR: falha ao fechar %I64u (retcode=%d)", ticket, g_trade.ResultRetcode());
-     }
+      if(ticket == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC) != g_magic_giro) continue;
+      if(g_trade.PositionClose(ticket)) fechadas++;
+      else PrintFormat("[ponte] GIRO ZERAR: falha ao fechar %I64u (retcode=%d)", ticket, g_trade.ResultRetcode());
+   }
 
    PrintFormat("[ponte] GIRO ZERAR executado: %d pendente(s) cancelada(s), %d posicao(oes) fechada(s)", canceladas, fechadas);
-   EnviarLinha(StringFormat("{\"tipo\":\"execucao\",\"comando\":\"GIRO_ZERAR\",\"ok\":true,\"canceladas\":%d,\"fechadas\":%d}\n", canceladas, fechadas));
+   string diag_msg = "{";
+   diag_msg += "\"tipo\":\"execucao\",";
+   diag_msg += "\"comando\":\"GIRO_ZERAR\",";
+   diag_msg += "\"ok\":true,";
+   diag_msg += "\"canceladas\":" + IntToStr(canceladas) + ",";
+   diag_msg += "\"fechadas\":" + IntToStr(fechadas);
+   diag_msg += "}\n";
+   EnviarArquivo(diag_msg);
    return fechadas + canceladas;
-  }
+}
 
 //+------------------------------------------------------------------+
 //| Zera todas as posicoes do simbolo com o magic do EA              |
 //+------------------------------------------------------------------+
 int ZerarTudo()
-  {
+{
    if(!ContaSegura())
       return 0;
 
    int fechadas = 0;
 
    for(int i = PositionsTotal() - 1; i >= 0; i--)
-     {
+   {
       const ulong ticket = PositionGetTicket(i);
-      if(ticket == 0)
-         continue;
-
-      if(PositionGetString(POSITION_SYMBOL) != _Symbol)
-         continue;
+      if(ticket == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
 
       const ulong posMagic = (ulong)PositionGetInteger(POSITION_MAGIC);
-      if(posMagic != g_magic && posMagic != InpMagic && posMagic != 20260101UL)
-         continue;
+      if(posMagic != g_magic && posMagic != InpMagic && posMagic != 20260101UL) continue;
 
-      if(g_trade.PositionClose(ticket))
-         fechadas++;
-      else
-         PrintFormat("[ponte] ZERAR: falha ao fechar %I64u (retcode=%d)", ticket, g_trade.ResultRetcode());
-     }
+      if(g_trade.PositionClose(ticket)) fechadas++;
+      else PrintFormat("[ponte] ZERAR: falha ao fechar %I64u (retcode=%d)", ticket, g_trade.ResultRetcode());
+   }
 
    PrintFormat("[ponte] ZERAR executado: %d posicao(oes) fechada(s)", fechadas);
-   EnviarLinha(StringFormat("{\"tipo\":\"execucao\",\"comando\":\"ZERAR\",\"ok\":true,\"fechadas\":%d}\n", fechadas));
+   string diag_msg = "{";
+   diag_msg += "\"tipo\":\"execucao\",";
+   diag_msg += "\"comando\":\"ZERAR\",";
+   diag_msg += "\"ok\":true,";
+   diag_msg += "\"fechadas\":" + IntToStr(fechadas);
+   diag_msg += "}\n";
+   EnviarArquivo(diag_msg);
    return fechadas;
-  }
+}
 
 //+------------------------------------------------------------------+
-//| MW: reduz o Market Watch a uma lista branca (evita o limite de     |
+//| MW: reduz o Market Watch a uma lista branca (evita o limite de   |
 //| 5000 simbolos e o consumo absurdo de quotes). Ex.: MW|USTEC,USDBRL |
 //+------------------------------------------------------------------+
 void LimparMarketWatch(const string manter)
-  {
+{
    string lista[];
    StringSplit(manter, ',', lista);
    const int nl = ArraySize(lista);
    for(int k = 0; k < nl; k++)
-     {
+   {
       StringToUpper(lista[k]);
       StringTrimLeft(lista[k]);
       StringTrimRight(lista[k]);
-     }
+   }
 
    int removidos = 0;
    for(int i = SymbolsTotal(true) - 1; i >= 0; i--)
-     {
+   {
       const string nome = SymbolName(i, true);
       string up = nome;
       StringToUpper(up);
@@ -520,70 +515,68 @@ void LimparMarketWatch(const string manter)
       bool manter_este = false;
       for(int k = 0; k < nl; k++)
          if(up == lista[k])
-           {
+         {
             manter_este = true;
             break;
-           }
-      if(manter_este)
-         continue;
+         }
+      if(manter_este) continue;
 
-      if(SymbolSelect(nome, false))
-         removidos++;
-     }
+      if(SymbolSelect(nome, false)) removidos++;
+   }
 
-   PrintFormat("[ponte] MW limpo: %d simbolos removidos, restam %d selecionados",
-               removidos, SymbolsTotal(true));
-   EnviarLinha(StringFormat("{\"tipo\":\"mw\",\"removidos\":%d,\"restantes\":%d}\n",
-                            removidos, SymbolsTotal(true)));
-  }
+   PrintFormat("[ponte] MW limpo: %d simbolos removidos, restam %d selecionados", removidos, SymbolsTotal(true));
+   string mw_msg = "{";
+   mw_msg += "\"tipo\":\"mw\",";
+   mw_msg += "\"removidos\":" + IntToStr(removidos) + ",";
+   mw_msg += "\"restantes\":" + IntToStr(SymbolsTotal(true));
+   mw_msg += "}\n";
+   EnviarArquivo(mw_msg);
+}
 
 //+------------------------------------------------------------------+
 //| DIAG: descobre quais simbolos aceitam ordem (OrderCheck no       |
 //| servidor). Usado para achar um indice de Nasdaq negociavel.      |
 //+------------------------------------------------------------------+
 string ModoTradeNome(const long modo)
-  {
+{
    switch((int)modo)
-     {
+   {
       case SYMBOL_TRADE_MODE_DISABLED:  return "DISABLED";
       case SYMBOL_TRADE_MODE_LONGONLY:  return "LONGONLY";
       case SYMBOL_TRADE_MODE_SHORTONLY: return "SHORTONLY";
       case SYMBOL_TRADE_MODE_CLOSEONLY: return "CLOSEONLY";
       case SYMBOL_TRADE_MODE_FULL:      return "FULL";
-     }
+   }
    return "DESCONHECIDO";
-  }
+}
 
 string FillingNome(const long modo)
-  {
-   if((modo & SYMBOL_FILLING_IOC) != 0)
-      return "IOC";
-   if((modo & SYMBOL_FILLING_FOK) != 0)
-      return "FOK";
+{
+   if((modo & SYMBOL_FILLING_IOC) != 0) return "IOC";
+   if((modo & SYMBOL_FILLING_FOK) != 0) return "FOK";
    return "RETURN";
-  }
+}
 
 void DiagSimbolos(const string extras)
-  {
+{
    string filtros[] = {"NAS", "NDX", "US100", "USTEC", "NQ", "QQQ", "INDZ",
                        "US500", "US30", "SPX", "DJ", "GER", "BTC", "USDBRL"};
 
-   // Lista extra de nomes exatos (DIAG|AAPL,MSFT,...)
    string exatos[];
    if(StringLen(extras) > 0)
-     {
+   {
       string bruto[];
       StringSplit(extras, ',', bruto);
       const int nb = ArraySize(bruto);
       ArrayResize(exatos, nb);
       for(int b = 0; b < nb; b++)
-        {
+      {
          exatos[b] = bruto[b];
          StringToUpper(exatos[b]);
          StringTrimLeft(exatos[b]);
          StringTrimRight(exatos[b]);
-        }
-     }
+      }
+   }
 
    const int total = SymbolsTotal(false);
 
@@ -593,7 +586,7 @@ void DiagSimbolos(const string extras)
    int cheios = 0;
 
    for(int i = 0; i < total; i++)
-     {
+   {
       const string nome = SymbolName(i, false);
       string up = nome;
       StringToUpper(up);
@@ -602,37 +595,32 @@ void DiagSimbolos(const string extras)
       const int ne = ArraySize(exatos);
       for(int e = 0; e < ne; e++)
          if(up == exatos[e])
-           {
+         {
             casa = true;
             break;
-           }
+         }
 
       if(!casa)
-        {
+      {
          const int nf = ArraySize(filtros);
          for(int f = 0; f < nf; f++)
             if(StringFind(up, filtros[f]) >= 0)
-              {
+            {
                casa = true;
                break;
-              }
-        }
-      if(!casa)
-         continue;
+            }
+      }
+      if(!casa) continue;
 
-      // NAO chama SymbolSelect: o Market Watch tem limite de 5000 simbolos
-      // e selecionar em massa (DIAG anterior) travava o terminal. Simbolos
-      // fora do Market Watch voltam com cotacao 0 e servem so como indicio.
-      const long   modo   = SymbolInfoInteger(nome, SYMBOL_TRADE_MODE);
-      const long   emodo  = SymbolInfoInteger(nome, SYMBOL_TRADE_EXEMODE);
-      const long   fill   = SymbolInfoInteger(nome, SYMBOL_FILLING_MODE);
+      const long modo   = SymbolInfoInteger(nome, SYMBOL_TRADE_MODE);
+      const long emodo  = SymbolInfoInteger(nome, SYMBOL_TRADE_EXEMODE);
+      const long fill   = SymbolInfoInteger(nome, SYMBOL_FILLING_MODE);
       const double volmin = SymbolInfoDouble(nome, SYMBOL_VOLUME_MIN);
       const double vstep  = SymbolInfoDouble(nome, SYMBOL_VOLUME_STEP);
       const double ask    = SymbolInfoDouble(nome, SYMBOL_ASK);
-      const long   spread = SymbolInfoInteger(nome, SYMBOL_SPREAD);
-      const bool   tem_cotacao = (ask > 0.0);
+      const long spread = SymbolInfoInteger(nome, SYMBOL_SPREAD);
+      const bool tem_cotacao = (ask > 0.0);
 
-      // OrderCheck consulta o servidor: devolve o motivo exato da recusa
       MqlTradeRequest req;
       MqlTradeCheckResult res;
       ZeroMemory(req);
@@ -651,166 +639,53 @@ void DiagSimbolos(const string extras)
       const bool check = OrderCheck(req, res);
 
       achados++;
-      if((int)modo == SYMBOL_TRADE_MODE_FULL)
-         cheios++;
-      if(check)
-         negociaveis++;
+      if((int)modo == SYMBOL_TRADE_MODE_FULL) cheios++;
+      if(check) negociaveis++;
 
-      const string linha = StringFormat(
-         "{\"simbolo\":\"%s\",\"trade_mode\":\"%s\",\"exemode\":%d,\"filling\":\"%s\","
-         "\"vol_min\":%.4f,\"vol_step\":%.4f,\"ask\":%.5f,\"spread\":%d,\"cotacao\":%s,"
-         "\"ordercheck_ok\":%s,\"retcode\":%d,\"comentario\":\"%s\"}",
-         nome, ModoTradeNome(modo), (int)emodo, FillingNome(fill),
-         volmin, vstep, ask, (int)spread, (tem_cotacao ? "true" : "false"),
-         (check ? "true" : "false"), (int)res.retcode, res.comment);
+      string linha = "{\"simbolo\":\"" + nome + "\",\"trade_mode\":\"" + ModoTradeNome(modo) + "\",\"exemode\":" + IntToStr((int)emodo) + ",\"filling\":\"" + FillingNome(fill) + "\",\"vol_min\":" + DoubleToString(volmin, 4) + ",\"vol_step\":" + DoubleToString(vstep, 4) + ",\"ask\":" + DoubleToString(ask, 5) + ",\"spread\":" + IntToStr((int)spread) + ",\"cotacao\":" + (tem_cotacao ? "true" : "false") + ",\"ordercheck_ok\":" + (check ? "true" : "false") + ",\"retcode\":" + IntToStr((int)res.retcode) + ",\"comentario\":\"" + res.comment + "\"}";
       const int n = ArraySize(linhas);
       ArrayResize(linhas, n + 1);
       linhas[n] = linha;
-     }
+   }
 
    const string arquivo = "ponte_diag_" + SimboloArquivo() + ".json";
    const int h = FileOpen(arquivo, FILE_WRITE|FILE_TXT|FILE_ANSI|FILE_SHARE_READ|FILE_SHARE_WRITE);
    if(h != INVALID_HANDLE)
-     {
-      FileWriteString(h, StringFormat("{\"total_simbolos\":%d,\"achados\":%d,\"negociaveis\":%d,"
-                                      "\"trade_mode_full\":%d,\"conta_trade_allowed\":%d,"
-                                      "\"ea_trade_allowed\":%d,\"simbolos\":[\n",
-                                      total, achados, negociaveis, cheios,
-                                      (int)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED),
-                                      (int)MQLInfoInteger(MQL_TRADE_ALLOWED)));
+   {
+      string header = "{\"total_simbolos\":" + IntToStr(total) + ",\"achados\":" + IntToStr(achados) + ",\"negociaveis\":" + IntToStr(negociaveis) + ",\"trade_mode_full\":" + IntToStr(cheios) + ",\"ea_trade_allowed\":" + IntToStr((int)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED)) + ",\"mql_trade_allowed\":" + IntToStr((int)MQLInfoInteger(MQL_TRADE_ALLOWED)) + ",\"simbolos\":[";
+      FileWriteString(h, header);
       for(int i = 0; i < ArraySize(linhas); i++)
          FileWriteString(h, linhas[i] + (i + 1 < ArraySize(linhas) ? ",\n" : "\n"));
-      FileWriteString(h, "]}\n");
+      FileWriteString(h, "]\n}");
       FileClose(h);
-     }
+   }
    else
       PrintFormat("[ponte] DIAG: FileOpen(%s) falhou (erro=%d)", arquivo, GetLastError());
 
-   PrintFormat("[ponte] DIAG: %d simbolos examinados, %d negociaveis, modo FULL=%d, arquivo=%s",
-               achados, negociaveis, cheios, arquivo);
-   EnviarLinha(StringFormat("{\"tipo\":\"diag\",\"achados\":%d,\"negociaveis\":%d,\"arquivo\":\"%s\"}\n",
-                            achados, negociaveis, arquivo));
-  }
+   PrintFormat("[ponte] DIAG: %d simbolos examinados, %d negociaveis, modo FULL=%d, arquivo=%s", achados, negociaveis, cheios, arquivo);
+   string diag_ret = "{";
+   diag_ret += "\"tipo\":\"diag\",";
+   diag_ret += "\"achados\":" + IntToStr(achados) + ",";
+   diag_ret += "\"negociaveis\":" + IntToStr(negociaveis) + ",";
+   diag_ret += "\"arquivo\":\"" + arquivo + "\"}";
+   EnviarArquivo(diag_ret + "\n");
+}
 
 //+------------------------------------------------------------------+
 //| Interpreta uma linha de comando vinda do Python                  |
 //+------------------------------------------------------------------+
-void ProcessarComando(string linha)
-  {
-   StringTrimLeft(linha);
-   StringTrimRight(linha);
-   if(linha == "")
-      return;
-
-   g_comandos++;
-
-   string partes[];
-   const int n = StringSplit(linha, '|', partes);
-
-   string acao = partes[0];
-   StringToUpper(acao);
-
-   if(acao == "ZERAR")
-     {
-      ZerarTudo();
-      return;
-     }
-
-   if(acao == "GIRO_ZERAR")
-     {
-      ZerarGiro();
-      return;
-     }
-
-   if(acao == "GIRO_COMPRA" || acao == "GIRO_VENDA")
-     {
-      const double lote_giro = (n > 1 && StringLen(partes[1]) > 0) ? StringToDouble(partes[1]) : InpLotePadrao;
-      const double preco_giro = (n > 2) ? StringToDouble(partes[2]) : 0.0;
-      const double gain_giro = (n > 3) ? StringToDouble(partes[3]) : 0.0;
-      const double stop_giro = (n > 4) ? StringToDouble(partes[4]) : 0.0;
-      if(lote_giro <= 0.0 || preco_giro <= 0.0)
-        {
-         PrintFormat("[ponte] GIRO invalido em: %s", linha);
-         return;
-        }
-      AbrirGiro(acao == "GIRO_COMPRA", lote_giro, preco_giro, gain_giro, stop_giro);
-      return;
-     }
-
-   if(acao == "DIAG")
-     {
-      DiagSimbolos(n > 1 ? partes[1] : "");
-      return;
-     }
-
-   if(acao == "MW")
-     {
-      LimparMarketWatch(n > 1 ? partes[1] : "");
-      return;
-     }
-
-   if(acao != "COMPRA" && acao != "VENDA")
-     {
-      PrintFormat("[ponte] comando desconhecido: %s", linha);
-      return;
-     }
-
-   const double lote = (n > 1 && StringLen(partes[1]) > 0) ? StringToDouble(partes[1]) : InpLotePadrao;
-   const double stop = (n > 2) ? StringToDouble(partes[2]) : 0.0;
-   const double gain = (n > 3) ? StringToDouble(partes[3]) : 0.0;
-
-   if(lote <= 0.0)
-     {
-      PrintFormat("[ponte] lote invalido em: %s", linha);
-      return;
-     }
-
-   AbrirPosicao(acao == "COMPRA", lote, stop, gain);
-  }
+// (ja definido acima em ProcessarComando)
 
 //+------------------------------------------------------------------+
-//| Le o que chegou do Python e separa por \n                        |
+//| Le o que chegou do Python e separa por \\n                        |
 //+------------------------------------------------------------------+
-void LerSocket()
-  {
-   if(g_socket == INVALID_HANDLE)
-      return;
-
-   uint disponivel = SocketIsReadable(g_socket);
-   while(disponivel > 0)
-     {
-      uchar buf[];
-      const int lidos = SocketRead(g_socket, buf, (uint)MathMin((int)disponivel, 8192), 10);
-      if(lidos <= 0)
-         break;
-
-      g_rx += CharArrayToString(buf, 0, lidos, CP_UTF8);
-
-      if(StringLen(g_rx) > 65536)        // protecao contra lixo sem \n
-        {
-         Print("[ponte] buffer de recepcao estourou, descartando");
-         g_rx = "";
-         break;
-        }
-
-      disponivel = SocketIsReadable(g_socket);
-     }
-
-   int pos = StringFind(g_rx, "\n");
-   while(pos >= 0)
-     {
-      const string linha = StringSubstr(g_rx, 0, pos);
-      g_rx = StringSubstr(g_rx, pos + 1);
-      ProcessarComando(linha);
-      pos = StringFind(g_rx, "\n");
-     }
-  }
+// (ja definido acima em LerArquivo)
 
 //+------------------------------------------------------------------+
 //| OnInit                                                           |
 //+------------------------------------------------------------------+
 int OnInit()
-  {
+{
    // Magic number unico por ativo: efetivo = base + hash do simbodo,
    // garantindo IDs diferentes mesmo com o mesmo InpMagic entre EAs.
    const ulong base = (InpMagic == 0) ? 20260101UL : InpMagic;
@@ -820,162 +695,88 @@ int OnInit()
    g_magic = base + hash;
    g_magic_giro = g_magic + 500000UL;
    g_trade.SetExpertMagicNumber(g_magic);
-   PrintFormat("[ponte] magic number efetivo para %s: %I64u (base=%I64u hash=%I64u) giro=%I64u", _Symbol, g_magic, base, hash, g_magic_giro);
    g_trade.SetDeviationInPoints(InpSlippage);
    g_trade.SetTypeFillingBySymbol(_Symbol);
    g_trade.SetMarginMode();
 
    if(InpAssinarBook)
-     {
+   {
       if(MarketBookAdd(_Symbol))
          PrintFormat("[ponte] book assinado para %s", _Symbol);
       else
-         PrintFormat("[ponte] MarketBookAdd falhou para %s (erro=%d) - rode em conta demo/real com book habilitado",
-                     _Symbol, GetLastError());
-     }
+         PrintFormat("[ponte] MarketBookAdd falhou para %s (erro=%d) - rode em conta demo/real com book habilitado", _Symbol, GetLastError());
+   }
 
    if(!EventSetMillisecondTimer(InpTimerMs))
-     {
+   {
       PrintFormat("[ponte] EventSetMillisecondTimer(%d) falhou (erro=%d)", InpTimerMs, GetLastError());
       return INIT_FAILED;
-     }
+   }
 
-   g_arquivo = InpModoArquivo;   // liga o fallback por arquivo desde o inicio
-   PrintFormat("[ponte] %s init: host=%s:%u modo_arquivo=%s trade_terminal=%d trade_ea=%d dll_terminal=%d dll_ea=%d build=%d",
-               _Symbol, InpHost, InpPort, (InpModoArquivo ? "on" : "off"),
-               (int)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED),
-               (int)MQLInfoInteger(MQL_TRADE_ALLOWED),
-               (int)TerminalInfoInteger(TERMINAL_DLLS_ALLOWED),
-               (int)MQLInfoInteger(MQL_DLLS_ALLOWED),
-               (int)TerminalInfoInteger(TERMINAL_BUILD));
+   g_arquivo = InpModoArquivo;   // modo arquivo (ativo por padrao)
+   PrintFormat("[ponte] %s init: modo_arquivo=%s timer=%dms build=%d", _Symbol, (InpModoArquivo ? "on" : "off"), InpTimerMs, (int)TerminalInfoInteger(TERMINAL_BUILD));
 
-   Conectar();   // se o Python ainda nao subiu, o OnTimer tenta de novo
+   // Nao ha mais conexao socket: o OnTimer apenas le arquivos se g_arquivo=true
    return INIT_SUCCEEDED;
-  }
+}
 
 //+------------------------------------------------------------------+
 //| OnDeinit                                                         |
 //+------------------------------------------------------------------+
 void OnDeinit(const int reason)
-  {
+{
    EventKillTimer();
 
    if(InpAssinarBook)
       MarketBookRelease(_Symbol);
 
-   if(g_socket != INVALID_HANDLE)
-     {
-      SocketClose(g_socket);
-      g_socket = INVALID_HANDLE;
-     }
-
-   PrintFormat("[ponte] encerrado (motivo=%d) - linhas enviadas=%I64d comandos recebidos=%I64d",
-               reason, g_envios, g_comandos);
-  }
+   PrintFormat("[ponte] encerrado (motivo=%d) - linhas enviadas=%I64d comandos recebidos=%I64d", reason, g_envios, g_comandos);
+}
 
 //+------------------------------------------------------------------+
 //| OnTick: preco/volume a cada tick                                 |
 //+------------------------------------------------------------------+
 void OnTick()
-  {
-   if(g_socket == INVALID_HANDLE && !g_arquivo)
-      return;
+{
+   // Modo arquivo: apenas le comandos deixados pelo Python
+   if(g_arquivo)
+      LerArquivo();
 
-   // Classifica o agressor comparando o ultimo negocio com o topo do book
-   // anterior: negociou no ask = comprador agrediu; no bid = vendedor.
-   // Alguns simbolos (ex.: USTEC/USDBRL na MetaQuotes-Demo) nao publicam
-   // SYMBOL_LAST (tick.last == 0): nesse caso usa a movimentacao do
-   // bid/ask para inferir o lado agressor.
-   int flags = FLAG_TICK;
-   MqlTick tick;
-   if(SymbolInfoTick(_Symbol, tick))
-     {
-      double lastPrice = tick.last;
-      if(lastPrice <= 0.0)
-         lastPrice = tick.bid;
-
-      if(lastPrice > 0.0 && g_ultimoAsk > 0.0 && lastPrice >= g_ultimoAsk)
-         flags |= FLAG_AGRESSAO_COMPRA;
-      else
-         if(lastPrice > 0.0 && g_ultimoBid > 0.0 && lastPrice <= g_ultimoBid)
-            flags |= FLAG_AGRESSAO_VENDA;
-
-      // Fallback para simbolos sem last negociado (USTEC/USDBRL): usa
-      // movimento do mid price para inferir o agressor.
-      if(!(flags & (FLAG_AGRESSAO_COMPRA | FLAG_AGRESSAO_VENDA)))
-        {
-         const double mid = (tick.bid + tick.ask) * 0.5;
-         if(g_ultimoMid > 0.0)
-           {
-            if(mid > g_ultimoMid)
-               flags |= FLAG_AGRESSAO_COMPRA;
-            else
-               if(mid < g_ultimoMid)
-                  flags |= FLAG_AGRESSAO_VENDA;
-           }
-        }
-
-      g_ultimoBid = tick.bid;
-      g_ultimoAsk = tick.ask;
-      const double midNow = (tick.bid + tick.ask) * 0.5;
-      g_ultimoMid = midNow;
-     }
-
-   if(!EnviarLinha(JsonSnapshot(flags)))
-     {
+   // Envia snapshot de telemetria para o arquivo (Python -> Redis via ponte_macos.py)
+   if(!EnviarArquivo(JsonSnapshot(FLAG_TICK)))
+   {
       const uint agora = GetTickCount();
       if(agora - g_ultimoAvisoMove >= 10000)
-        {
+      {
          g_ultimoAvisoMove = agora;
          PrintFormat("[ponte] falha ao enviar snapshot (erro=%d)", GetLastError());
-        }
-     }
-  }
+      }
+   }
+}
 
 //+------------------------------------------------------------------+
 //| OnBookEvent: book de ofertas                                     |
 //+------------------------------------------------------------------+
 void OnBookEvent(const string &symbol)
-  {
-   if(symbol != _Symbol)
-      return;
+{
+   if(symbol != _Symbol) return;
 
    AtualizarBook();
-
-   if(g_socket != INVALID_HANDLE || g_arquivo)
-      EnviarLinha(JsonSnapshot(FLAG_BOOK));
-  }
+   // Envia snapshot de book via arquivo (nao usa socket)
+   EnviarArquivo(JsonSnapshot(FLAG_BOOK));
+}
 
 //+------------------------------------------------------------------+
-//| OnTimer: 10ms - le comandos e mantem a conexao viva               |
+//| OnTimer: 10ms - le comandos de arquivo e mantem estado           |
 //+------------------------------------------------------------------+
 void OnTimer()
-  {
-   // Canal de comandos por arquivo: independe do socket.
+{
+   // Canal de comandos por arquivo: independe de socket.
    if(g_arquivo)
       LerArquivo();
 
-   if(g_socket == INVALID_HANDLE || !SocketIsConnected(g_socket))
-     {
-      if(g_socket != INVALID_HANDLE)
-        {
-         Print("[ponte] conexao perdida");
-         SocketClose(g_socket);
-         g_socket = INVALID_HANDLE;
-         g_rx = "";
-        }
-
-      g_arquivo = InpModoArquivo;   // mantem a telemetria fluindo pelo arquivo
-
-      const uint agora = GetTickCount();
-      if(agora - g_ultimaTentativa >= InpReconnectMs)
-        {
-         g_ultimaTentativa = agora;
-         Conectar();
-        }
-      return;
-     }
-
-   LerSocket();
-  }
+   // Em modo arquivo, nao ha conexao socket para verificar/manter
+   // O Python (ponte_macos.py) responsabil-se pela comunicacao Redis
+}
+#pragma optimize("arch",port)
 //+------------------------------------------------------------------+

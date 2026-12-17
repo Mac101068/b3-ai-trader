@@ -64,6 +64,11 @@ class ConfiguracaoRisco(BaseModel):
         ge=0,
         description="Fecha a operação quando o ganho em USD atingir este valor (0 desliga)",
     )
+    conta_demo: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="Número da conta demo MT5 autorizada",
+    )
     parametros_ativos: dict[str, ParametrosAtivo] = Field(
         default_factory=dict,
         description="Stop, alvo e cooldown por ativo; sobrescreve os percentuais globais",
@@ -112,6 +117,20 @@ class ControleAtivo(BaseModel):
 
     ativo: str = Field(min_length=1)
     acao: Literal["play", "pause", "zerar"]
+
+    @field_validator("ativo", mode="before")
+    @classmethod
+    def normalizar_ativo(cls, valor: object) -> object:
+        if not isinstance(valor, str):
+            return valor
+        return normalizar_simbolo(valor)
+
+
+class ConfiguracaoRenkoAtivo(BaseModel):
+    """Tamanho individual do bloco Renko por ativo (em unidade de preco)."""
+
+    ativo: str = Field(min_length=1)
+    brick_size: float = Field(gt=0, description="Tamanho do bloco Renko em preco do ativo")
 
     @field_validator("ativo", mode="before")
     @classmethod

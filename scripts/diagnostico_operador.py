@@ -13,10 +13,12 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 
 import redis.asyncio as aioredis
+from dotenv import load_dotenv
 
 
 async def main() -> None:
-    r = aioredis.from_url("redis://127.0.0.1:6379/0", decode_responses=True)
+    load_dotenv()
+    r = aioredis.from_url(os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0"), decode_responses=True)
 
     # Config de risco
     config_bruto = await r.get("b3:config:risco") or "{}"

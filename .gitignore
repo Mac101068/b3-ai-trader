@@ -11,7 +11,9 @@ __pycache__/
 
 # Dados gerados e logs
 dados/caminhos/
+dados/caminhos_b3/
 logs/
+tools/
 *.log
 
 # Docker
@@ -20,4 +22,6 @@ volumes/
 # IDE / SO
 .DS_Store
 .vscode/
-.idea/b3-ai-trader.zip
+.idea/
+b3-ai-trader.zip
+b3-ai-trader-kaggle.zip
