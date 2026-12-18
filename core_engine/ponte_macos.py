@@ -926,13 +926,18 @@ class PonteMacOS:
         preco_atual = float(janela[-1].get("last") or 0.0)
         ctx = self.contexto_estrutural(ativo, preco_atual)
         spread_bps = float(dados.get("spread_bps") or 0.0)
-        confirmacao = self._confirmacao_preco(janela, lado)
+        # Score deve medir o lado que sera executado (EXECUTOR_INVERTER_ATIVOS).
+        lado_efetivo = (
+            ("VENDA" if lado == "COMPRA" else "COMPRA")
+            if ativo in ATIVOS_INVERTER_EXEC else lado
+        )
+        confirmacao = self._confirmacao_preco(janela, lado_efetivo)
         corr_b3 = self.correlacao_inversa_b3(ativo, lado)
         if corr_b3.get("bloquear"):
             return None
 
         score, score_det = self._calcular_score_sinal(
-            lado=lado,
+            lado=lado_efetivo,
             vol_ratio=vol_ratio,
             imbalance_medio=imbalance_medio,
             liquida=liquida,

@@ -647,7 +647,9 @@
             const it = itens[i];
             const cor = it.color || "#a3e635";
             const temTickets = Array.isArray(it.tickets) && it.tickets.length > 0;
-            const podeFechar = temTickets && (it.tipo === "ENTRADA" || it.tipo === "SL" || it.tipo === "TP");
+            const ehSimulada = Boolean(it.simulada);
+            const podeFechar = (temTickets && (it.tipo === "ENTRADA" || it.tipo === "SL" || it.tipo === "TP"))
+                || (ehSimulada && it.tipo === "ENTRADA");
             const chaveItem = it.chave || `${it.tipo || ""}-${(it.tickets || []).join(",")}`;
             const armadoFechar = podeFechar && state.confirmarFecharKey === chaveItem;
             const txtArmado = it.tipo === "ENTRADA" ? "FECHAR?" : "REMOVER?";
@@ -732,10 +734,11 @@
             ctx2d.globalAlpha = 1;
 
             colocados.push({ x, y: yClamped, w, h });
-            if (temTickets) {
+            if (temTickets || podeFechar) {
                 state.caixasEtiquetas.push({
                     x, y: topY, w, h, lineY: it.y,
                     closeBox,
+                    podeArrastar: temTickets,
                     chave: chaveItem,
                     item: it,
                 });
@@ -1195,6 +1198,7 @@
         // 2) Clique dentro da etiqueta da ordem
         for (let i = state.caixasEtiquetas.length - 1; i >= 0; i--) {
             const c = state.caixasEtiquetas[i];
+            if (!c.podeArrastar) continue;
             if (mx >= c.x && mx <= c.x + c.w && my >= c.y && my <= c.y + c.h) {
                 return { tipoHit: "DRAG", caixa: c };
             }
@@ -1204,6 +1208,7 @@
         let melhorDist = 7;
         for (let i = 0; i < state.caixasEtiquetas.length; i++) {
             const c = state.caixasEtiquetas[i];
+            if (!c.podeArrastar) continue;
             const d = Math.abs(my - c.lineY);
             if (d <= melhorDist) {
                 melhorDist = d;

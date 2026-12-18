@@ -133,6 +133,16 @@ def main() -> int:
     url_b3 = url_redis().rsplit("/", 1)[0] + "/1"
     exportar_estado_redis(tmp, url_b3, "estado_redis_b3.json")
 
+    def _classificar_origem_deal(magic: int, comment: str) -> str:
+        c = (comment or "").lower()
+        if magic >= 20700000 or "giro" in c:
+            return "GIRO"
+        if 20200000 <= magic < 20700000 or "ponte" in c or "tele" in c or "b3" in c:
+            return "TELEMETRIA"
+        if magic == 0:
+            return "MANUAL"
+        return f"OUTRO({magic})"
+
     # exporta deals reais recentes do MT5 Forex e MT5 B3 (somente leitura, blindado por conta DEMO)
     def _exportar_deals(
         nome_arq: str,
@@ -140,6 +150,8 @@ def main() -> int:
         conta_esperada: int | None = None,
         moeda_padrao: str = "USD",
         exportar_ticks_simbolos: list[str] | None = None,
+        prefixo_ticks: str = "ticks_b3",
+        janela_ticks_brt: tuple[tuple[int, int], tuple[int, int]] = ((8, 55), (18, 0)),
     ) -> None:
         usou_backup = False
         try:
@@ -180,24 +192,46 @@ def main() -> int:
                 fim = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None) + _dt.timedelta(days=1)
                 ini = fim - _dt.timedelta(days=14)
                 deals = mt5.history_deals_get(ini, fim) or []
-                lista_deals = [
-                    {
-                        "ticket": int(d.ticket),
-                        "time": int(d.time),
-                        "symbol": str(d.symbol),
-                        "type": int(d.type),
-                        "entry": int(d.entry),
-                        "volume": float(d.volume),
-                        "price": float(d.price),
-                        "profit": float(d.profit),
-                        "commission": float(d.commission),
-                        "swap": float(d.swap),
-                        "magic": int(d.magic),
-                        "comment": str(getattr(d, "comment", "") or ""),
-                    }
-                    for d in deals
-                    if d.symbol
-                ]
+                abertura_por_pos: dict[int, tuple[int, str]] = {}
+                for d in deals:
+                    if not d.symbol:
+                        continue
+                    pos_id = int(getattr(d, "position_id", 0) or 0)
+                    if int(d.entry) == 0 and pos_id > 0:
+                        abertura_por_pos[pos_id] = (int(d.magic), str(getattr(d, "comment", "") or ""))
+
+                lista_deals = []
+                for d in deals:
+                    if not d.symbol:
+                        continue
+                    pos_id = int(getattr(d, "position_id", 0) or 0)
+                    magic_ef = int(d.magic)
+                    comm_ef = str(getattr(d, "comment", "") or "")
+                    if pos_id in abertura_por_pos:
+                        m_in, c_in = abertura_por_pos[pos_id]
+                        if magic_ef == 0 and m_in != 0:
+                            magic_ef = m_in
+                        if not comm_ef and c_in:
+                            comm_ef = c_in
+                    lista_deals.append(
+                        {
+                            "ticket": int(d.ticket),
+                            "position_id": pos_id,
+                            "time": int(d.time),
+                            "symbol": str(d.symbol),
+                            "type": int(d.type),
+                            "entry": int(d.entry),
+                            "volume": float(d.volume),
+                            "price": float(d.price),
+                            "profit": float(d.profit),
+                            "commission": float(d.commission),
+                            "swap": float(d.swap),
+                            "magic": int(d.magic),
+                            "magic_efetivo": magic_ef,
+                            "comment": str(getattr(d, "comment", "") or ""),
+                            "origem": _classificar_origem_deal(magic_ef, comm_ef),
+                        }
+                    )
                 (tmp / nome_arq).write_text(
                     json.dumps(
                         {
@@ -214,12 +248,13 @@ def main() -> int:
                 )
                 print(f"{len(lista_deals)} deals MT5 (conta {login_atual}, offset {offset_srv_s}s) exportados -> {nome_arq}")
 
-                # Exporta ticks reais do pregao de hoje para simulacao de protecao de cauda no Kaggle
+                # Exporta ticks reais do pregao de hoje para simulacao de Giro/cauda no Kaggle v3
                 if exportar_ticks_simbolos:
                     tz_brt = ZoneInfo("America/Sao_Paulo")
                     agora_brt = _dt.datetime.now(tz_brt)
-                    ini_dia_brt = agora_brt.replace(hour=8, minute=55, second=0, microsecond=0)
-                    fim_dia_brt = agora_brt.replace(hour=18, minute=0, second=0, microsecond=0)
+                    (h_i, m_i), (h_f, m_f) = janela_ticks_brt
+                    ini_dia_brt = agora_brt.replace(hour=h_i, minute=m_i, second=0, microsecond=0)
+                    fim_dia_brt = agora_brt.replace(hour=h_f, minute=m_f, second=59, microsecond=0)
                     ini_srv_dt = _dt.datetime.fromtimestamp(
                         ini_dia_brt.astimezone(_dt.timezone.utc).timestamp() + offset_srv_s,
                         _dt.timezone.utc,
@@ -234,13 +269,17 @@ def main() -> int:
                         if ticks is None or len(ticks) == 0:
                             print(f"aviso: sem ticks de {sym} no intervalo de hoje")
                             continue
-                        arq_ticks = tmp / f"ticks_b3_{sym}.csv"
+                        arq_ticks = tmp / f"{prefixo_ticks}_{sym}.csv"
                         n_gravados = 0
                         ult_key = None
+                        # Limita densidade em ativos hiper-frequentes (ex. BTCUSD/USTEC >400k ticks) preservando mudancas >= meio tick ou >=1s
+                        passo_amostra = 1 if len(ticks) <= 350_000 else max(1, len(ticks) // 300_000)
                         with arq_ticks.open("w", newline="", encoding="utf-8") as fh:
                             w = csv.writer(fh)
                             w.writerow(["t_brt_s", "bid", "ask", "last"])
-                            for tk in ticks:
+                            for idx_tk, tk in enumerate(ticks):
+                                if passo_amostra > 1 and (idx_tk % passo_amostra != 0) and idx_tk != len(ticks) - 1:
+                                    continue
                                 bid = float(tk["bid"])
                                 ask = float(tk["ask"])
                                 last = float(tk["last"])
@@ -271,6 +310,9 @@ def main() -> int:
         r"C:\Program Files\Tickmill MT5 Terminal\terminal64.exe",
         conta_esperada=25408677,
         moeda_padrao="USD",
+        exportar_ticks_simbolos=["USTEC", "XAUUSD", "AUDUSD", "GBPUSD", "BTCUSD"],
+        prefixo_ticks="ticks_fx",
+        janela_ticks_brt=((0, 0), (23, 59)),
     )
     _exportar_deals(
         "mt5_deals_b3.json",
@@ -278,6 +320,8 @@ def main() -> int:
         conta_esperada=50534540,
         moeda_padrao="BRL",
         exportar_ticks_simbolos=["WDOF27", "WING27"],
+        prefixo_ticks="ticks_b3",
+        janela_ticks_brt=((8, 55), (18, 0)),
     )
 
     # cria zip temporario e substitui atomicamente no final

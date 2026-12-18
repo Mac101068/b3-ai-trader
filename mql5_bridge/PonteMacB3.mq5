@@ -71,6 +71,11 @@ long     g_comandos         = 0;
 bool     g_arquivo          = false;   // transportando por arquivo (fallback do socket)
 uint     g_ultimoAvisoMove   = 0;      // throttle dos avisos de arquivo no log
 uint     g_ultimoAvisoSocket = 0;      // throttle dos avisos de socket no log
+bool     g_possuiLock        = false;  // trava de instancia unica por simbolo no terminal
+long     g_meuTokenId        = 0;      // identificador unico deste grafico para o lock
+string   g_lockNome          = "";     // GlobalVariable temporaria de posse por simbolo
+string   g_hbNome            = "";     // GlobalVariable temporaria de heartbeat por simbolo
+uint     g_ultimoHbMs        = 0;      // controle de atualizacao do heartbeat no OnTimer
 
 //+------------------------------------------------------------------+
 //| Formatacao de preco com os digitos do ativo                      |
@@ -189,23 +194,132 @@ bool EnviarArquivo(const string texto)
   }
 
 //+------------------------------------------------------------------+
+//| Trava de instancia unica por simbolo (evita ordens duplicadas    |
+//| caso o EA seja anexado em 2 graficos do mesmo ativo)             |
+//+------------------------------------------------------------------+
+long TokenGraficoId(const long cid)
+  {
+   const long v = (cid >= 0) ? cid : -cid;
+   return (long)(v % 1000000007) + 1;
+  }
+
+bool GraficoDonoExiste(const long donoId)
+  {
+   const long meuCid = ChartID();
+   long cid = ChartFirst();
+   while(cid >= 0)
+     {
+      if(cid != meuCid && ChartSymbol(cid) == _Symbol && TokenGraficoId(cid) == donoId)
+         return true;
+      cid = ChartNext(cid);
+     }
+   return false;
+  }
+
+bool AdquirirLockSimbolo()
+  {
+   g_meuTokenId = TokenGraficoId(ChartID());
+   g_lockNome   = "PMB3_LOCK_" + SimboloArquivo();
+   g_hbNome     = "PMB3_HB_"   + SimboloArquivo();
+
+   if(!GlobalVariableCheck(g_lockNome))
+      GlobalVariableTemp(g_lockNome);
+   if(!GlobalVariableCheck(g_hbNome))
+      GlobalVariableTemp(g_hbNome);
+
+   const double meuVal = (double)g_meuTokenId;
+   const uint   agora  = GetTickCount();
+
+   for(int tentativa = 0; tentativa < 2; tentativa++)
+     {
+      const double atual = GlobalVariableGet(g_lockNome);
+      if(MathAbs(atual - meuVal) < 0.5)
+        {
+         GlobalVariableSet(g_hbNome, (double)agora);
+         g_ultimoHbMs = agora;
+         g_possuiLock = true;
+         return true;
+        }
+
+      if(atual <= 0.5)
+        {
+         if(GlobalVariableSetOnCondition(g_lockNome, meuVal, atual))
+           {
+            GlobalVariableSet(g_hbNome, (double)agora);
+            g_ultimoHbMs = agora;
+            g_possuiLock = true;
+            return true;
+           }
+         continue;
+        }
+
+      const long donoId    = (long)MathRound(atual);
+      const uint hb        = (uint)MathRound(GlobalVariableGet(g_hbNome));
+      const bool hbRecente = (hb == 0U) || ((agora - hb) < 8000U);
+      if(GraficoDonoExiste(donoId) && hbRecente)
+        {
+         g_possuiLock = false;
+         return false;
+        }
+
+      // Lock orfao (grafico anterior fechado ou EA antigo parado > 8s): assume atomicamente.
+      if(GlobalVariableSetOnCondition(g_lockNome, meuVal, atual))
+        {
+         GlobalVariableSet(g_hbNome, (double)agora);
+         g_ultimoHbMs = agora;
+         g_possuiLock = true;
+         PrintFormat("[ponte] lock orfao de %s assumido por este grafico (chart=%I64d token=%I64d)",
+                     _Symbol, ChartID(), g_meuTokenId);
+         return true;
+        }
+     }
+
+   g_possuiLock = false;
+   return false;
+  }
+
+void LiberarLockSimbolo()
+  {
+   if(!g_possuiLock)
+      return;
+   if(StringLen(g_lockNome) > 0 && GlobalVariableCheck(g_lockNome))
+      GlobalVariableSetOnCondition(g_lockNome, 0.0, (double)g_meuTokenId);
+   if(StringLen(g_hbNome) > 0 && GlobalVariableCheck(g_hbNome))
+      GlobalVariableSet(g_hbNome, 0.0);
+   g_possuiLock = false;
+  }
+
+//+------------------------------------------------------------------+
 //| Le comandos deixados pelo Python em ponte_cmd_<ativo>.txt       |
 //+------------------------------------------------------------------+
 void LerArquivo()
   {
-   const string nome = "ponte_cmd_" + SimboloArquivo() + ".txt";
+   if(!g_possuiLock)
+      return;
+
+   const string syms = SimboloArquivo();
+   const string nome = "ponte_cmd_" + syms + ".txt";
    if(!FileIsExist(nome))
       return;
 
-   const int h = FileOpen(nome, FILE_READ|FILE_TXT|FILE_ANSI|FILE_SHARE_READ|FILE_SHARE_WRITE);
-   if(h == INVALID_HANDLE)
+   // Reivindicacao atomica via FileMove: mesmo em transicao, apenas 1 instancia consome o arquivo.
+   const string nomeProc = "ponte_cmd_" + syms + ".proc_" + IntegerToString(g_meuTokenId) + ".txt";
+   ResetLastError();
+   if(!FileMove(nome, 0, nomeProc, FILE_REWRITE))
       return;
+
+   const int h = FileOpen(nomeProc, FILE_READ|FILE_TXT|FILE_ANSI);
+   if(h == INVALID_HANDLE)
+     {
+      FileDelete(nomeProc);
+      return;
+     }
 
    string conteudo = "";
    while(!FileIsEnding(h))
       conteudo += FileReadString(h) + "\n";
    FileClose(h);
-   FileDelete(nome);
+   FileDelete(nomeProc);
 
    int pos = StringFind(conteudo, "\n");
    while(pos >= 0)
@@ -1033,6 +1147,13 @@ void LerSocket()
 //+------------------------------------------------------------------+
 int OnInit()
   {
+   if(!AdquirirLockSimbolo())
+     {
+      PrintFormat("[ponte] DUPLICATA BLOQUEADA em %s (chart=%I64d): ja existe outra instancia ativa de PonteMacB3 neste ativo. Removendo duplicata.",
+                  _Symbol, ChartID());
+      return INIT_FAILED;
+     }
+
    // Magic number unico por ativo: efetivo = base + hash do simbodo,
    // garantindo IDs diferentes mesmo com o mesmo InpMagic entre EAs.
    const ulong base = (InpMagic == 0) ? 20260101UL : InpMagic;
@@ -1059,6 +1180,9 @@ int OnInit()
    if(!EventSetMillisecondTimer(InpTimerMs))
      {
       PrintFormat("[ponte] EventSetMillisecondTimer(%d) falhou (erro=%d)", InpTimerMs, GetLastError());
+      if(InpAssinarBook)
+         MarketBookRelease(_Symbol);
+      LiberarLockSimbolo();
       return INIT_FAILED;
      }
 
@@ -1082,8 +1206,12 @@ void OnDeinit(const int reason)
   {
    EventKillTimer();
 
-   if(InpAssinarBook)
-      MarketBookRelease(_Symbol);
+   if(g_possuiLock)
+     {
+      if(InpAssinarBook)
+         MarketBookRelease(_Symbol);
+      LiberarLockSimbolo();
+     }
 
    if(g_socket != INVALID_HANDLE)
      {
@@ -1091,8 +1219,8 @@ void OnDeinit(const int reason)
       g_socket = INVALID_HANDLE;
      }
 
-   PrintFormat("[ponte] encerrado (motivo=%d) - linhas enviadas=%I64d comandos recebidos=%I64d",
-               reason, g_envios, g_comandos);
+   PrintFormat("[ponte] encerrado %s (chart=%I64d motivo=%d) - linhas enviadas=%I64d comandos recebidos=%I64d",
+               _Symbol, ChartID(), reason, g_envios, g_comandos);
   }
 
 //+------------------------------------------------------------------+
@@ -1100,6 +1228,8 @@ void OnDeinit(const int reason)
 //+------------------------------------------------------------------+
 void OnTick()
   {
+   if(!g_possuiLock)
+      return;
    if(g_socket == INVALID_HANDLE && !g_arquivo)
       return;
 
@@ -1162,7 +1292,7 @@ void OnTick()
 //+------------------------------------------------------------------+
 void OnBookEvent(const string &symbol)
   {
-   if(symbol != _Symbol)
+   if(!g_possuiLock || symbol != _Symbol)
       return;
 
    AtualizarBook();
@@ -1176,6 +1306,17 @@ void OnBookEvent(const string &symbol)
 //+------------------------------------------------------------------+
 void OnTimer()
   {
+   if(!g_possuiLock)
+      return;
+
+   const uint agoraHb = GetTickCount();
+   if(agoraHb - g_ultimoHbMs >= 500U)
+     {
+      g_ultimoHbMs = agoraHb;
+      if(StringLen(g_hbNome) > 0)
+         GlobalVariableSet(g_hbNome, (double)agoraHb);
+     }
+
    // Canal de comandos por arquivo: independe do socket.
    if(g_arquivo)
       LerArquivo();

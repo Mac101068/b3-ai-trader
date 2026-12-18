@@ -1920,13 +1920,19 @@ class ExecutorSimulado:
 
             sinal = 1.0 if posicao.lado == "COMPRA" else -1.0
 
-            return (preco - posicao.preco_entrada) * sinal * 0.20 * lote
+            # B3 WIN: PnL USD = delta_preco * lote * fator_conversao
+            # Fator conversao: 1 punto WIN = 0.01 unidades de contrato por lote
+            fator_conversao = 0.01
+            return (preco - posicao.preco_entrada) * sinal * fator_conversao * lote
 
         if ativo.startswith(("WDO", "DOL")):
 
             sinal = 1.0 if posicao.lado == "COMPRA" else -1.0
 
-            return (preco - posicao.preco_entrada) * sinal * 10.0 * lote
+            # B3 WDO: tick size = 0.5, entao 1 ponto = 2 ticks
+            # PnL USD = delta_preco * lote * (1/tick_size) = delta_preco * lote * 2
+            fator_conversao = 2.0
+            return (preco - posicao.preco_entrada) * sinal * fator_conversao * lote
 
         unidades = CONTRATO_UNIDADES.get(ativo, 1.0)
 
@@ -2167,6 +2173,35 @@ class ExecutorSimulado:
                 logger.info("zerar operador: ZERAR enviado ao MT5 para %s", ativo)
 
         logger.warning("ZERAR manual ativo=%s posicao_aberta=%s", ativo, posicao is not None)
+
+    async def _fechar_telemetria(self, ativo: str) -> Dict[str, Any]:
+        """Encerra somente a posicao de Telemetria do ativo (sem tocar nas pernas do Giro Hedge)."""
+        ativo = (ativo or "").strip().upper()
+        if not ativo:
+            return {"ok": False, "erro": "Ativo invalido"}
+
+        posicao = self.abertas.get(ativo)
+        fechou_sim = False
+        if posicao is not None:
+            preco = posicao.preco_ultimo or posicao.preco_entrada
+            pnl = posicao.pnl_bps(preco)
+            resultado = "ACERTO" if pnl > 0 else ("ERRO" if pnl < 0 else "EXPIRADO")
+            await self._fechar(posicao, resultado, preco, "zerar_operador")
+            self._em_absorcao.add(ativo)
+            self.ultima_entrada[ativo] = asyncio.get_running_loop().time()
+            fechou_sim = True
+
+        enviou_mt5 = False
+        if ENVIAR_MT5:
+            enviou_mt5 = _enviar_zerar_mt5(ativo)
+            if enviou_mt5:
+                logger.info("fechar telemetria: ZERAR enviado ao MT5 para %s (somente magic telemetria)", ativo)
+
+        if not fechou_sim and not enviou_mt5:
+            return {"ok": False, "erro": f"Nenhuma posicao de Telemetria aberta em {ativo}"}
+
+        logger.warning("FECHAR_TELEMETRIA manual ativo=%s sim=%s mt5=%s", ativo, fechou_sim, enviou_mt5)
+        return {"ok": True, "ativo": ativo, "fechou_sim": fechou_sim, "enviou_mt5": enviou_mt5}
 
 
 
@@ -3358,11 +3393,19 @@ class ExecutorSimulado:
 
             tipo_esperado = 0 if lado == "COMPRA" else 1
 
-            pernas = [
+            pernas_giro = [
                 p for p in posicoes
                 if int(p.type) == tipo_esperado
                 and ("GIRO" in str(getattr(p, "comment", "") or "").upper() or int(getattr(p, "magic", 0)) >= 20500000)
             ]
+            pernas_manuais = [
+                p for p in posicoes
+                if int(p.type) == tipo_esperado
+                and int(getattr(p, "magic", 0)) == 0
+                and "GIRO" not in str(getattr(p, "comment", "") or "").upper()
+                and "PONTEMACB3" not in str(getattr(p, "comment", "") or "").upper()
+            ]
+            pernas = pernas_giro + pernas_manuais if pernas_giro else []
 
             if len(pernas) < 2:
 
@@ -3633,7 +3676,7 @@ class ExecutorSimulado:
 
         if (
 
-            motivo != "zerar_operador"
+            motivo not in {"zerar_operador", "mt5_fechada"}
 
             and ENVIAR_MT5
 
@@ -4310,8 +4353,19 @@ class ExecutorSimulado:
                     mt5.TRADE_RETCODE_DONE,
                     mt5.TRADE_RETCODE_DONE_PARTIAL,
                 ):
+                    mg_p = int(getattr(p, "magic", 0) or 0)
+                    cm_p = str(getattr(p, "comment", "") or "").upper()
+                    eh_giro_p = (mg_p >= 20500000) or ("GIRO" in cm_p)
+                    eh_tele_p = (not eh_giro_p) and (mg_p > 0 or "PONTEMACB3" in cm_p)
                     logger.info("MT5 posicao #%d %s fechada pelo grafico @ %.5f", int(p.ticket), sym_up, preco)
-                    return {"ok": True, "ticket": int(p.ticket), "ativo": sym_up, "preco": preco}
+                    return {
+                        "ok": True,
+                        "ticket": int(p.ticket),
+                        "ativo": sym_up,
+                        "preco": preco,
+                        "eh_giro": eh_giro_p,
+                        "eh_telemetria": eh_tele_p,
+                    }
                 msg = getattr(res, "comment", None) if res is not None else str(mt5.last_error())
                 ret = int(getattr(res, "retcode", -1)) if res is not None else -1
                 ultimo_erro = f"{msg} (retcode={ret})"
@@ -4379,15 +4433,19 @@ class ExecutorSimulado:
 
                         and conta_ok
 
-                        and (ultimo_sync_giro == 0.0 or (agora - ultimo_sync_giro) >= 10.0)
+                        and (ultimo_sync_giro == 0.0 or (agora - ultimo_sync_giro) >= 2.0)
 
                     ):
 
                         ultimo_sync_giro = agora
 
-                        reconciliados = self.giro.reconciliar_mt5(dados.get("posicoes") or [])
+                        pos_mt5_lista = dados.get("posicoes") or []
 
-                        pendentes_tp = self.giro.alvos_pm_desalinhados(dados.get("posicoes") or [])
+                        reconciliados = self.giro.reconciliar_mt5(pos_mt5_lista)
+
+                        pendentes_tp = self.giro.alvos_pm_desalinhados(
+                            pos_mt5_lista, tickets_ignorados=self._tickets_sltp_manual
+                        )
 
                         if reconciliados:
 
@@ -4404,6 +4462,31 @@ class ExecutorSimulado:
                                 )
 
                             await self._salvar_giro()
+
+                    # Reconcilia posicoes de Telemetria encerradas diretamente no MT5 (limpa linhas/parciais da tela)
+                    if ENVIAR_MT5 and conta_ok and self.abertas:
+                        pos_mt5_tele = {
+                            (
+                                str(p.get("simbolo") or p.get("ativo") or "").strip().upper(),
+                                str(p.get("lado") or "").strip().upper(),
+                            )
+                            for p in (dados.get("posicoes") or [])
+                            if str(p.get("origem") or "").strip().upper() == "TELEMETRIA"
+                        }
+                        for sym_ab, pos_ab in list(self.abertas.items()):
+                            if sym_ab in ATIVOS_SEM_MT5:
+                                continue
+                            if (agora - pos_ab.aberto_monotonic) < 8.0:
+                                continue
+                            if (sym_ab, pos_ab.lado) not in pos_mt5_tele:
+                                px_f = pos_ab.preco_ultimo or pos_ab.preco_entrada
+                                pnl_f = pos_ab.pnl_bps(px_f)
+                                res_f = "ACERTO" if pnl_f > 0 else ("ERRO" if pnl_f < 0 else "EXPIRADO")
+                                logger.info(
+                                    "RECONCILIACAO TELEMETRIA MT5: %s %s ja encerrada no MT5; limpando estado interno",
+                                    sym_ab, pos_ab.lado,
+                                )
+                                await self._fechar(pos_ab, res_f, px_f, "mt5_fechada")
 
                     # Limpa da trava manual tickets que ja foram encerrados no MT5
                     if self._tickets_sltp_manual:
@@ -4531,11 +4614,31 @@ class ExecutorSimulado:
                 res_fech = await asyncio.to_thread(self._fechar_ticket_mt5_sync, ticket_alvo)
                 if res_fech.get("ok"):
                     self._tickets_sltp_manual.discard(ticket_alvo)
+                    # Se o ticket fechado pertencia a Telemetria (nao Giro nem Manual), limpa tambem o espelho interno
+                    sym_fech = str(res_fech.get("ativo") or "").strip().upper()
+                    if sym_fech and bool(res_fech.get("eh_telemetria")) and sym_fech in self.abertas:
+                        pos_tel = self.abertas.get(sym_fech)
+                        if pos_tel is not None:
+                            px_tel = pos_tel.preco_ultimo or pos_tel.preco_entrada
+                            pnl_tel = pos_tel.pnl_bps(px_tel)
+                            res_tel = "ACERTO" if pnl_tel > 0 else ("ERRO" if pnl_tel < 0 else "EXPIRADO")
+                            await self._fechar(pos_tel, res_tel, px_tel, "zerar_operador")
                     dados_now = await asyncio.to_thread(self._ler_mt5)
                     if dados_now is not None:
                         await self.redis.set(CHAVE_MT5_POSICOES, json.dumps(dados_now))
                 if req_id:
                     await self.redis.set(f"b3:cmd:resp:{req_id}", json.dumps(res_fech), ex=20)
+
+            elif acao == "FECHAR_TELEMETRIA":
+
+                req_id = str(payload.get("req_id") or "")
+                res_tel = await self._fechar_telemetria(ativo)
+                if res_tel.get("ok"):
+                    dados_now = await asyncio.to_thread(self._ler_mt5)
+                    if dados_now is not None:
+                        await self.redis.set(CHAVE_MT5_POSICOES, json.dumps(dados_now))
+                if req_id:
+                    await self.redis.set(f"b3:cmd:resp:{req_id}", json.dumps(res_tel), ex=20)
 
 
 

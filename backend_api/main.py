@@ -884,7 +884,7 @@ async def obter_configuracao_ativos() -> dict:
         d_cam = caminhos_stats.get(sym) or {}
 
         preco = float(tele.get("last") or g_at.get("preco") or 0.0)
-        point = float(tele.get("point") or h_at.get("tick") or (5.0 if sym.startswith("WIN") else (0.5 if sym.startswith("WDO") else (0.01 if sym == "XAUUSD" else (0.001 if sym.endswith("JPY") else 0.00001)))))
+        point = float(tele.get("point") or h_at.get("tick") or (5.0 if sym.startswith("WIN") else (0.5 if sym.startswith("WDO") else (0.01 if sym in ("XAUUSD", "BTCUSD", "USTEC", "US500", "HK50") else (0.001 if sym.endswith("JPY") else 0.00001)))))
         bid = float(tele.get("bid") or 0.0)
         ask = float(tele.get("ask") or 0.0)
         spread_bps = round((ask - bid) / preco * 10000.0, 2) if (preco > 0 and ask >= bid and bid > 0) else None
@@ -900,6 +900,8 @@ async def obter_configuracao_ativos() -> dict:
             or (env.get("EXECUTOR_GIRO_HEDGE_BRICK_JPY") if sym.endswith("JPY") else None)
         )
         brick_op = renko_robo.get(sym) or float(h_at.get("brick") or 0.0) or (float(brick_env_str) if brick_env_str else 0.0)
+        gain_env_str = env.get(f"EXECUTOR_GIRO_HEDGE_GAIN_{sym}")
+        gain_op = (float(gain_env_str) if gain_env_str else 0.0) or float(h_at.get("gain") or 0.0) or brick_op
         brick_pts = round(brick_op / point, 1) if (brick_op > 0 and point > 0) else None
         brick_bps = round(brick_op / preco * 10000.0, 2) if (brick_op > 0 and preco > 0) else None
 
@@ -929,11 +931,16 @@ async def obter_configuracao_ativos() -> dict:
             else:
                 val_ponto = 100000.0
 
-        tp_estimado = round(brick_op * val_ponto * lote_giro, 2) if (brick_op > 0 and val_ponto > 0 and lote_giro > 0) else None
-        stop_emerg = float(h_at.get("stop_emerg") or (
-            float(env.get("EXECUTOR_GIRO_STOP_EMERG_WDO", "400")) if sym.startswith("WDO")
-            else stop_emerg_padrao
-        ))
+        tp_estimado = round(gain_op * val_ponto * lote_giro, 2) if (gain_op > 0 and val_ponto > 0 and lote_giro > 0) else None
+        stop_emerg_sym_str = env.get(f"EXECUTOR_GIRO_STOP_EMERG_{sym}")
+        stop_emerg = float(
+            h_at.get("stop_emerg")
+            or (float(stop_emerg_sym_str) if stop_emerg_sym_str else 0.0)
+            or (
+                float(env.get("EXECUTOR_GIRO_STOP_EMERG_WDO", "400")) if sym.startswith("WDO")
+                else stop_emerg_padrao
+            )
+        )
         giro_hab = (not giro_permitidos) or (sym in giro_permitidos)
 
         # Telemetria config
@@ -950,6 +957,10 @@ async def obter_configuracao_ativos() -> dict:
 
         max_lado_sym = int(float(env.get(f"EXECUTOR_GIRO_HEDGE_MAX_LADO_{sym}") or h_at.get("max_por_lado") or giro_max_lado))
         espaco_sym = float(env.get(f"EXECUTOR_GIRO_HEDGE_ESPACO_BRICKS_{sym}") or giro_espaco)
+        straddle_env = str(env.get(f"EXECUTOR_GIRO_HEDGE_STRADDLE_{sym}") or "").strip().lower()
+        straddle_sym = bool(h_at.get("straddle")) if "straddle" in h_at else (straddle_env in {"1", "true", "sim", "yes", "on"})
+        z0_env = str(env.get(f"EXECUTOR_GIRO_HEDGE_ZERAR_0X0_{sym}") or "").strip().lower()
+        zerar_0x0_sym = bool(h_at.get("zerar_0x0")) if "zerar_0x0" in h_at else (z0_env not in {"0", "false", "nao", "no", "off"})
 
         itens.append({
             "ativo": sym,
@@ -966,6 +977,7 @@ async def obter_configuracao_ativos() -> dict:
             },
             "giro": {
                 "brick_operacional": brick_op,
+                "gain_operacional": gain_op,
                 "brick_pts": brick_pts,
                 "brick_bps": brick_bps,
                 "lote": lote_giro,
@@ -974,6 +986,8 @@ async def obter_configuracao_ativos() -> dict:
                 "stop_emerg": stop_emerg,
                 "max_lado": max_lado_sym,
                 "espaco_bricks": espaco_sym,
+                "straddle": straddle_sym,
+                "zerar_0x0": zerar_0x0_sym,
                 "qtd_compra": int(h_at.get("qtd_compra") or 0),
                 "qtd_venda": int(h_at.get("qtd_venda") or 0),
                 "flutuante": round(float(h_at.get("flutuante_brl") or 0.0), 2),
@@ -1259,6 +1273,20 @@ async def fechar_posicao_mt5(corpo: Dict[str, Any] = Body(...)) -> dict:
     return res
 
 
+@app.post("/api/telemetria/posicao/fechar")
+async def fechar_posicao_telemetria(corpo: Dict[str, Any] = Body(...)) -> dict:
+    """Encerra somente a posicao de Telemetria do ativo (sem tocar nas pernas do Giro Hedge)."""
+    redis = get_redis()
+    sym = str(corpo.get("ativo") or "").strip().upper()
+    if not sym:
+        raise HTTPException(status_code=400, detail="Campo 'ativo' obrigatorio")
+
+    res = await _executar_comando_mt5_com_resposta(redis, {"acao": "FECHAR_TELEMETRIA", "ativo": sym})
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("erro") or "Falha ao encerrar telemetria")
+    return res
+
+
 @app.get("/api/telemetria")
 async def obter_telemetria() -> dict:
     """Ultimo payload de cada ativo + estado da IA (para debug e polling)."""
@@ -1462,6 +1490,14 @@ if os.path.isdir(_FRONTEND_DIR):
     @app.get("/forex", include_in_schema=False)
     @app.get("/b3", include_in_schema=False)
     async def painel_mercado():
-        return FileResponse(_INDEX_HTML)
+        # Sem cache: o navegador externo precisa receber sempre a versao atual do painel.
+        return FileResponse(
+            _INDEX_HTML,
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
 
     app.mount("/", StaticFiles(directory=_FRONTEND_DIR, html=True), name="frontend")

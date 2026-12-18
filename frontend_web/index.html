@@ -10,7 +10,7 @@
     <!-- fallback CDN caso o arquivo local nao exista -->
     <script>if (typeof LightweightCharts === "undefined") { document.write('<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"><\/script>'); }</script>
     <!-- Barra vertical de estudos, regua ponto-a-ponto e arraste SL/TP (Apache 2.0) -->
-    <script src="/estudos_chart.js?v=20261218b"></script>
+    <script src="/estudos_chart.js?v=20261218c"></script>
     <style>
         :root {
             --yf-bg: #121212;
@@ -59,6 +59,21 @@
         #yf-chart-card.yf-chart-fullscreen .yf-studies-toolbar {
             max-height: 100% !important;
             height: 100% !important;
+        }
+        /* Multi-grafico: paineis extras na tela principal (coluna a direita) */
+        #yf-multi-col { width: var(--multi-col-pct, 33%); }
+        .yf-multi-canvas { height: 100%; width: 100%; min-height: 0; position: relative; }
+        @media (max-width: 900px) { #yf-multi-col { width: var(--multi-col-pct, 46%); } }
+        @media (max-width: 768px) {
+            .yf-extra-painel:nth-child(n+2) { display: none; }
+        .yf-extra-painel.yf-painel-selecionado { border-color: rgba(0, 200, 5, 0.65) !important; box-shadow: 0 0 0 1px rgba(0, 200, 5, 0.35); }
+        #yf-chart.yf-painel-selecionado { outline: 1px solid rgba(0, 200, 5, 0.45); outline-offset: -1px; border-radius: 8px; }
+            body.multi-grafico-ativo #yf-multi-col { width: var(--multi-col-pct, 40%); height: auto; }
+            body.multi-grafico-ativo #view-grafico { overflow-y: auto; }
+            body.multi-grafico-ativo #yf-chart-card { flex: 0 0 auto; }
+            body.multi-grafico-ativo #yf-chart-card .yf-chart-body { flex: 0 0 auto; }
+            body.multi-grafico-ativo #view-grafico > section { flex: 0 0 auto; }
+            body.multi-grafico-ativo #yf-studies-toolbar { height: 42vh !important; max-height: 42vh !important; }
         }
         #yf-fs-resumo { display: none; }
         #yf-chart-card.yf-chart-fullscreen #yf-fs-resumo {
@@ -194,6 +209,75 @@
         @keyframes btn-spin { to { transform: rotate(360deg); } }
         .btn-ok { background: #00c805 !important; color: #000 !important; }
         .btn-erro { background: #ff3b30 !important; color: #fff !important; }
+
+        /* ===== Compactacao das paginas do menu (Telemetria, Painel, Operacoes, Eficiencia, Camadas, Ativos) ===== */
+        #page-topbar { padding: 4px 10px !important; gap: 6px !important; }
+        #page-topbar [class~="py-2.5"] { padding-top: 4px !important; padding-bottom: 4px !important; }
+        #page-topbar .w-8, #page-topbar [class~="h-8"] { width: 26px !important; height: 26px !important; }
+        #page-topbar h1 { font-size: 12px !important; line-height: 1.15 !important; }
+        #page-topbar-sub { font-size: 9.5px !important; line-height: 1.1 !important; }
+        #page-topbar [class~="px-2.5"] { padding-left: 6px !important; padding-right: 6px !important; }
+        #page-topbar [class~="py-1"] { padding-top: 2px !important; padding-bottom: 2px !important; }
+
+        #view-paginas-wrap { padding: 8px 10px !important; }
+        #view-paginas-wrap .yf-card { border-radius: 7px !important; }
+        #view-paginas-wrap [class~="p-5"],
+        #view-paginas-wrap [class~="p-4"] { padding: 7px 9px !important; }
+        #view-paginas-wrap [class~="p-3"] { padding: 4px 6px !important; }
+        #view-paginas-wrap [class~="p-2.5"] { padding: 3px 5px !important; }
+        #view-paginas-wrap [class~="p-2"] { padding: 2px 4px !important; }
+        #view-paginas-wrap [class~="px-3"] { padding-left: 6px !important; padding-right: 6px !important; }
+        #view-paginas-wrap [class~="px-2.5"] { padding-left: 5px !important; padding-right: 5px !important; }
+        #view-paginas-wrap [class~="py-1.5"] { padding-top: 2px !important; padding-bottom: 2px !important; }
+        #view-paginas-wrap [class~="py-1"] { padding-top: 1px !important; padding-bottom: 1px !important; }
+        #view-paginas-wrap [class~="py-2"] { padding-top: 3px !important; padding-bottom: 3px !important; }
+        #view-paginas-wrap [class~="py-4"] { padding-top: 8px !important; padding-bottom: 8px !important; }
+        #view-paginas-wrap [class~="py-0.5"] { padding-top: 1px !important; padding-bottom: 1px !important; }
+        #view-paginas-wrap [class~="gap-4"] { gap: 6px !important; }
+        #view-paginas-wrap [class~="gap-3"] { gap: 5px !important; }
+        #view-paginas-wrap [class~="gap-2.5"] { gap: 4px !important; }
+        #view-paginas-wrap [class~="gap-2"] { gap: 4px !important; }
+        #view-paginas-wrap [class~="gap-x-4"] { column-gap: 8px !important; }
+        #view-paginas-wrap [class~="gap-y-2"] { row-gap: 3px !important; }
+        #view-paginas-wrap [class~="space-y-1"] > * + * { margin-top: 2px !important; }
+        #view-paginas-wrap [class~="space-y-1.5"] > * + * { margin-top: 2px !important; }
+        #view-paginas-wrap [class~="space-y-2"] > * + * { margin-top: 3px !important; }
+        #view-paginas-wrap [class~="space-y-3"] > * + * { margin-top: 5px !important; }
+        #view-paginas-wrap [class~="space-y-4"] > * + * { margin-top: 6px !important; }
+        #view-paginas-wrap [class~="space-y-5"] > * + * { margin-top: 6px !important; }
+        #view-paginas-wrap [class~="space-y-6"] > * + * { margin-top: 7px !important; }
+        #view-paginas-wrap [class~="mb-1"] { margin-bottom: 1px !important; }
+        #view-paginas-wrap [class~="mb-1.5"] { margin-bottom: 2px !important; }
+        #view-paginas-wrap [class~="mb-2"] { margin-bottom: 3px !important; }
+        #view-paginas-wrap [class~="mb-2.5"] { margin-bottom: 3px !important; }
+        #view-paginas-wrap [class~="mb-3"] { margin-bottom: 4px !important; }
+        #view-paginas-wrap [class~="mb-4"] { margin-bottom: 5px !important; }
+        #view-paginas-wrap [class~="mt-0.5"] { margin-top: 0 !important; }
+        #view-paginas-wrap [class~="mt-1"] { margin-top: 1px !important; }
+        #view-paginas-wrap [class~="mt-2"] { margin-top: 3px !important; }
+        #view-paginas-wrap [class~="mt-3"] { margin-top: 4px !important; }
+        #view-paginas-wrap [class~="mt-4"] { margin-top: 5px !important; }
+        #view-paginas-wrap [class~="pt-3"] { padding-top: 4px !important; }
+        #view-paginas-wrap [class~="rounded-lg"] { border-radius: 5px !important; }
+        #view-paginas-wrap [class~="rounded-xl"] { border-radius: 6px !important; }
+        #view-paginas-wrap [class~="rounded-md"] { border-radius: 4px !important; }
+        #view-paginas-wrap [class~="text-base"] { font-size: 12px !important; line-height: 1.2 !important; }
+        #view-paginas-wrap [class~="text-sm"] { font-size: 11px !important; line-height: 1.2 !important; }
+        #view-paginas-wrap [class~="text-xs"] { font-size: 10px !important; line-height: 1.2 !important; }
+        #view-paginas-wrap [class~="text-xl"] { font-size: 13px !important; line-height: 1.15 !important; }
+        #view-paginas-wrap [class~="text-2xl"] { font-size: 15px !important; line-height: 1.15 !important; }
+        #view-paginas-wrap [class~="text-[11px]"] { font-size: 9.5px !important; line-height: 1.15 !important; }
+        #view-paginas-wrap [class~="text-[10px]"] { font-size: 9px !important; line-height: 1.1 !important; }
+        #view-paginas-wrap h2 { line-height: 1.15 !important; }
+        #view-paginas-wrap p { line-height: 1.3 !important; }
+        #view-paginas-wrap [class~="min-h-[40px]"] { min-height: 24px !important; }
+        #view-paginas-wrap .max-h-96 { max-height: 260px !important; }
+        #console-logs { height: 8rem !important; padding: 5px 7px !important; }
+        #view-paginas-wrap canvas[data-campo="spark"] { height: 26px !important; }
+        #view-paginas-wrap [class~="h-3"] { height: 7px !important; }
+        #view-paginas-wrap [class~="w-4"][class~="h-4"] { width: 13px !important; height: 13px !important; }
+        #view-paginas-wrap input[type="number"], #view-paginas-wrap input[type="text"] { padding: 2px 6px !important; font-size: 11px !important; }
+        #view-paginas-wrap [class~="py-2"][class~="rounded-lg"] { padding-top: 4px !important; padding-bottom: 4px !important; }
     </style>
 </head>
 <body class="bg-[#121212] text-slate-100 font-sans min-h-screen">
@@ -271,8 +355,7 @@
                     <span onclick="mostrarPagina('grafico')" title="Ir para a página Gráfico" class="text-sm font-extrabold tracking-tight text-white truncate cursor-pointer">AI Trader</span>
                 </div>
                 <div class="inline-flex items-center bg-[#1e1e1e] border border-[#2a2a2a] rounded-lg p-0.5 shrink-0" role="group" aria-label="Selecionar mercado">
-                    <button id="btn-mercado-forex" type="button" onclick="trocarMercado('forex')" class="px-2 py-1 text-[11px] font-semibold rounded-md transition cursor-pointer">Forex</button>
-                    <button id="btn-mercado-b3" type="button" onclick="trocarMercado('b3')" class="px-2 py-1 text-[11px] font-semibold rounded-md transition cursor-pointer">B3</button>
+                    <button id="btn-mercado" type="button" onclick="alternarMercado()" title="Clique para alternar entre FOREX e B3" class="px-2 py-1 text-[11px] font-bold rounded-md transition cursor-pointer bg-[#00c805] text-black">--</button>
                 </div>
             </div>
 
@@ -362,16 +445,6 @@
                 </div>
             </section>
 
-            <!-- Timeframes e Tipo de Grafico na mesma linha -->
-            <section class="px-3 py-1 shrink-0 flex flex-wrap items-center justify-between gap-2">
-                <div id="yf-timeframes" class="flex flex-wrap gap-1">
-                    <!-- preenchido por JS -->
-                </div>
-                <div id="yf-tipos-grafico" class="flex flex-wrap gap-1">
-                    <!-- preenchido por JS -->
-                </div>
-            </section>
-
             <!-- Chart ocupando 100% do espaco restante sem barra de rolagem -->
             <section class="px-3 pt-1 pb-2 flex-1 flex flex-col min-h-0">
                 <div id="yf-chart-card" class="yf-card p-2.5 flex-1 flex flex-col min-h-0">
@@ -382,30 +455,35 @@
                                 <span id="fs-preco" class="font-bold text-slate-100">--</span>
                                 <span id="fs-pnl" class="font-semibold text-slate-300">--</span>
                                 <span class="inline-flex items-center gap-0.5 ml-1">
-                                    <button type="button" onclick="tipoGraficoSelecionado='linha';renderizarTiposGrafico();desenharGraficoPrincipal();" class="px-1.5 py-0.5 text-[10px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">L</button>
-                                    <button type="button" onclick="tipoGraficoSelecionado='candle';renderizarTiposGrafico();desenharGraficoPrincipal();" class="px-1.5 py-0.5 text-[10px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">C</button>
-                                    <button type="button" onclick="tipoGraficoSelecionado='renko';renderizarTiposGrafico();desenharGraficoPrincipal();" class="px-1.5 py-0.5 text-[10px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">R</button>
+                                    <button type="button" onclick="selecionarTipoGrafico('linha')" class="px-1.5 py-0.5 text-[10px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">L</button>
+                                    <button type="button" onclick="selecionarTipoGrafico('candle')" class="px-1.5 py-0.5 text-[10px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">C</button>
+                                    <button type="button" onclick="selecionarTipoGrafico('renko')" class="px-1.5 py-0.5 text-[10px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">R</button>
                                 </span>
                             </div>
                             <button id="btn-sidebar-desktop" type="button" onclick="alternarSidebarDesktop()" title="Recolher/Mostrar lista lateral de ativos (+256px para o gráfico)" class="hidden md:inline-flex px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">◧</button>
-                            <span class="text-[11px] text-[#9aa0a6]">Escala:</span>
-                            <button onclick="zoomX(1.4)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">X +</button>
-                            <button onclick="zoomX(0.7)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">X -</button>
-                            <button onclick="panX(-0.25)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">◀ X</button>
-                            <button onclick="panX(0.25)" class="px-2 py-1 text-[11px] rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">X ▶</button>
-                            <button onclick="resetView()" class="px-2 py-1 text-[11px] rounded bg-[#00c805]/20 text-[#00c805] hover:opacity-90 cursor-pointer">Reset</button>
+                            <select id="sel-timeframe" onchange="selecionarTimeframe(this.value)" title="Timeframe do gráfico selecionado (clique num gráfico para escolher)" class="bg-[#121212] text-white font-bold border border-[#333] rounded px-1.5 py-1 text-[11px] cursor-pointer focus:outline-none"></select>
+                            <select id="sel-tipo-grafico" onchange="selecionarTipoGrafico(this.value)" title="Tipo de gráfico selecionado (Linha / Candle / Renko)" class="bg-[#121212] text-white font-bold border border-[#333] rounded px-1.5 py-1 text-[11px] cursor-pointer focus:outline-none"></select>
+
                             <button id="btn-espelhar-ordens" type="button" onclick="alternarEspelharOrdens()" title="Mostrar/ocultar ordens MT5 e Giro Hedge no gráfico" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#00c805]/20 text-[#00c805] hover:opacity-90 cursor-pointer">Ordens: ON</button>
+                            <button id="btn-multi-grafico" type="button" onclick="alternarMultiGrafico()" title="Mostrar ate 4 graficos ao mesmo tempo na tela principal (duplo clique num painel extra leva o ativo para o grafico principal)" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-slate-100 hover:bg-[#3a3a3a] cursor-pointer">⊞</button>
+                            <span id="multi-controles" class="hidden items-center gap-1.5 bg-[#121212] border border-[#2a2a2a] rounded-lg px-2 py-1" title="Escala de tamanho do grafico: ajuste a largura da area dos graficos extras ou divida a tela em partes iguais">
+                                <span class="text-[11px] text-[#9aa0a6]">Extra</span>
+                                <input id="multi-largura" type="range" min="20" max="70" step="1" value="33" oninput="definirLarguraMulti(this.value)" class="w-20 accent-[#00c805] cursor-pointer" title="Largura da coluna de graficos extras (20% a 70%)" />
+                                <span id="multi-largura-valor" class="text-[10px] font-mono text-slate-300 w-7 text-right">33%</span>
+                                <button type="button" onclick="larguraMultiIgual()" title="Dividir a tela em partes iguais (50% / 50%)" class="px-2 py-0.5 text-[11px] font-semibold rounded bg-[#2a2a2a] text-slate-100 hover:bg-[#3a3a3a] cursor-pointer">50/50</button>
+                            </span>
+                            <div id="chart-renko-box" class="flex items-center gap-1 bg-[#121212] border border-[#2a2a2a] rounded-lg px-1.5 py-0.5" title="Tamanho do bloco Renko do gráfico selecionado (apenas visualização — NÃO altera o bloco operacional do robô)">
+                                <span id="sel-painel-alvo" class="text-[10px] px-1.5 py-0.5 rounded bg-[#1e293b] text-sky-300 font-mono cursor-pointer" title="Gráfico selecionado"></span>
+                                <button type="button" onclick="ajustarBlocoVisual(alvoBlocoVisual(), -1)" title="Diminuir bloco visual do gráfico selecionado (não altera o robô)" class="w-6 h-6 rounded bg-[#2a2a2a] hover:bg-[#3a3a3a] text-xs font-bold text-slate-200 cursor-pointer">−</button>
+                                <input id="chart-renko-input" type="number" step="any" min="0.00001" onchange="definirBlocoVisual(alvoBlocoVisual(), this.value)" onkeydown="if(event.key==='Enter'){this.blur();}" class="w-16 bg-[#1e1e1e] border border-[#333] rounded px-1.5 py-0.5 text-xs font-mono text-right text-white focus:outline-none focus:border-[#00c805]" title="Tamanho do bloco visual" />
+                                <button type="button" onclick="ajustarBlocoVisual(alvoBlocoVisual(), 1)" title="Aumentar bloco visual do gráfico selecionado (não altera o robô)" class="w-6 h-6 rounded bg-[#2a2a2a] hover:bg-[#3a3a3a] text-xs font-bold text-slate-200 cursor-pointer">+</button>
+                                <span id="chart-renko-pts" class="text-[10px] font-mono text-[#9aa0a6]">pts</span>
+                                <button type="button" onclick="sincronizarVisualComRobo(alvoBlocoVisual())" title="Copiar o bloco operacional do robô para a visualização do gráfico selecionado" class="px-1.5 py-0.5 rounded bg-[#1e293b] hover:bg-[#334155] text-[10px] font-semibold text-sky-300 cursor-pointer">⟲ Robô</button>
+                            </div>
                             <button id="btn-tela-cheia" type="button" onclick="alternarTelaCheiaGrafico()" title="Abrir/sair da Tela Cheia do gráfico (Alt+Enter)" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-slate-100 hover:bg-[#3a3a3a] cursor-pointer">⛶ Tela Cheia</button>
                             <span id="view-info" class="text-[11px] text-[#9aa0a6] ml-1"></span>
                         </div>
-                        <div id="chart-renko-box" class="flex items-center gap-1.5 bg-[#121212] border border-[#2a2a2a] rounded-lg px-2.5 py-1" title="Apenas visualização do gráfico Renko — NÃO altera o bloco operacional do robô">
-                            <span class="text-[11px] text-[#9aa0a6]">Visual <strong id="chart-renko-ativo" class="text-white font-mono">--</strong>:</span>
-                            <button type="button" onclick="ajustarBlocoVisual(ativoSelecionado, -1)" title="Diminuir bloco visual do gráfico (não altera o robô)" class="w-6 h-6 rounded bg-[#2a2a2a] hover:bg-[#3a3a3a] text-xs font-bold text-slate-200 cursor-pointer">−</button>
-                            <input id="chart-renko-input" type="number" step="any" min="0.00001" onchange="definirBlocoVisual(ativoSelecionado, this.value)" onkeydown="if(event.key==='Enter'){this.blur();}" class="w-24 bg-[#1e1e1e] border border-[#333] rounded px-2 py-0.5 text-xs font-mono text-right text-white focus:outline-none focus:border-[#00c805]" />
-                            <button type="button" onclick="ajustarBlocoVisual(ativoSelecionado, 1)" title="Aumentar bloco visual do gráfico (não altera o robô)" class="w-6 h-6 rounded bg-[#2a2a2a] hover:bg-[#3a3a3a] text-xs font-bold text-slate-200 cursor-pointer">+</button>
-                            <span id="chart-renko-pts" class="text-[10px] font-mono text-[#9aa0a6] ml-0.5">--</span>
-                            <button type="button" onclick="sincronizarVisualComRobo(ativoSelecionado)" title="Copiar o bloco operacional do robô para esta visualização (somente leitura)" class="px-1.5 py-0.5 rounded bg-[#1e293b] hover:bg-[#334155] text-[10px] font-semibold text-sky-300 cursor-pointer ml-1">⟲ Robô</button>
-                        </div>
+
                     </div>
                     <div class="yf-chart-body flex items-stretch gap-2 flex-1 min-h-0">
                         <!-- Barra vertical de estudos e régua -->
@@ -457,6 +535,7 @@
                             </button>
                         </div>
                         <div id="yf-chart" class="yf-chart-canvas flex-1 min-w-0"></div>
+                        <div id="yf-multi-col" class="hidden flex-col gap-2 min-h-0 shrink-0"></div>
                     </div>
                 </div>
             </section>
@@ -671,9 +750,9 @@
                             </div>
                         </div>
                         <div id="ops-filtros" class="flex items-center gap-2 flex-wrap mb-3"></div>
-                        <div class="overflow-x-auto">
+                        <div class="overflow-x-auto max-h-[58vh] overflow-y-auto rounded-lg border border-[#2a2a2a]">
                             <table class="w-full text-xs font-mono">
-                                <thead class="text-[#9aa0a6] border-b border-[#2a2a2a]">
+                                <thead class="sticky top-0 z-10 bg-[#1e1e1e] text-[#9aa0a6] border-b border-[#2a2a2a] shadow-sm">
                                     <tr>
                                         <th class="text-left py-2 pr-3">Hora</th>
                                         <th class="text-left py-2 pr-3">Ativo</th>
@@ -736,6 +815,13 @@
                         <div class="yf-card p-3"><span class="text-xs text-[#9aa0a6] block">Taxa de Acerto</span><span id="efi-taxa" class="text-2xl font-mono font-bold text-white">--</span></div>
                         <div class="yf-card p-3"><span id="lbl-efi-pnl" class="text-xs text-[#9aa0a6] block">Realizado (US$)</span><span id="efi-pnl" class="text-2xl font-mono font-bold text-white">--</span></div>
                         <div class="yf-card p-3 border-[#00c805]/40"><span class="text-xs text-[#9aa0a6] block">Líquido (Real+Flut)</span><span id="efi-melhor" class="text-2xl font-mono font-bold text-[#00c805]">--</span></div>
+                    </div>
+                    <div class="yf-card p-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                            <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Curva de Capital (MT5 Real)</h2>
+                            <span id="efi-equity-info" class="text-[11px] font-mono text-[#9aa0a6]">--</span>
+                        </div>
+                        <canvas id="efi-equity-canvas" class="w-full" style="height: 260px; display: block;"></canvas>
                     </div>
                     <div class="yf-card p-5">
                         <div class="overflow-x-auto">
@@ -960,26 +1046,20 @@
         }
         function atualizarControleRenkoGrafico() {
             const sym = String(ativoSelecionado || "").toUpperCase();
-            const elAtivo = document.getElementById("chart-renko-ativo");
+            const elAtivo = document.getElementById("sel-painel-alvo");
             const input = document.getElementById("chart-renko-input");
             const elPts = document.getElementById("chart-renko-pts");
             if (!sym) return;
             const brick = brickSizeDoAtivo(sym);
             const pf = precisaoDoAtivo(sym);
-            if (elAtivo) elAtivo.innerText = sym;
+            if (elAtivo) { elAtivo.innerText = sym; elAtivo.title = sym === String(ativoSelecionado || "").toUpperCase() ? `Gráfico principal: ${sym}` : `Gráfico extra: ${sym}`; }
             if (input && document.activeElement !== input) {
                 input.step = String(passoBlocoRenko(sym, brick));
                 input.value = String(Number(brick.toFixed(Math.max(pf.precision, 2))));
             }
             if (elPts) {
                 const pt = Number((estado[sym] || {}).point);
-                if (/^(WIN|IND|WDO|DOL)/.test(sym)) {
-                    elPts.innerText = `${formatarNumero(brick, /^(WDO|DOL)/.test(sym) ? 1 : 0)} pts`;
-                } else if (isFinite(pt) && pt > 0) {
-                    elPts.innerText = `${formatarNumero(Math.round(brick / pt))} pts`;
-                } else {
-                    elPts.innerText = `passo ${passoBlocoRenko(sym, brick)}`;
-                }
+                elPts.innerText = "pts";
             }
         }
         function atualizarCampoRenkoCard(ativo) {
@@ -1041,6 +1121,14 @@
                 if (tipoGraficoSelecionado === "renko") {
                     desenharGraficoPrincipal(true);
                 }
+            }
+            if (typeof multiPaineis !== "undefined") {
+                multiPaineis.forEach((p, i) => {
+                    if (String(multiAtivos[i] || "").toUpperCase() === sym) {
+                        p.estadoRenko = null;
+                        try { desenharExtra(i, true); } catch (e) {}
+                    }
+                });
             }
         }
         function sincronizarVisualComRobo(ativo) {
@@ -1346,6 +1434,10 @@
             atualizarFrescor();
             renderizarSidebar();
             desenharGraficoPrincipal(true);
+            if (multiGraficoAtivo) {
+                if (multiAtivos.every((a) => !a)) { preencherExtrasPadrao(); salvarMultiPrefs(); }
+                sincronizarMultiAposAtivos();
+            }
             atualizarMetricas();
             adicionarLog("SISTEMA", `snapshot: ${Object.keys(telemetria).join(", ") || "sem telemetria"}` + (snapshot.ia ? ` • IA ${snapshot.ia.regime || "?"}` : " • IA vazia"));
         }
@@ -1370,6 +1462,7 @@
             } else {
                 atualizarPnlCard(ativo);
             }
+            if (multiGraficoAtivo) agendarAtualizacaoExtras(ativo);
             // Console: no maximo 1 linha por ativo a cada 400 ms, para nao travar a tela.
             if (!ultimoLogAtivo[ativo] || agora - ultimoLogAtivo[ativo] >= 400) {
                 ultimoLogAtivo[ativo] = agora;
@@ -1602,6 +1695,7 @@
             desenharSparkline(card.querySelector('[data-campo="spark"]'), (historico[ativo] || {}).precos || []);
             const elStatus = campo("status-operacao");
             const liberado = dados.pode_operar === true;
+            const giroOkCard = giroAtivoLiberado(ativo, dados);
             const pausado = String(controleAtivos[ativo] || "PLAY").toUpperCase() === "PAUSE";
             aplicarEstadoControleCard(card, ativo, pausado);
             atualizarPnlCard(ativo);
@@ -1612,9 +1706,15 @@
             } else if (dados.pausado_por_operador) {
                 elStatus.innerText = "PAUSADO";
                 elStatus.className = "text-xs font-bold px-2 py-1 rounded bg-amber-500/20 text-amber-300";
+            } else if (liberado) {
+                elStatus.innerText = "OPERANDO";
+                elStatus.className = "text-xs font-bold px-2 py-1 rounded bg-[#00c805]/20 text-[#00c805]";
+            } else if (giroOkCard) {
+                elStatus.innerText = "OPERANDO · GIRO";
+                elStatus.className = "text-xs font-bold px-2 py-1 rounded bg-[#00c805]/20 text-[#00c805]";
             } else {
-                elStatus.innerText = liberado ? "OPERANDO" : (dados.bloqueado_por_comando ? "BLOQUEADO" : "MONITORANDO");
-                elStatus.className = `text-xs font-bold px-2 py-1 rounded ${liberado ? "bg-[#00c805]/20 text-[#00c805]" : "bg-[#2a2a2a] text-slate-300"}`;
+                elStatus.innerText = dados.bloqueado_por_comando ? "BLOQUEADO" : "MONITORANDO";
+                elStatus.className = "text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300";
             }
         }
 
@@ -1742,11 +1842,53 @@
                 adicionarLog("ERRO", `falha no controle ${ativo}/${acao}: ${erro.message}`);
             }        }
 
+        // ---------- Helpers de autorizacao (Telemetria + Giro) ----------
+        function ativosAutorizadosGiro() {
+            const lista = new Set();
+            if (ultimoConfigAtivos && Array.isArray(ultimoConfigAtivos.ativos)) {
+                ultimoConfigAtivos.ativos.forEach((it) => {
+                    if (it && it.ativo && it.giro_habilitado) lista.add(String(it.ativo).toUpperCase());
+                });
+            }
+            if (!lista.size && giroDados && giroDados.config && Array.isArray(giroDados.config.ativos_permitidos)) {
+                giroDados.config.ativos_permitidos.forEach((a) => { if (a) lista.add(String(a).toUpperCase()); });
+            }
+            if (!lista.size && giroDados && giroDados.ativos) {
+                Object.keys(giroDados.ativos).forEach((a) => {
+                    const st = giroDados.ativos[a];
+                    if (st && st.hedge) lista.add(String(a).toUpperCase());
+                });
+            }
+            return Array.from(lista).sort();
+        }
+        function giroAtivoHabilitado(ativo) {
+            const sym = String(ativo || "").toUpperCase();
+            if (!sym) return false;
+            if (giroDados && giroDados.ativo === false) return false;
+            if (ultimoConfigAtivos && Array.isArray(ultimoConfigAtivos.ativos)) {
+                const it = ultimoConfigAtivos.ativos.find((x) => String((x && x.ativo) || "").toUpperCase() === sym);
+                if (it && typeof it.giro_habilitado === "boolean") return it.giro_habilitado;
+            }
+            if (giroDados && giroDados.config && Array.isArray(giroDados.config.ativos_permitidos) && giroDados.config.ativos_permitidos.length) {
+                return giroDados.config.ativos_permitidos.map((x) => String(x).toUpperCase()).includes(sym);
+            }
+            return Boolean(giroDados && giroDados.ativos && giroDados.ativos[sym] && giroDados.ativos[sym].hedge);
+        }
+        function giroAtivoLiberado(ativo, d) {
+            if (!giroAtivoHabilitado(ativo)) return false;
+            if (d && d.dentro_horario === false) return false;
+            if (d && d.robo_ativo === false) return false;
+            if (d && d.bloqueado_por_comando) return false;
+            return true;
+        }
+
         // ---------- Camadas (escopo dos sinais à ordem) ----------
         async function carregarCamadas() {
             try {
-                const resposta = await fetch(`${API_URL}/api/operacoes?limit=200&todos=true`);
-                if (resposta.ok) {
+                const reqs = [fetch(`${API_URL}/api/operacoes?limit=200&todos=true`)];
+                if (!ultimoConfigAtivos) reqs.push(fetch(`${API_URL}/api/configuracao/ativos`));
+                const [resposta, respCfg] = await Promise.all(reqs);
+                if (resposta && resposta.ok) {
                     const dados = await resposta.json();
                     camadasDecisoes = {};
                     (dados.decisoes || []).forEach((d) => {
@@ -1757,6 +1899,9 @@
                         }
                     });
                     camadasAbertas = dados.abertas || {};
+                }
+                if (respCfg && respCfg.ok) {
+                    ultimoConfigAtivos = await respCfg.json();
                 }
             } catch (erro) { /* silencioso */ }
             renderizarCamadas();
@@ -1775,11 +1920,18 @@
                     <div class="font-mono text-[11px] ${cor} space-y-0.5">${linhas.map((l) => `<div>${l}</div>`).join("")}</div>
                 </div>`;
             const config = configAtual || {};
+            const listaGiroAuth = ativosAutorizadosGiro();
+            const moedaAtual = moedaPerfil();
             caixa.innerHTML = ativos.map((ativo) => {
                 const d = estado[ativo] || null;
                 const dec = camadasDecisoes[ativo] || null;
                 const aberta = camadasAbertas[ativo] || null;
                 const pausado = String(controleAtivos[ativo] || "PLAY").toUpperCase() === "PAUSE";
+                const teleOk = Boolean(d && d.pode_operar);
+                const giroHab = giroAtivoHabilitado(ativo);
+                const giroOk = giroAtivoLiberado(ativo, d);
+                const giroSt = (giroDados && giroDados.ativos && giroDados.ativos[ativo]) ? giroDados.ativos[ativo] : null;
+                const hGiro = (giroSt && giroSt.hedge) ? giroSt.hedge : null;
                 const ia = iaAtual || {};
                 const absorcao = d && d.absorcao ? d.absorcao : null;
                 const col1 = d ? [
@@ -1806,26 +1958,44 @@
                     `motivo: ${esc((ia.motivo || "--").slice(0, 90))}${(ia.motivo || "").length > 90 ? "..." : ""}`,
                 ];
                 const col6 = d ? [
-                    `pode operar: ${d.pode_operar ? "SIM" : "NÃO"}`,
-                    `operar=${d.robo_ativo ? "on" : "off"} · horário=${d.dentro_horario ? "ok" : "fora"}`,
-                    `controle: ${pausado ? "PAUSADO" : "PLAY"} · stop USD: ${Number(config.stop_financeiro_usd) > 0 ? formatarNumero(Number(config.stop_financeiro_usd), 2) : "off"}`,
-                    `autorizados: ${esc((d.ativos_autorizados || []).join(",") || "--")}`,
+                    `telemetria: ${teleOk ? "SIM" : "NÃO"} · giro: ${giroOk ? "SIM" : (giroHab ? "aguardando" : "NÃO")}`,
+                    `operar=${d.robo_ativo ? "on" : "off"} · horário=${d.dentro_horario ? "ok" : "fora"} · controle: ${pausado ? "PAUSADO" : "PLAY"}`,
+                    `stop ${moedaAtual}: ${Number(config.stop_financeiro_usd) > 0 ? formatarNumero(Number(config.stop_financeiro_usd), 2) : "off"}`,
+                    `tel: ${esc((d.ativos_autorizados || []).join(",") || "--")}`,
+                    `giro: ${esc(listaGiroAuth.join(",") || "--")}`,
                 ] : [`controle: ${pausado ? "PAUSADO" : "PLAY"}`];
+                const colGiro = hGiro ? [
+                    `GIRO ${hGiro.qtd_compra || 0}C / ${hGiro.qtd_venda || 0}V · flut ${formatarMoeda(Number(hGiro.flutuante_brl) || 0, 2, hGiro.moeda || moedaAtual)}`,
+                    `brick ${formatarNumero(Number(hGiro.brick) || 0, Number(hGiro.tick) < 0.01 ? 4 : 2)} · gain ${formatarNumero(Number(hGiro.gain) || 0, Number(hGiro.tick) < 0.01 ? 4 : 2)}${hGiro.straddle ? " · STRADDLE" : ""}`,
+                    ...(hGiro.ultimo_evento ? [`último giro: ${esc(hGiro.ultimo_evento.tipo || "--")} · ${esc(String(hGiro.ultimo_evento.em || "").slice(11, 19))}`] : []),
+                ] : [];
                 const colExec = dec ? [
-                    `última: ${esc(dec.decisao || "--")} ${esc(dec.lado || "")} ${dec.resultado ? "· " + esc(dec.resultado) : ""}`,
+                    `última tel: ${esc(dec.decisao || "--")} ${esc(dec.lado || "")} ${dec.resultado ? "· " + esc(dec.resultado) : ""}`,
                     `preço ${formatarPreco(Number(dec.preco_saida || dec.preco_entrada) || NaN)}${pnlUsdDaDecisao(dec) !== null ? " · pnl " + formatarUsd(pnlUsdDaDecisao(dec), 2) : ""}`,
                     `motivo: ${esc(dec.motivo || "--")} · ${esc((dec.ts || "").slice(11, 19))}`,
                     `enviado MT5: ${dec.enviado_mt5 ? "SIM" : "não"} · ${esc(dec.modo || "--")}`,
-                ] : ["sem decisão registrada"];
+                ] : (colGiro.length ? [] : ["sem decisão registrada"]);
                 const colAberta = aberta ? [
-                    `ABERTA ${esc(aberta.lado)} @ ${formatarPreco(Number(aberta.preco_entrada) || NaN)}`,
+                    `ABERTA TEL ${esc(aberta.lado)} @ ${formatarPreco(Number(aberta.preco_entrada) || NaN)}`,
                     `stop ${formatarPreco(Number(aberta.stop) || NaN)} / alvo ${formatarPreco(Number(aberta.alvo) || NaN)}`,
                 ] : [];
+                const badgeTxt = pausado
+                    ? "PAUSADO"
+                    : (teleOk && giroOk
+                        ? "LIBERADO"
+                        : (teleOk
+                            ? "LIBERADO · TEL"
+                            : (giroOk ? "LIBERADO · GIRO" : "BLOQUEADO")));
+                const badgeCls = pausado
+                    ? "bg-amber-500/20 text-amber-300"
+                    : ((teleOk || giroOk)
+                        ? "bg-[#00c805]/20 text-[#00c805]"
+                        : "bg-[#2a2a2a] text-slate-300");
                 return `
                     <div class="yf-card p-4">
                         <div class="flex items-center justify-between mb-3">
                             <div class="text-sm font-bold text-white">${ativo}</div>
-                            <span class="text-[11px] font-bold px-2 py-0.5 rounded ${pausado ? "bg-amber-500/20 text-amber-300" : (d && d.pode_operar ? "bg-[#00c805]/20 text-[#00c805]" : "bg-[#2a2a2a] text-slate-300")}">${pausado ? "PAUSADO" : (d && d.pode_operar ? "LIBERADO" : "BLOQUEADO")}</span>
+                            <span class="text-[11px] font-bold px-2 py-0.5 rounded ${badgeCls}">${badgeTxt}</span>
                         </div>
                         <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
                             ${cel("1 · Coleta EA/MT5", col1)}
@@ -1833,7 +2003,7 @@
                             ${cel("4 · Sinal / Absorção", col4, absorcao ? "text-[#00c805]" : "text-slate-300")}
                             ${cel("3 & 5 · Contexto IA", colIA, "text-indigo-300")}
                             ${cel("6 · Gestão de Risco", col6)}
-                            ${cel("7 · Executor → Ordem", [...colAberta, ...colExec], dec ? "text-slate-200" : "text-[#9aa0a6]")}
+                            ${cel("7 · Executor → Ordem", [...colAberta, ...colGiro, ...colExec], (dec || colGiro.length) ? "text-slate-200" : "text-[#9aa0a6]")}
                         </div>
                     </div>`;
             }).join("");
@@ -1893,6 +2063,7 @@
             desenharGraficoPrincipal();
             atualizarMetricas();
             atualizarPnlTopo();
+            atualizarIndicadorPainel();
             fecharSidebar();
         }
 
@@ -1913,32 +2084,100 @@
             document.getElementById("yf-aposcierre").innerText = d && d.ask ? `Após o Fechamento ${formatarPreco(Number(d.ask))}` : "Após o Fechamento";
         }
 
-        // ---------- Timeframes ----------
-        function renderizarTimeframes() {
-            const box = document.getElementById("yf-timeframes");
-            if (!box) return;
-            box.innerHTML = "";
-            TIMEFRAMES.forEach((tf) => {
-                const btn = document.createElement("button");
-                btn.innerText = tf;
-                btn.className = "yf-tab px-3 py-1 text-xs font-semibold cursor-pointer " + (tf === timeframeSelecionado ? "active" : "");
-                btn.onclick = () => { timeframeSelecionado = tf; viewXStart = 0; viewXCount = null; zoomY = 1; panY = 0; renderizarTimeframes(); desenharGraficoPrincipal(); };
-                box.appendChild(btn);
+        // ---------- Timeframes e tipo de grafico (atuam no grafico selecionado) ----------
+        function painelExtraAlvo() {
+            if (multiGraficoAtivo && painelSelecionado >= 0 && multiPaineis[painelSelecionado]) {
+                return multiPaineis[painelSelecionado];
+            }
+            return null;
+        }
+        function timeframeDoAlvo() {
+            const p = painelExtraAlvo();
+            return p ? (p.timeframe || "1m") : timeframeSelecionado;
+        }
+        function tipoDoAlvo() {
+            const p = painelExtraAlvo();
+            return p ? (p.tipo || "linha") : tipoGraficoSelecionado;
+        }
+        function selecionarPainel(indice) {
+            if (indice >= 0 && !multiPaineis[indice]) indice = -1;
+            if (painelSelecionado === indice) { atualizarSelecaoPaineis(); return; }
+            painelSelecionado = indice;
+            atualizarSelecaoPaineis();
+            atualizarIndicadorPainel();
+            renderizarTimeframes();
+            renderizarTiposGrafico();
+        }
+        function atualizarSelecaoPaineis() {
+            multiPaineis.forEach((p, i) => {
+                if (p.card) p.card.classList.toggle("yf-painel-selecionado", multiGraficoAtivo && painelSelecionado === i);
             });
+            const principal = document.getElementById("yf-chart");
+            if (principal) principal.classList.toggle("yf-painel-selecionado", multiGraficoAtivo && painelSelecionado < 0);
+        }
+        // Ativo alvo do bloco visual: painel extra selecionado (multi) ou grafico principal
+        function alvoBlocoVisual() {
+            const p = painelExtraAlvo();
+            if (p) return multiAtivos[painelSelecionado] || ativoSelecionado;
+            return ativoSelecionado;
+        }
+        function atualizarIndicadorPainel() {
+            atualizarControleRenkoGrafico();
+        }
+        function selecionarTimeframe(tf) {
+            if (!TIMEFRAMES.includes(tf)) return;
+            const p = painelExtraAlvo();
+            if (p) {
+                p.timeframe = tf;
+                p.chave = null;
+                renderizarTimeframes();
+                desenharExtra(painelSelecionado, true);
+                return;
+            }
+            timeframeSelecionado = tf;
+            viewXStart = 0; viewXCount = null; zoomY = 1; panY = 0;
+            renderizarTimeframes();
+            desenharGraficoPrincipal();
+        }
+        function selecionarTipoGrafico(tipo) {
+            if (!TIPOS_GRAFICO.includes(tipo)) return;
+            const p = painelExtraAlvo();
+            if (p) {
+                p.tipo = tipo;
+                p.chave = null;
+                renderizarTiposGrafico();
+                desenharExtra(painelSelecionado, true);
+                return;
+            }
+            tipoGraficoSelecionado = tipo;
+            renderizarTiposGrafico();
+            desenharGraficoPrincipal();
+        }
+        function renderizarTimeframes() {
+            const sel = document.getElementById("sel-timeframe");
+            if (!sel) return;
+            sel.innerHTML = "";
+            TIMEFRAMES.forEach((tf) => {
+                const opt = document.createElement("option");
+                opt.value = tf;
+                opt.textContent = tf;
+                sel.appendChild(opt);
+            });
+            sel.value = timeframeDoAlvo();
         }
 
         function renderizarTiposGrafico() {
-            const box = document.getElementById("yf-tipos-grafico");
-            if (!box) return;
-            box.innerHTML = "";
+            const sel = document.getElementById("sel-tipo-grafico");
+            if (!sel) return;
             const rotulos = { linha: "Linha", candle: "Candle", renko: "Renko" };
+            sel.innerHTML = "";
             TIPOS_GRAFICO.forEach((tipo) => {
-                const btn = document.createElement("button");
-                btn.innerText = rotulos[tipo] || tipo;
-                btn.className = "yf-tab px-3 py-1 text-xs font-semibold cursor-pointer " + (tipo === tipoGraficoSelecionado ? "active" : "");
-                btn.onclick = () => { tipoGraficoSelecionado = tipo; renderizarTiposGrafico(); desenharGraficoPrincipal(); };
-                box.appendChild(btn);
+                const opt = document.createElement("option");
+                opt.value = tipo;
+                opt.textContent = rotulos[tipo] || tipo;
+                sel.appendChild(opt);
             });
+            sel.value = tipoDoAlvo();
         }
 
         // ---------- Main chart (TradingView Lightweight Charts) ----------
@@ -2098,16 +2337,38 @@
                 ? LightweightCharts.LineStyle
                 : { Solid: 0, Dotted: 1, Dashed: 2 };
 
-            // 1) Posicoes reais/demo do MT5 (Telemetria separada das pernas do Giro para nao duplicar linhas)
+            // 1) Posicoes reais/demo do MT5 (fonte unica de verdade: Giro + Manuais do mesmo lado compartilham PM)
             const moedaMt5 = (mt5Dados && mt5Dados.moeda) ? String(mt5Dados.moeda).toUpperCase() : moedaDoAtivo(sym);
             const simbMoeda = simboloMoeda(moedaMt5);
+            const temMt5Real = Boolean(mt5Dados && Array.isArray(mt5Dados.posicoes));
             const ehPosGiroMt5 = (p) => {
+                const orig = String(p.origem || "").toUpperCase();
+                if (orig === "GIRO") return true;
                 const cm = String(p.comentario || p.comment || "").toUpperCase();
                 return cm.includes("GIRO") || Number(p.magic || 0) >= 20500000;
             };
-            const posReaisTodas = ((mt5Dados && Array.isArray(mt5Dados.posicoes)) ? mt5Dados.posicoes : [])
+            const ehPosManualMt5 = (p) => {
+                const orig = String(p.origem || "").toUpperCase();
+                if (orig === "MANUAL") return true;
+                if (orig === "GIRO" || orig === "TELEMETRIA") return false;
+                const cm = String(p.comentario || p.comment || "").toUpperCase();
+                return Number(p.magic || 0) === 0 && !cm.includes("GIRO") && !cm.includes("PONTEMACB3");
+            };
+            const ladoNormMt5 = (p) => {
+                const l = String(p.lado || "").toUpperCase();
+                return (l === "COMPRA" || l === "BUY") ? "COMPRA" : "VENDA";
+            };
+            const posReaisTodas = (temMt5Real ? mt5Dados.posicoes : [])
                 .filter((p) => String(p.ativo || p.simbolo || "").toUpperCase() === sym);
-            const posReais = posReaisTodas.filter((p) => !ehPosGiroMt5(p));
+            const temGiroLadoMt5 = {
+                COMPRA: posReaisTodas.some((p) => ehPosGiroMt5(p) && ladoNormMt5(p) === "COMPRA"),
+                VENDA: posReaisTodas.some((p) => ehPosGiroMt5(p) && ladoNormMt5(p) === "VENDA"),
+            };
+            // Telemetria real do MT5 (nao Giro e nao Manual)
+            const posTeleMt5 = posReaisTodas.filter((p) => !ehPosGiroMt5(p) && !ehPosManualMt5(p));
+            // Manuais sem Giro no mesmo lado (quando ha Giro no lado, a ordem manual entra no PM unificado do Giro)
+            const posManuaisIsoladas = posReaisTodas.filter((p) => ehPosManualMt5(p) && !temGiroLadoMt5[ladoNormMt5(p)]);
+            const posReais = posTeleMt5;
 
             // Paleta das ordens: compra=verde limao, venda=vermelho, stop=amarelo, parciais/TP=branco
             const COR_COMPRA = "#a3e635";
@@ -2115,27 +2376,24 @@
             const COR_STOP = "#facc15";
             const COR_PARCIAL = "#f8fafc";
 
-            posReais.forEach((p) => {
+            posTeleMt5.forEach((p) => {
                 const entrada = Number(p.preco_entrada);
                 const stop = Number(p.stop);
                 const alvo = Number(p.alvo);
-                const lado = String(p.lado || "").toUpperCase();
-                const compra = lado === "COMPRA" || lado === "BUY";
+                const compra = ladoNormMt5(p) === "COMPRA";
                 const pnl = (Number(p.lucro_usd) || 0) + (Number(p.swap_usd) || 0);
                 const pnlTxt = `${pnl >= 0 ? "+" : "-"}${simbMoeda} ${formatarNumero(Math.abs(pnl), 2)}`;
                 const loteTxt = formatarNumero(Number(p.lote) || 0, Number(p.lote) >= 1 ? 0 : 2);
                 const corEntrada = compra ? COR_COMPRA : COR_VENDA;
 
                 const ticketNum = Number(p.ticket) || 0;
-                const origPos = p.origem || (Number(p.magic || 0) > 0 ? "TELEMETRIA" : "MANUAL");
-                const tagOrig = origPos === "MANUAL" ? "MAN" : "MT5";
                 const baseMeta = ticketNum > 0 ? {
                     tickets: [ticketNum],
                     ativo: sym,
                     lado: compra ? "COMPRA" : "VENDA",
                     precoEntrada: entrada,
                     lote: Number(p.lote) || 0,
-                    origem: origPos,
+                    origem: "TELEMETRIA",
                 } : null;
 
                 if (isFinite(entrada) && entrada > 0) {
@@ -2145,7 +2403,7 @@
                         lineWidth: 1,
                         lineStyle: LS.Solid,
                         axisLabelVisible: true,
-                        title: `${tagOrig} ${compra ? "C" : "V"} ${loteTxt} (${pnlTxt})`,
+                        title: `MT5 ${compra ? "C" : "V"} ${loteTxt} (${pnlTxt})`,
                         meta: baseMeta ? { ...baseMeta, tipo: "ENTRADA", chave: `ENT-${ticketNum}` } : null,
                     });
                 }
@@ -2173,6 +2431,82 @@
                 }
             });
 
+            // 1b) Ordens MANUAIS isoladas (sem Giro naquele lado): consolida no Preco Medio (PM) quando >= 2 no mesmo lado
+            ["COMPRA", "VENDA"].forEach((ladoMan) => {
+                const grp = posManuaisIsoladas.filter((p) => ladoNormMt5(p) === ladoMan);
+                if (!grp.length) return;
+                const compra = ladoMan === "COMPRA";
+                const corEntrada = compra ? COR_COMPRA : COR_VENDA;
+                const ticketsMan = grp.map((p) => Number(p.ticket)).filter((t) => t > 0);
+                let somaPxLt = 0;
+                let somaLt = 0;
+                let somaPnl = 0;
+                const sls = [];
+                const tps = [];
+                grp.forEach((p) => {
+                    const ent = Number(p.preco_entrada);
+                    const lt = Number(p.lote) || 0;
+                    if (isFinite(ent) && ent > 0 && lt > 0) {
+                        somaPxLt += ent * lt;
+                        somaLt += lt;
+                    }
+                    somaPnl += (Number(p.lucro_usd) || 0) + (Number(p.swap_usd) || 0);
+                    const slv = Number(p.stop);
+                    const tpv = Number(p.alvo);
+                    if (isFinite(slv) && slv > 0) sls.push(slv);
+                    if (isFinite(tpv) && tpv > 0) tps.push(tpv);
+                });
+                const pmMan = somaLt > 0 ? (somaPxLt / somaLt) : Number(grp[0].preco_entrada);
+                const pnlTxt = `${somaPnl >= 0 ? "+" : "-"}${simbMoeda} ${formatarNumero(Math.abs(somaPnl), 2)}`;
+                const loteTxt = formatarNumero(somaLt, somaLt >= 1 && Math.abs(somaLt - Math.round(somaLt)) < 1e-6 ? 0 : 2);
+                const metaMan = ticketsMan.length ? {
+                    tickets: ticketsMan,
+                    ativo: sym,
+                    lado: ladoMan,
+                    precoEntrada: pmMan,
+                    lote: somaLt,
+                    origem: "MANUAL",
+                } : null;
+                const tituloMan = grp.length > 1
+                    ? `MAN ${compra ? "C" : "V"} ${grp.length}x PM (${loteTxt}) (${pnlTxt})`
+                    : `MAN ${compra ? "C" : "V"} ${loteTxt} (${pnlTxt})`;
+                if (isFinite(pmMan) && pmMan > 0) {
+                    linhas.push({
+                        price: pmMan,
+                        color: corEntrada,
+                        lineWidth: 1,
+                        lineStyle: LS.Solid,
+                        axisLabelVisible: true,
+                        title: tituloMan,
+                        meta: metaMan ? { ...metaMan, tipo: "ENTRADA", chave: `MAN-ENT-${ladoMan}-${ticketsMan.join("_")}` } : null,
+                    });
+                }
+                if (sls.length) {
+                    const slRef = compra ? Math.max(...sls) : Math.min(...sls);
+                    linhas.push({
+                        price: slRef,
+                        color: COR_STOP,
+                        lineWidth: 1,
+                        lineStyle: LS.Dashed,
+                        axisLabelVisible: true,
+                        title: grp.length > 1 ? `STOP MAN ${compra ? "C" : "V"}` : "STOP",
+                        meta: metaMan ? { ...metaMan, tipo: "SL", chave: `MAN-SL-${ladoMan}-${ticketsMan.join("_")}` } : null,
+                    });
+                }
+                if (tps.length) {
+                    const tpRef = compra ? Math.min(...tps) : Math.max(...tps);
+                    linhas.push({
+                        price: tpRef,
+                        color: COR_PARCIAL,
+                        lineWidth: 1,
+                        lineStyle: LS.Dotted,
+                        axisLabelVisible: true,
+                        title: grp.length > 1 ? `TP MAN ${compra ? "C" : "V"}` : "TP",
+                        meta: metaMan ? { ...metaMan, tipo: "TP", chave: `MAN-TP-${ladoMan}-${ticketsMan.join("_")}` } : null,
+                    });
+                }
+            });
+
             // 2) Ordens pendentes do MT5 (quando disponiveis em mt5Dados.ordens)
             const ordPend = ((mt5Dados && Array.isArray(mt5Dados.ordens)) ? mt5Dados.ordens : [])
                 .filter((o) => String(o.ativo || o.simbolo || "").toUpperCase() === sym);
@@ -2193,21 +2527,35 @@
                 }
             });
 
-            // 3) Giro Hedge Renko (linha fina consolidada no Preco Medio por lado + parcial branca)
+            // 3) Giro Hedge Renko (+ ordens MANUAIS abertas no mesmo lado entram no PM e TP PM unificados)
             const giroAtivo = (giroDados && giroDados.ativos && giroDados.ativos[sym]) ? giroDados.ativos[sym] : null;
             const hedge = giroAtivo && giroAtivo.hedge ? giroAtivo.hedge : null;
             let temHedge = false;
-            if (hedge) {
-                const abertasH = Array.isArray(hedge.abertas) ? hedge.abertas : [];
-                const maxLadoH = Number(hedge.max_por_lado) || 5;
+            if (hedge || temGiroLadoMt5.COMPRA || temGiroLadoMt5.VENDA) {
+                const abertasH = (hedge && Array.isArray(hedge.abertas)) ? hedge.abertas : [];
+                const maxLadoH = (hedge && Number(hedge.max_por_lado)) || 5;
                 const adicionarLadoHedge = (ehCompra) => {
                     const ladoAlvo = ehCompra ? "COMPRA" : "VENDA";
-                    const lista = abertasH.filter((p) => String(p.lado || "").toUpperCase() === ladoAlvo);
+                    const posGiroLado = posReaisTodas.filter(
+                        (p) => ehPosGiroMt5(p) && ladoNormMt5(p) === ladoAlvo
+                    );
+                    const posManLado = posGiroLado.length
+                        ? posReaisTodas.filter((p) => ehPosManualMt5(p) && ladoNormMt5(p) === ladoAlvo)
+                        : [];
+                    const posLadoComb = posGiroLado.concat(posManLado);
+
+                    // Fonte unica de verdade: quando o MT5 real esta disponivel e nao ha mais posicoes
+                    // abertas nesse lado, nunca desenhar linhas/parciais fantasma de hedge.abertas.
+                    if (temMt5Real && !posLadoComb.length) return;
+
+                    const lista = temMt5Real
+                        ? posLadoComb
+                        : abertasH.filter((p) => String(p.lado || "").toUpperCase() === ladoAlvo);
                     if (!lista.length) return;
+
                     let somaPxLote = 0;
                     let somaLote = 0;
                     let somaBrl = 0;
-                    let somaPts = 0;
                     const tps = [];
                     lista.forEach((p) => {
                         const ent = Number(p.preco_entrada);
@@ -2216,48 +2564,50 @@
                             somaPxLote += ent * lt;
                             somaLote += lt;
                         }
-                        somaBrl += Number(p.pnl_brl) || 0;
-                        somaPts += Number(p.pnl_pts) || 0;
-                        const tp = Number(p.preco_alvo);
-                        if (isFinite(tp) && tp > 0) tps.push(tp);
+                        if (temMt5Real) {
+                            somaBrl += (Number(p.lucro_usd) || 0) + (Number(p.swap_usd) || 0);
+                            const tpv = Number(p.alvo);
+                            if (isFinite(tpv) && tpv > 0) tps.push(tpv);
+                        } else {
+                            somaBrl += Number(p.pnl_brl) || 0;
+                            const tpv = Number(p.preco_alvo);
+                            if (isFinite(tpv) && tpv > 0) tps.push(tpv);
+                        }
                     });
-                    const pmBackend = Number(ehCompra ? hedge.pm_compra : hedge.pm_venda);
-                    const pm = (isFinite(pmBackend) && pmBackend > 0)
-                        ? pmBackend
-                        : (somaLote > 0 ? somaPxLote / somaLote : NaN);
-                    const posGiroLado = posReaisTodas.filter(
-                        (p) => ehPosGiroMt5(p) && String(p.lado || "").toUpperCase() === ladoAlvo
-                    );
-                    const ticketsLado = posGiroLado.map((p) => Number(p.ticket)).filter((t) => t > 0);
-                    const loteMt5Lado = posGiroLado.reduce((s, p) => s + (Number(p.lote) || 0), 0);
-                    const slsMt5 = posGiroLado.map((p) => Number(p.stop)).filter((v) => isFinite(v) && v > 0);
-                    const tpsMt5 = posGiroLado.map((p) => Number(p.alvo)).filter((v) => isFinite(v) && v > 0);
+                    const pm = somaLote > 0
+                        ? (somaPxLote / somaLote)
+                        : Number(hedge ? (ehCompra ? hedge.pm_compra : hedge.pm_venda) : NaN);
+                    const ticketsLado = posLadoComb.map((p) => Number(p.ticket)).filter((t) => t > 0);
+                    const slsMt5 = posLadoComb.map((p) => Number(p.stop)).filter((v) => isFinite(v) && v > 0);
+                    const tpsMt5 = posLadoComb.map((p) => Number(p.alvo)).filter((v) => isFinite(v) && v > 0);
+                    const temManualNoLado = posManLado.length > 0;
                     const metaGiroBase = ticketsLado.length ? {
                         tickets: ticketsLado,
                         ativo: sym,
                         lado: ladoAlvo,
                         precoEntrada: pm,
-                        lote: loteMt5Lado || somaLote,
-                        origem: "GIRO",
+                        lote: somaLote,
+                        origem: temManualNoLado ? "GIRO+MANUAL" : "GIRO",
                     } : null;
 
                     if (isFinite(pm) && pm > 0) {
                         temHedge = true;
-                        const moedaH = String(hedge.moeda || moedaDoAtivo(sym)).toUpperCase();
+                        const moedaH = String((hedge && hedge.moeda) || moedaMt5 || moedaDoAtivo(sym)).toUpperCase();
                         const simbH = simboloMoeda(moedaH);
                         const pnlStr = `${somaBrl >= 0 ? "+" : "-"}${simbH} ${formatarNumero(Math.abs(somaBrl), 2)}`;
                         const qtdTag = lista.length > 1 ? `${lista.length}/${maxLadoH} PM` : `1/${maxLadoH}`;
+                        const prefGiro = temManualNoLado ? "GIRO+MAN" : "GIRO";
                         linhas.push({
                             price: pm,
                             color: ehCompra ? COR_COMPRA : COR_VENDA,
                             lineWidth: 1,
                             lineStyle: LS.Solid,
                             axisLabelVisible: true,
-                            title: `GIRO ${ehCompra ? "C" : "V"} ${qtdTag} (${pnlStr})`,
+                            title: `${prefGiro} ${ehCompra ? "C" : "V"} ${qtdTag} (${pnlStr})`,
                             meta: metaGiroBase ? { ...metaGiroBase, tipo: "ENTRADA", chave: `GIRO-ENT-${ladoAlvo}-${ticketsLado.join("_")}` } : null,
                         });
                     }
-                    const listaTpsEf = tpsMt5.length ? tpsMt5 : tps;
+                    const listaTpsEf = temMt5Real ? tpsMt5 : tps;
                     if (listaTpsEf.length) {
                         // TP do Giro tratado como parcial em branco (unificado no PM quando >= 2 pernas)
                         const proxTp = ehCompra ? Math.min(...listaTpsEf) : Math.max(...listaTpsEf);
@@ -2348,6 +2698,16 @@
                         lineStyle: LS.Solid,
                         axisLabelVisible: true,
                         title: `TEL ${compra ? "C" : "V"}${pnlTxt}`,
+                        meta: {
+                            simulada: true,
+                            tickets: [],
+                            ativo: sym,
+                            lado: compra ? "COMPRA" : "VENDA",
+                            precoEntrada: ent,
+                            origem: "TELEMETRIA_SIM",
+                            tipo: "ENTRADA",
+                            chave: `TEL-ENT-${sym}`,
+                        },
                     });
                 }
                 if (isFinite(sl) && sl > 0) {
@@ -2460,9 +2820,34 @@
         }
 
         async function executarFecharOrdemGrafico(ordem) {
+            const sym = (ordem && ordem.ativo) || ativoSelecionado;
+            if (ordem && ordem.simulada) {
+                try {
+                    const resp = await fetch(`${API_URL}/api/telemetria/posicao/fechar`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ ativo: sym }),
+                    });
+                    const dados = await resp.json().catch(() => ({}));
+                    if (resp.ok && dados.ok) {
+                        const msg = `Telemetria ${sym} encerrada`;
+                        mostrarToastGrafico(`✓ ${msg}`, true);
+                        adicionarLog("EXEC", `${msg} [botão X no gráfico]`);
+                        await atualizarGainsAtivos();
+                        atualizarLinhasOrdensGrafico(true);
+                    } else {
+                        const erro = dados.detail || dados.erro || `HTTP ${resp.status}`;
+                        mostrarToastGrafico(`⚠ ${erro}`, false);
+                        adicionarLog("ERRO", `fechar telemetria ${sym}: ${erro}`);
+                    }
+                } catch (e) {
+                    mostrarToastGrafico(`⚠ ${e.message}`, false);
+                    adicionarLog("ERRO", `fechar telemetria ${sym}: ${e.message}`);
+                }
+                return;
+            }
             const tickets = Array.isArray(ordem && ordem.tickets) ? ordem.tickets : [];
             if (!tickets.length) return;
-            const sym = ordem.ativo || ativoSelecionado;
             // Se clicou no X de uma linha de STOP ou TP, remove apenas o SL/TP (enviando 0) sem fechar a posicao
             if (ordem.tipo === "SL" || ordem.tipo === "TP") {
                 const campo = ordem.tipo === "SL" ? "sl" : "tp";
@@ -2621,7 +3006,412 @@
             });
         }
 
-        function construirEstadoRenko(ativo, velas1m, brick) {
+        // ---------- Multi-grafico: varios graficos na tela principal ----------
+        const MULTI_GRAFICO_STORAGE_KEY = "b3_multi_grafico_v1";
+        let multiGraficoAtivo = false;
+        let multiAtivos = ["", "", ""];
+        let multiPaineis = [];
+        let painelSelecionado = -1; // -1 = grafico principal; 0..2 = painel extra
+        let rafMultiPendente = false;
+        let multiLarguraPct = 33;
+        try {
+            const larguraSalva = parseFloat(localStorage.getItem("b3_multi_largura_v1") || "");
+            if (isFinite(larguraSalva) && larguraSalva >= 20 && larguraSalva <= 70) multiLarguraPct = larguraSalva;
+        } catch (e) {}
+        function aplicarLarguraMulti(notificar = true) {
+            document.documentElement.style.setProperty("--multi-col-pct", `${multiLarguraPct}%`);
+            const range = document.getElementById("multi-largura");
+            const rotulo = document.getElementById("multi-largura-valor");
+            if (range && Number(range.value) !== multiLarguraPct) range.value = String(multiLarguraPct);
+            if (rotulo) rotulo.innerText = `${Math.round(multiLarguraPct)}%`;
+            if (notificar) notificarResizeGrafico();
+        }
+        function definirLarguraMulti(valor) {
+            const n = Number(valor);
+            if (!isFinite(n)) return;
+            multiLarguraPct = Math.max(20, Math.min(70, Math.round(n)));
+            try { localStorage.setItem("b3_multi_largura_v1", String(multiLarguraPct)); } catch (e) {}
+            aplicarLarguraMulti();
+        }
+        function larguraMultiIgual() {
+            const body = document.querySelector(".yf-chart-body");
+            const toolbar = document.getElementById("yf-studies-toolbar");
+            if (!body || !toolbar) { definirLarguraMulti(50); return; }
+            const larguraBody = body.clientWidth;
+            const larguraBarra = toolbar.getBoundingClientRect().width;
+            const espacos = 16; // dois gaps de 8px (barra->principal e principal->extras)
+            if (!(larguraBody > 0)) { definirLarguraMulti(50); return; }
+            const pct = ((larguraBody - larguraBarra - espacos) / 2 / larguraBody) * 100;
+            definirLarguraMulti(Math.max(20, Math.min(70, Math.round(pct))));
+        }
+        try {
+            const salvoMulti = JSON.parse(localStorage.getItem(MULTI_GRAFICO_STORAGE_KEY) || "{}");
+            if (salvoMulti && typeof salvoMulti === "object") {
+                multiGraficoAtivo = Boolean(salvoMulti.ativo);
+                if (Array.isArray(salvoMulti.ativos)) {
+                    multiAtivos = [0, 1, 2].map((i) => String(salvoMulti.ativos[i] || "").trim().toUpperCase());
+                }
+            }
+        } catch (e) {}
+
+        function salvarMultiPrefs() {
+            try {
+                localStorage.setItem(MULTI_GRAFICO_STORAGE_KEY, JSON.stringify({ ativo: multiGraficoAtivo, ativos: multiAtivos }));
+            } catch (e) {}
+        }
+        function atualizarBotaoMultiGrafico() {
+            const btn = document.getElementById("btn-multi-grafico");
+            if (!btn) return;
+            const controles = document.getElementById("multi-controles");
+            if (controles) {
+                controles.classList.toggle("hidden", !multiGraficoAtivo);
+                controles.classList.toggle("inline-flex", multiGraficoAtivo);
+            }
+            btn.innerText = "⊞";
+            btn.title = multiGraficoAtivo ? "Multi-gráfico ligado (clique para desligar)" : "Ligar multi-gráfico (até 4 gráficos ao mesmo tempo)";
+            btn.className = multiGraficoAtivo
+                ? "px-2 py-1 text-[11px] font-semibold rounded bg-[#00c805]/20 text-[#00c805] hover:opacity-90 cursor-pointer"
+                : "px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-slate-100 hover:bg-[#3a3a3a] cursor-pointer";
+        }
+        function candidatosExtras() {
+            return ativosConhecidos.filter((a) => !ATIVOS_OCULTOS.has(a));
+        }
+        function quantidadeExtrasVisiveis() {
+            const total = candidatosExtras().length;
+            return Math.max(1, Math.min(3, total - 1));
+        }
+        function preencherExtrasPadrao() {
+            const lista = candidatosExtras();
+            const qtd = quantidadeExtrasVisiveis();
+            const outros = lista.filter((a) => a !== ativoSelecionado);
+            const pool = outros.length ? outros : lista;
+            for (let i = 0; i < 3; i++) {
+                if (i >= qtd) continue;
+                const atual = multiAtivos[i];
+                if (!atual || !lista.includes(atual) || atual === ativoSelecionado) {
+                    multiAtivos[i] = pool[i % Math.max(1, pool.length)] || "";
+                }
+            }
+        }
+        function alternarMultiGrafico() {
+            multiGraficoAtivo = !multiGraficoAtivo;
+            if (multiGraficoAtivo) preencherExtrasPadrao();
+            salvarMultiPrefs();
+            aplicarMultiGrafico();
+        }
+        function aplicarMultiGrafico() {
+            document.body.classList.toggle("multi-grafico-ativo", multiGraficoAtivo);
+            if (!multiGraficoAtivo) painelSelecionado = -1;
+            atualizarBotaoMultiGrafico();
+            aplicarLarguraMulti(false);
+            renderizarMultiPaineis();
+            atualizarSelecaoPaineis();
+            atualizarIndicadorPainel();
+            renderizarTimeframes();
+            renderizarTiposGrafico();
+            notificarResizeGrafico();
+        }
+        function atualizarOpcoesSelectsExtras() {
+            const lista = candidatosExtras();
+            multiPaineis.forEach((p, i) => {
+                if (!p.sel) return;
+                const atual = multiAtivos[i] || "";
+                const assinatura = lista.join(",") + "|" + atual;
+                if (p.sel.dataset.assinatura === assinatura) return;
+                p.sel.dataset.assinatura = assinatura;
+                p.sel.innerHTML = "";
+                const vazio = document.createElement("option");
+                vazio.value = "";
+                vazio.textContent = "(nenhum)";
+                p.sel.appendChild(vazio);
+                lista.forEach((a) => {
+                    const o = document.createElement("option");
+                    o.value = a;
+                    o.textContent = a;
+                    p.sel.appendChild(o);
+                });
+                if (atual && !lista.includes(atual)) {
+                    const o = document.createElement("option");
+                    o.value = atual;
+                    o.textContent = atual;
+                    p.sel.appendChild(o);
+                }
+                p.sel.value = atual;
+            });
+        }
+        function renderizarMultiPaineis() {
+            const col = document.getElementById("yf-multi-col");
+            if (!col) return;
+            multiPaineis.forEach((p) => { try { if (p.chart) p.chart.remove(); } catch (e) {} });
+            multiPaineis = [];
+            if (!multiGraficoAtivo) {
+                col.classList.add("hidden");
+                col.classList.remove("flex");
+                col.innerHTML = "";
+                return;
+            }
+            col.classList.remove("hidden");
+            col.classList.add("flex");
+            col.innerHTML = "";
+            const qtdExtras = quantidadeExtrasVisiveis();
+            for (let i = 0; i < qtdExtras; i++) {
+                const card = document.createElement("div");
+                card.className = "yf-card p-1.5 flex-1 min-h-0 flex flex-col yf-extra-painel";
+                const head = document.createElement("div");
+                head.className = "flex items-center justify-between gap-1 mb-1 shrink-0";
+                const sel = document.createElement("select");
+                sel.className = "bg-[#121212] text-white font-bold border border-[#333] rounded px-1 py-0.5 text-[11px] cursor-pointer focus:outline-none min-w-0 max-w-[55%]";
+                sel.title = "Escolha o ativo deste painel";
+                const preco = document.createElement("span");
+                preco.className = "text-[11px] font-mono font-semibold text-slate-100 whitespace-nowrap";
+                preco.innerText = "--";
+                head.appendChild(sel);
+                head.appendChild(preco);
+                const box = document.createElement("div");
+                box.className = "yf-multi-canvas flex-1 min-h-0";
+                box.title = "Duplo clique: abrir este ativo no grafico principal";
+                card.appendChild(head);
+                card.appendChild(box);
+                col.appendChild(card);
+                const painel = {
+                    chart: null, serie: null, chave: null, box, sel, preco, card,
+                    ultimoTempo: 0,
+                    timeframe: timeframeSelecionado,
+                    tipo: tipoGraficoSelecionado,
+                    estadoRenko: null,
+                    renkoAssinatura: "",
+                };
+                multiPaineis.push(painel);
+                card.addEventListener("pointerdown", () => selecionarPainel(i));
+                sel.onchange = () => {
+                    multiAtivos[i] = sel.value || "";
+                    salvarMultiPrefs();
+                    if (painel.serie && painel.chart) { try { painel.chart.removeSeries(painel.serie); } catch (e) {} }
+                    painel.serie = null;
+                    painel.chave = null;
+                    painel.estadoRenko = null;
+                    selecionarPainel(i);
+                    desenharExtra(i, true);
+                    atualizarIndicadorPainel();
+                };
+                box.addEventListener("dblclick", () => {
+                    if (multiAtivos[i]) selecionarAtivo(multiAtivos[i]);
+                });
+            }
+            if (painelSelecionado >= qtdExtras) painelSelecionado = -1;
+            atualizarOpcoesSelectsExtras();
+            multiPaineis.forEach((p, i) => {
+                if (multiAtivos[i]) garantirGraficoExtra(p);
+            });
+            setTimeout(() => multiPaineis.forEach((_, i) => desenharExtra(i, true)), 20);
+            atualizarIndicadorPainel();
+        }
+        function garantirGraficoExtra(p) {
+            if (!p || !p.box || typeof LightweightCharts === "undefined") return null;
+            if (!p.chart) {
+                p.chart = LightweightCharts.createChart(p.box, {
+                    autoSize: true,
+                    layout: { background: { color: "#121212" }, textColor: "#9aa0a6", fontSize: 10, attributionLogo: false },
+                    grid: { vertLines: { visible: false }, horzLines: { visible: false } },
+                    rightPriceScale: { borderColor: "#2a2a2a", scaleMargins: { top: 0.08, bottom: 0.08 } },
+                    timeScale: { borderColor: "#2a2a2a", timeVisible: true, secondsVisible: false, rightOffset: 4 },
+                    crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+                    handleScroll: true,
+                    handleScale: true,
+                });
+            }
+            return p.chart;
+        }
+        function atualizarRenkoDoPainel(p, precoVivo, brick) {
+            const st = p.estadoRenko;
+            if (!st || !(brick > 0) || !isFinite(precoVivo) || precoVivo <= 0) return;
+            const novos = [];
+            let guarda = 0;
+            while (precoVivo - st.base >= brick - 1e-12 && guarda < 50) {
+                const open = st.base;
+                const close = st.base + brick;
+                const tijolo = { time: st.tempoAberto, open, high: close, low: open, close };
+                st.fechados.push(tijolo);
+                novos.push(tijolo);
+                st.base = close;
+                st.tempoAberto += 60;
+                guarda++;
+            }
+            guarda = 0;
+            while (st.base - precoVivo >= brick - 1e-12 && guarda < 50) {
+                const open = st.base;
+                const close = st.base - brick;
+                const tijolo = { time: st.tempoAberto, open, high: open, low: close, close };
+                st.fechados.push(tijolo);
+                novos.push(tijolo);
+                st.base = close;
+                st.tempoAberto += 60;
+                guarda++;
+            }
+            if (st.fechados.length > 1500) st.fechados.splice(0, st.fechados.length - 1500);
+            const aberto = {
+                time: st.tempoAberto,
+                open: st.base,
+                high: Math.max(st.base, precoVivo),
+                low: Math.min(st.base, precoVivo),
+                close: precoVivo,
+            };
+            try {
+                novos.forEach((t) => p.serie.update(t));
+                p.serie.update(aberto);
+            } catch (e) {
+                p.serie.setData([...st.fechados, aberto]);
+            }
+        }
+        function desenharExtra(indice, forcarRecriar = false) {
+            const p = multiPaineis[indice];
+            if (!p) return;
+            const ativo = multiAtivos[indice] || "";
+            const d = ativo ? (estado[ativo] || {}) : {};
+            p.preco.innerText = ativo && isFinite(Number(d.last)) ? formatarPreco(Number(d.last), ativo) : "--";
+            if (!ativo) {
+                if (p.serie && p.chart) { try { p.chart.removeSeries(p.serie); } catch (e) {} }
+                p.serie = null;
+                p.chave = null;
+                p.estadoRenko = null;
+                return;
+            }
+            const chart = garantirGraficoExtra(p);
+            if (!chart) return;
+            const histAtivo = historico[ativo] || {};
+            const velas1m = histAtivo.velas1m || [];
+            const pf = precisaoDoAtivo(ativo);
+            const priceFormat = { type: "price", precision: pf.precision, minMove: pf.minMove };
+            const tf = p.timeframe || "1m";
+            const tipo = p.tipo || "linha";
+            const brick = tipo === "renko" ? brickSizeDoAtivo(ativo) : null;
+            const chave = tipo === "renko"
+                ? `${ativo}|renko|${brick}|${pf.precision}`
+                : `${ativo}|${tipo}|${tf}|${pf.precision}`;
+            const precisaRecriar = forcarRecriar || chave !== p.chave || !p.serie;
+            if (precisaRecriar) {
+                if (p.serie) { try { chart.removeSeries(p.serie); } catch (e) {} p.serie = null; }
+                if (tipo === "candle" || tipo === "renko") {
+                    p.serie = chart.addCandlestickSeries({
+                        upColor: "#00c805", downColor: "#ff3b30",
+                        borderVisible: false, wickVisible: true,
+                        wickUpColor: "#00c805", wickDownColor: "#ff3b30",
+                        priceFormat,
+                    });
+                } else {
+                    p.serie = chart.addAreaSeries({
+                        lineColor: "#00c805",
+                        topColor: "rgba(0,200,5,0.25)",
+                        bottomColor: "rgba(0,0,0,0)",
+                        lineWidth: 2,
+                        priceFormat,
+                    });
+                }
+                p.chave = chave;
+                p.ultimoTempo = 0;
+                p.estadoRenko = null;
+                p.renkoAssinatura = "";
+            }
+            if (tipo === "renko") {
+                if (velas1m.length < 2) {
+                    try { p.serie.setData([]); } catch (e) {}
+                    return;
+                }
+                const assinatura = `${velas1m.length}|${velas1m[velas1m.length - 1].time}|${brick}`;
+                if (precisaRecriar || !p.estadoRenko || p.renkoAssinatura !== assinatura) {
+                    const st = construirEstadoRenko(ativo, velas1m, brick, false);
+                    p.estadoRenko = st;
+                    p.renkoAssinatura = assinatura;
+                    if (!st) { try { p.serie.setData([]); } catch (e) {} return; }
+                    const precoVivo = Number(d.last) || Number(velas1m[velas1m.length - 1].close);
+                    const aberto = {
+                        time: st.tempoAberto,
+                        open: st.base,
+                        high: Math.max(st.base, precoVivo),
+                        low: Math.min(st.base, precoVivo),
+                        close: precoVivo,
+                    };
+                    p.serie.setData([...st.fechados, aberto]);
+                    chart.timeScale().fitContent();
+                    return;
+                }
+                const precoVivo = Number(d.last) || Number(velas1m[velas1m.length - 1].close);
+                atualizarRenkoDoPainel(p, precoVivo, brick);
+                return;
+            }
+            let pontos = [];
+            let pontosCandle = [];
+            if (velas1m.length >= 2) {
+                const segundos = TF_SEGUNDOS[tf] || 60;
+                const velas = agregarVelas(velas1m, segundos);
+                if (tipo === "candle") {
+                    pontosCandle = velas;
+                } else {
+                    pontos = velas.map((v) => ({ time: v.time, value: v.close }));
+                }
+            } else {
+                const precos = histAtivo.precos || [];
+                const tempos = histAtivo.tempos || [];
+                let ultT = 0;
+                for (let k = 0; k < precos.length; k++) {
+                    let tDisp = paraTempoGrafico(tempos[k] || 0);
+                    if (tDisp <= ultT) tDisp = ultT + 1;
+                    ultT = tDisp;
+                    if (tipo === "candle") {
+                        pontosCandle.push({ time: tDisp, open: precos[k], high: precos[k], low: precos[k], close: precos[k] });
+                    } else {
+                        pontos.push({ time: tDisp, value: precos[k] });
+                    }
+                }
+            }
+            const dados = tipo === "candle" ? pontosCandle : pontos;
+            if (!dados.length) return;
+            const ultimo = dados[dados.length - 1];
+            if (precisaRecriar || p.ultimoTempo === 0 || ultimo.time < p.ultimoTempo) {
+                p.serie.setData(dados);
+                p.ultimoTempo = ultimo.time;
+                if (precisaRecriar) chart.timeScale().fitContent();
+            } else {
+                try {
+                    p.serie.update(ultimo);
+                    p.ultimoTempo = ultimo.time;
+                } catch (e) {
+                    p.serie.setData(dados);
+                    p.ultimoTempo = ultimo.time;
+                }
+            }
+        }
+        function desenharTodosExtras(forcarRecriar = false) {
+            if (!multiGraficoAtivo) return;
+            multiPaineis.forEach((_, i) => { try { desenharExtra(i, forcarRecriar); } catch (e) {} });
+        }
+        function agendarAtualizacaoExtras(ativo = null) {
+            if (!multiGraficoAtivo) return;
+            if (ativo && !multiAtivos.slice(0, multiPaineis.length).includes(ativo)) return;
+            if (rafMultiPendente) return;
+            rafMultiPendente = true;
+            requestAnimationFrame(() => {
+                rafMultiPendente = false;
+                desenharTodosExtras(false);
+            });
+        }
+        function sincronizarMultiAposAtivos() {
+            if (!multiGraficoAtivo) return;
+            if (multiPaineis.length !== quantidadeExtrasVisiveis()) {
+                preencherExtrasPadrao();
+                salvarMultiPrefs();
+                renderizarMultiPaineis();
+            } else {
+                atualizarOpcoesSelectsExtras();
+                desenharTodosExtras(true);
+            }
+        }
+        function iniciarMultiGrafico() {
+            atualizarOpcoesSelectsExtras();
+            aplicarMultiGrafico();
+        }
+
+        function construirEstadoRenko(ativo, velas1m, brick, guardarEstado = true) {
             const fechados = [];
             if (!velas1m.length || !(brick > 0)) return null;
             const p0 = Number(velas1m[0].open ?? velas1m[0].close);
@@ -2680,7 +3470,7 @@
                 ultimoFechadoCount: fechados.length,
                 plotado: false,
             };
-            estadoRenko[ativo] = st;
+            if (guardarEstado) estadoRenko[ativo] = st;
             return st;
         }
 
@@ -3497,6 +4287,9 @@
             const status = document.getElementById("giro-status");
             if (!caixa) return;
             giroDados = giro || null;
+            if (!document.getElementById("view-camadas")?.classList.contains("hidden")) {
+                renderizarCamadas();
+            }
             if (!giro) {
                 if (status) status.innerText = "SEM DADOS";
                 caixa.innerText = "Sem estado em b3:executor:giro. O executor precisa estar rodando com o giro ativo.";
@@ -4059,6 +4852,25 @@
                     el("efi-melhor").innerText = formatarMoeda(totLiq, 2, moedaMt5);
                     el("efi-melhor").className = `text-2xl font-mono font-bold ${totLiq > 0 ? "text-[#00c805]" : totLiq < 0 ? "text-[#ff3b30]" : "text-white"}`;
                 }
+                // Curva de capital (cumulativo dos negocios MT5, na ordem do dia)
+                const filtroSet = filtrosEfiSelecionados.size ? filtrosEfiSelecionados : null;
+                const negocios = Array.isArray(diaMt5.negocios) ? diaMt5.negocios.slice() : [];
+                const ordenados = negocios
+                    .filter((n) => !filtroSet || filtroSet.has(String(n.ativo || "").toUpperCase()))
+                    .sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
+                // Ajusta o inicio para bater com o total (o backend guarda apenas os ultimos 200 negocios)
+                const sumShown = ordenados.reduce((s, n) => s + (Number(n.liquido) || 0), 0);
+                const offsetInicial = filtroSet ? 0 : ((Number(diaMt5.realizado) || 0) - sumShown);
+                let cum = offsetInicial;
+                const pontosEquity = ordenados.map((n) => { cum += Number(n.liquido) || 0; return cum; });
+                const infoEq = document.getElementById("efi-equity-info");
+                if (infoEq) {
+                    const final = pontosEquity.length ? pontosEquity[pontosEquity.length - 1] : 0;
+                    infoEq.innerText = `${pontosEquity.length} negócio(s) • final ${formatarMoeda(final, 2, moedaMt5)}`;
+                    infoEq.className = `text-[11px] font-mono ${final >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
+                }
+                desenharCurvaCapital("efi-equity-canvas", pontosEquity, moedaMt5);
+
                 const status = el("efi-status");
                 if (status) {
                     status.innerText = `${ativos.length} ativo(s) • ${diaMt5.data_brt || "Hoje"}`;
@@ -4095,6 +4907,79 @@
                     </tr>`;
                 }).join("") : "<tr><td colspan='10' class='py-4 text-center text-[#9aa0a6]'>Sem dados.</td></tr>";
             }
+            // Curva de capital (fallback por decisoes)
+            const decisoesEq = (dados.decisoes || []).slice().sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
+            let cumEq = 0;
+            const ptsEq = decisoesEq.map((d) => { const p = pnlUsdDaDecisao(d); if (p !== null) cumEq += p; return cumEq; });
+            const infoEq2 = document.getElementById("efi-equity-info");
+            if (infoEq2 && ptsEq.length) {
+                const final = ptsEq[ptsEq.length - 1];
+                infoEq2.innerText = `${ptsEq.length} decisão(ões) • final ${formatarMoeda(final, 2, moedaDoAtivo(decisoesEq[decisoesEq.length-1]?.ativo))}`;
+                infoEq2.className = `text-[11px] font-mono ${final >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
+            }
+            desenharCurvaCapital("efi-equity-canvas", ptsEq, moedaPerfil());
+        }
+
+        function desenharCurvaCapital(canvasId, pontos, moeda) {
+            const canvas = document.getElementById(canvasId);
+            if (!canvas) return;
+            const ctx = canvas.getContext("2d");
+            const dpr = window.devicePixelRatio || 1;
+            const rect = canvas.getBoundingClientRect();
+            const w = Math.max(10, rect.width || canvas.clientWidth || 600);
+            const h = Math.max(10, rect.height || canvas.clientHeight || 260);
+            canvas.width = w * dpr;
+            canvas.height = h * dpr;
+            canvas.style.width = w + "px";
+            canvas.style.height = h + "px";
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, w, h);
+            ctx.fillStyle = "#121212";
+            ctx.fillRect(0, 0, w, h);
+            const pad = { l: 46, r: 12, t: 12, b: 24 };
+            const pw = w - pad.l - pad.r;
+            const ph = h - pad.t - pad.b;
+            if (!pontos || !pontos.length) {
+                ctx.fillStyle = "#9aa0a6";
+                ctx.font = "11px sans-serif";
+                ctx.textAlign = "center";
+                ctx.fillText("Sem dados para a curva", w / 2, h / 2);
+                return;
+            }
+            const vals = pontos.concat([0]);
+            let min = Math.min.apply(null, vals);
+            let max = Math.max.apply(null, vals);
+            if (min === max) { min -= 1; max += 1; }
+            const range = max - min;
+            const n = pontos.length;
+            const x = (i) => pad.l + (n > 1 ? (i / (n - 1)) * pw : pw / 2);
+            const y = (v) => pad.t + (1 - (v - min) / range) * ph;
+            const y0 = y(0);
+            ctx.strokeStyle = "rgba(255,255,255,0.15)";
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(pad.l, y0); ctx.lineTo(w - pad.r, y0); ctx.stroke();
+            ctx.fillStyle = "#9aa0a6";
+            ctx.font = "9px monospace";
+            ctx.textAlign = "right";
+            ctx.fillText(max.toFixed(0), pad.l - 4, pad.t + 8);
+            ctx.fillText(min.toFixed(0), pad.l - 4, h - pad.b);
+            ctx.fillText("0", pad.l - 4, y0 + 3);
+            const last = pontos[pontos.length - 1];
+            ctx.strokeStyle = last >= 0 ? "#00c805" : "#ff3b30";
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            pontos.forEach((v, i) => { if (i === 0) ctx.moveTo(x(i), y(v)); else ctx.lineTo(x(i), y(v)); });
+            ctx.stroke();
+            ctx.lineTo(x(n - 1), y0);
+            ctx.lineTo(x(0), y0);
+            ctx.closePath();
+            const grad = ctx.createLinearGradient(0, pad.t, 0, h - pad.b);
+            if (last >= 0) { grad.addColorStop(0, "rgba(0,200,5,0.28)"); grad.addColorStop(1, "rgba(0,200,5,0)"); }
+            else { grad.addColorStop(0, "rgba(255,59,48,0)"); grad.addColorStop(1, "rgba(255,59,48,0.28)"); }
+            ctx.fillStyle = grad;
+            ctx.fill();
+            ctx.fillStyle = last >= 0 ? "#00c805" : "#ff3b30";
+            ctx.beginPath(); ctx.arc(x(n - 1), y(last), 3, 0, Math.PI * 2); ctx.fill();
         }
 
         async function carregarStatusInicial() {
@@ -4159,6 +5044,7 @@
                     selecionarAtivo(ativosConhecidos[0]);
                 }
                 renderizarSidebar();
+                sincronizarMultiAposAtivos();
             } else {
                 autorizados.forEach((a) => garantirAtivo(a));
             }
@@ -4322,12 +5208,11 @@
         }
         function atualizarSeletorMercado() {
             const ehB3 = ehPerfilB3();
-            const btnForex = document.getElementById("btn-mercado-forex");
-            const btnB3 = document.getElementById("btn-mercado-b3");
-            const ativoCls = "px-2 py-1 text-[11px] font-bold rounded-md transition cursor-pointer bg-[#00c805] text-black";
-            const inativoCls = "px-2 py-1 text-[11px] font-semibold rounded-md transition cursor-pointer text-[#9aa0a6] hover:text-white";
-            if (btnForex) btnForex.className = ehB3 ? inativoCls : ativoCls;
-            if (btnB3) btnB3.className = ehB3 ? ativoCls : inativoCls;
+            const btn = document.getElementById("btn-mercado");
+            if (btn) {
+                btn.innerText = ehB3 ? "B3" : "FOREX";
+                btn.title = ehB3 ? "Clique para ir para Forex" : "Clique para ir para B3";
+            }
             document.title = ehB3 ? "AI Trader · B3 (WIN/WDO · BRL)" : "AI Trader · Forex & Ouro (USD)";
             definirFavicon(ehB3 ? "#2563eb" : "#00c805", ehB3 ? "#ffffff" : "#000000", ehB3 ? "B3" : "FX");
             atualizarRotulosMoeda();
@@ -4335,6 +5220,9 @@
             if (location.pathname === "/" || location.pathname === "/index.html") {
                 try { history.replaceState(null, "", rotaEsperada); } catch (e) {}
             }
+        }
+        function alternarMercado() {
+            trocarMercado(ehPerfilB3() ? "forex" : "b3");
         }
         function trocarMercado(destino) {
             const hostAtual = location.hostname || "localhost";
@@ -4353,6 +5241,11 @@
         renderizarTiposGrafico();
         mostrarPagina("grafico");
         selecionarAtivo(ativosConhecidos[0] || "USTEC");
+        const elGraficoPrincipal = document.getElementById("yf-chart");
+        if (elGraficoPrincipal) elGraficoPrincipal.addEventListener("pointerdown", () => selecionarPainel(-1));
+        const elBarraEstudos = document.getElementById("yf-studies-toolbar");
+        if (elBarraEstudos) elBarraEstudos.addEventListener("pointerdown", () => selecionarPainel(-1));
+        iniciarMultiGrafico();
         conectarWebSocket();
         setInterval(() => { atualizarFrescor(); atualizarMetricas(); renderizarSidebar(); atualizarGainsAtivos(); carregarAlertas(); if (document.getElementById("view-operacoes") && !document.getElementById("view-operacoes").classList.contains("hidden")) carregarOperacoes(); if (document.getElementById("view-eficiencia") && !document.getElementById("view-eficiencia").classList.contains("hidden")) carregarEficiencia(); if (document.getElementById("view-camadas") && !document.getElementById("view-camadas").classList.contains("hidden")) { carregarControlesAtivos(); carregarCamadas(); } }, 5000);
     </script>
