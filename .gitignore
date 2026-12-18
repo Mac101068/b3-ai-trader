@@ -12,6 +12,8 @@ __pycache__/
 # Dados gerados e logs
 dados/caminhos/
 dados/caminhos_b3/
+dados/historico_pnl_diario*.json
+.export_tmp/
 logs/
 tools/
 *.log

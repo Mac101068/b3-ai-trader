@@ -32,11 +32,12 @@ def main() -> int:
     dataset_slug = f"{user}/b3-ai-trader-kaggle"
     kernel_slug = f"{user}/otimizar-forex-e-ouro-b3-ai-trader"
     so_baixar = "--so-baixar" in sys.argv
+    forcar_export = "--forcar-export" in sys.argv
 
     if not so_baixar:
         # 1. Garante pacote zip atualizado
         zip_path = PROJETO / "b3-ai-trader-kaggle.zip"
-        if not zip_path.exists() or (time.time() - zip_path.stat().st_mtime) > 1800:
+        if forcar_export or not zip_path.exists() or (time.time() - zip_path.stat().st_mtime) > 1800:
             print("[1b] Atualizando b3-ai-trader-kaggle.zip...")
             subprocess.run([sys.executable, str(PROJETO / "exportar_para_kaggle.py")], cwd=str(PROJETO), check=True)
 

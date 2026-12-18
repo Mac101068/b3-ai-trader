@@ -73,8 +73,17 @@ def main() -> int:
     parser.add_argument("--saida", default=str(SAIDA_PADRAO))
     args = parser.parse_args()
     saida = Path(args.saida)
+
+    # Backup de deals da conta DEMO alvo caso algum terminal esteja logado em outra conta no momento
+    backups_deals: dict[str, bytes] = {}
     if saida.exists():
-        saida.unlink()
+        try:
+            with zipfile.ZipFile(saida, "r") as z_old:
+                for nome_bkp in ("mt5_deals.json", "mt5_deals_b3.json"):
+                    if nome_bkp in z_old.namelist():
+                        backups_deals[nome_bkp] = z_old.read(nome_bkp)
+        except Exception:
+            pass
 
     tmp = RAIZ / ".export_tmp"
     tmp.mkdir(exist_ok=True)
@@ -113,24 +122,64 @@ def main() -> int:
         if src.exists():
             shutil.copy2(src, tmp / script_nome)
 
+    # copia historicos diarios de PnL (Forex USD e B3 BRL) se existirem
+    for hist_nome in ("historico_pnl_diario.json", "historico_pnl_diario_b3.json"):
+        src_h = RAIZ / "dados" / hist_nome
+        if src_h.exists():
+            shutil.copy2(src_h, tmp / hist_nome)
+
     exportar_estado_redis(tmp, url_redis(), "estado_redis.json")
     # Tambem exporta estado da B3 (Redis DB 1: Giro Hedge B3, config WIN/WDO, decisoes)
     url_b3 = url_redis().rsplit("/", 1)[0] + "/1"
     exportar_estado_redis(tmp, url_b3, "estado_redis_b3.json")
 
-    # exporta deals reais recentes do MT5 Forex e MT5 B3 (somente leitura, opcional)
-    def _exportar_deals(nome_arq: str, mt5_path: str | None = None) -> None:
+    # exporta deals reais recentes do MT5 Forex e MT5 B3 (somente leitura, blindado por conta DEMO)
+    def _exportar_deals(
+        nome_arq: str,
+        mt5_path: str | None = None,
+        conta_esperada: int | None = None,
+        moeda_padrao: str = "USD",
+        exportar_ticks_simbolos: list[str] | None = None,
+    ) -> None:
+        usou_backup = False
         try:
+            import csv
             import datetime as _dt
+            import time as _time
+            from zoneinfo import ZoneInfo
             import MetaTrader5 as mt5
+
             ok = mt5.initialize(path=mt5_path) if mt5_path else mt5.initialize()
             if not ok:
-                return
+                raise RuntimeError("mt5.initialize falhou")
             try:
+                acc = mt5.account_info()
+                login_atual = int(acc.login) if acc else None
+                if conta_esperada and login_atual != conta_esperada:
+                    print(
+                        f"AVISO: {nome_arq} esperava conta DEMO {conta_esperada}, mas terminal esta em {login_atual}; "
+                        f"preservando backup anterior."
+                    )
+                    if nome_arq in backups_deals:
+                        (tmp / nome_arq).write_bytes(backups_deals[nome_arq])
+                        usou_backup = True
+                    return
+
+                # Estima offset do servidor MT5 em relacao ao UTC (ex.: Tickmill +7200, XP -10800)
+                agora_utc_ts = _time.time()
+                offset_srv_s = 0
+                candidatos = list(exportar_ticks_simbolos or []) + ["WING27", "WDOF27", "XAUUSD", "GBPUSD", "EURUSD"]
+                for sym_tk in candidatos:
+                    tk_ref = mt5.symbol_info_tick(sym_tk)
+                    if tk_ref is not None and int(getattr(tk_ref, "time", 0) or 0) > 1_500_000_000:
+                        diff = float(tk_ref.time) - agora_utc_ts
+                        if abs(diff) <= 14 * 3600:
+                            offset_srv_s = int(round(diff / 1800.0) * 1800)
+                            break
+
                 fim = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None) + _dt.timedelta(days=1)
                 ini = fim - _dt.timedelta(days=14)
                 deals = mt5.history_deals_get(ini, fim) or []
-                acc = mt5.account_info()
                 lista_deals = [
                     {
                         "ticket": int(d.ticket),
@@ -144,6 +193,7 @@ def main() -> int:
                         "commission": float(d.commission),
                         "swap": float(d.swap),
                         "magic": int(d.magic),
+                        "comment": str(getattr(d, "comment", "") or ""),
                     }
                     for d in deals
                     if d.symbol
@@ -151,29 +201,92 @@ def main() -> int:
                 (tmp / nome_arq).write_text(
                     json.dumps(
                         {
-                            "conta": int(acc.login) if acc else None,
-                            "moeda": str(acc.currency) if acc else "USD",
+                            "conta": login_atual,
+                            "moeda": str(acc.currency) if acc and acc.currency else moeda_padrao,
                             "saldo": float(acc.balance) if acc else None,
+                            "offset_srv_s": offset_srv_s,
+                            "exportado_em": _dt.datetime.now(_dt.timezone.utc).isoformat(),
                             "deals": lista_deals,
                         },
                         ensure_ascii=False,
                     ),
                     encoding="utf-8",
                 )
-                print(f"{len(lista_deals)} deals MT5 exportados -> {nome_arq}")
+                print(f"{len(lista_deals)} deals MT5 (conta {login_atual}, offset {offset_srv_s}s) exportados -> {nome_arq}")
+
+                # Exporta ticks reais do pregao de hoje para simulacao de protecao de cauda no Kaggle
+                if exportar_ticks_simbolos:
+                    tz_brt = ZoneInfo("America/Sao_Paulo")
+                    agora_brt = _dt.datetime.now(tz_brt)
+                    ini_dia_brt = agora_brt.replace(hour=8, minute=55, second=0, microsecond=0)
+                    fim_dia_brt = agora_brt.replace(hour=18, minute=0, second=0, microsecond=0)
+                    ini_srv_dt = _dt.datetime.fromtimestamp(
+                        ini_dia_brt.astimezone(_dt.timezone.utc).timestamp() + offset_srv_s,
+                        _dt.timezone.utc,
+                    ).replace(tzinfo=None)
+                    fim_srv_dt = _dt.datetime.fromtimestamp(
+                        fim_dia_brt.astimezone(_dt.timezone.utc).timestamp() + offset_srv_s,
+                        _dt.timezone.utc,
+                    ).replace(tzinfo=None)
+                    for sym in exportar_ticks_simbolos:
+                        mt5.symbol_select(sym, True)
+                        ticks = mt5.copy_ticks_range(sym, ini_srv_dt, fim_srv_dt, mt5.COPY_TICKS_ALL)
+                        if ticks is None or len(ticks) == 0:
+                            print(f"aviso: sem ticks de {sym} no intervalo de hoje")
+                            continue
+                        arq_ticks = tmp / f"ticks_b3_{sym}.csv"
+                        n_gravados = 0
+                        ult_key = None
+                        with arq_ticks.open("w", newline="", encoding="utf-8") as fh:
+                            w = csv.writer(fh)
+                            w.writerow(["t_brt_s", "bid", "ask", "last"])
+                            for tk in ticks:
+                                bid = float(tk["bid"])
+                                ask = float(tk["ask"])
+                                last = float(tk["last"])
+                                if last <= 0:
+                                    last = bid or ask
+                                if last <= 0:
+                                    continue
+                                chave = (bid, ask, last)
+                                if chave == ult_key:
+                                    continue
+                                ult_key = chave
+                                # Converte timestamp do servidor para BRT epoch (UTC - 3h)
+                                t_utc_s = int(tk["time"]) - offset_srv_s
+                                t_brt_s = t_utc_s - 3 * 3600
+                                w.writerow([t_brt_s, bid, ask, last])
+                                n_gravados += 1
+                        print(f"{n_gravados} ticks (de {len(ticks)} brutos) exportados -> {arq_ticks.name}")
             finally:
                 mt5.shutdown()
         except Exception as exc:
             print(f"aviso: nao exportei {nome_arq} ({exc})")
+            if not usou_backup and nome_arq in backups_deals and not (tmp / nome_arq).exists():
+                (tmp / nome_arq).write_bytes(backups_deals[nome_arq])
+                print(f"       backup anterior restaurado para {nome_arq}")
 
-    _exportar_deals("mt5_deals.json", r"C:\Program Files\Tickmill MT5 Terminal\terminal64.exe")
-    _exportar_deals("mt5_deals_b3.json", r"C:\Program Files\MetaTrader 5 Terminal\terminal64.exe")
+    _exportar_deals(
+        "mt5_deals.json",
+        r"C:\Program Files\Tickmill MT5 Terminal\terminal64.exe",
+        conta_esperada=25408677,
+        moeda_padrao="USD",
+    )
+    _exportar_deals(
+        "mt5_deals_b3.json",
+        r"C:\Program Files\MetaTrader 5 Terminal\terminal64.exe",
+        conta_esperada=50534540,
+        moeda_padrao="BRL",
+        exportar_ticks_simbolos=["WDOF27", "WING27"],
+    )
 
-    # cria zip
-    with zipfile.ZipFile(saida, "w", zipfile.ZIP_DEFLATED) as z:
+    # cria zip temporario e substitui atomicamente no final
+    saida_tmp = saida.with_suffix(".zip.tmp")
+    with zipfile.ZipFile(saida_tmp, "w", zipfile.ZIP_DEFLATED) as z:
         for f in tmp.rglob("*"):
             if f.is_file():
                 z.write(f, f.relative_to(tmp))
+    saida_tmp.replace(saida)
     shutil.rmtree(tmp)
     print(f"pacote criado: {saida} ({saida.stat().st_size} bytes)")
     return 0

@@ -1,6 +1,7 @@
 """API de controle e telemetria do B3 AI Trader."""
 
 import asyncio
+import glob
 import json
 import logging
 import os
@@ -9,7 +10,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -44,6 +45,28 @@ CANAL_COMANDOS = os.getenv("REDIS_CANAL_COMANDOS", "b3:canal:comandos")
 CANAL_TELEMETRIA = os.getenv("REDIS_CANAL_TELEMETRIA", "b3:canal:telemetria")
 
 redis_client: Optional[aioredis.Redis] = None
+
+
+def _eh_perfil_b3() -> bool:
+    """Identifica se esta instancia da API atende o perfil B3 (BRL) ou Forex (USD)."""
+    env_file = (os.getenv("B3_ENV_FILE") or "").strip().lower()
+    if env_file.endswith(".env.b3"):
+        return True
+    if REDIS_URL.rstrip("/").endswith("/1") or "b3xp:" in CANAL_TELEMETRIA.lower():
+        return True
+    ativos_env = [a.strip().upper() for a in os.getenv("EXECUTOR_ATIVOS", "").split(",") if a.strip()]
+    if ativos_env and all(a.startswith(("WIN", "IND", "WDO", "DOL", "BIT")) for a in ativos_env):
+        return True
+    return False
+
+
+def _moeda_perfil() -> str:
+    return "BRL" if _eh_perfil_b3() else "USD"
+
+
+def _simbolo_moeda(moeda: Optional[str] = None) -> str:
+    m = (moeda or _moeda_perfil()).strip().upper()
+    return "R$" if m == "BRL" else "US$"
 
 
 def get_redis() -> aioredis.Redis:
@@ -159,10 +182,12 @@ def _normalizar_barra_utc(barra: Any, offset_s: int) -> Optional[dict]:
         return None
     t = int(barra["t"])
     agora = int(time.time())
-    if offset_s and t > agora + 120:
-        t -= offset_s
-    elif t > agora + 120:
-        # Fallback caso o offset ainda nao tenha sido medido
+    if offset_s:
+        # Aplica -offset_s quando aproxima a barra do UTC atual (suporta fusos + e - sem dupla conversao)
+        if abs((t - offset_s) - agora) < abs(t - agora) - 60:
+            t -= offset_s
+    elif abs(t - agora) > 600 and abs(t - agora) <= 14 * 3600:
+        # Fallback caso o offset ainda nao tenha sido medido (positivo ou negativo, multiplos de 15 min)
         t -= int(round((t - agora) / 900.0) * 900)
     return {
         "t": t,
@@ -323,10 +348,10 @@ async def _ler_auxiliares_lote(redis: aioredis.Redis) -> tuple:
         pipe = redis.pipeline()
         pipe.get(CHAVE_ESTADO_IA)
         pipe.hgetall(CHAVE_EXECUTOR_ESTATISTICAS)
-        pipe.hlen(CHAVE_EXECUTOR_ABERTAS)
+        pipe.hgetall(CHAVE_EXECUTOR_ABERTAS)
         pipe.get(CHAVE_MT5_POSICOES)
         pipe.get(CHAVE_EXECUTOR_GIRO)
-        bruto_ia, bruto_exec, abertas_exec, bruto_mt5, bruto_giro = await pipe.execute()
+        bruto_ia, bruto_exec, abertas_raw, bruto_mt5, bruto_giro = await pipe.execute()
     except Exception as exc:
         logger.warning("falha ao ler auxiliares no Redis: %s", exc)
         return None, None, None, None
@@ -334,21 +359,29 @@ async def _ler_auxiliares_lote(redis: aioredis.Redis) -> tuple:
     ia = _decodificar(bruto_ia) if bruto_ia else None
     ia = ia if isinstance(ia, dict) else None
 
+    abertas_detalhe = {}
+    if isinstance(abertas_raw, dict):
+        for k_ab, v_ab in abertas_raw.items():
+            dec_ab = _decodificar(v_ab)
+            if isinstance(dec_ab, dict):
+                abertas_detalhe[str(k_ab).strip().upper()] = dec_ab
+
     executor = None
-    if bruto_exec:
-        acertos = _numero(bruto_exec.get("acertos"))
-        erros = _numero(bruto_exec.get("erros"))
+    if bruto_exec or abertas_detalhe:
+        acertos = _numero((bruto_exec or {}).get("acertos"))
+        erros = _numero((bruto_exec or {}).get("erros"))
         decididas = acertos + erros
         executor = {
-            "entradas": int(_numero(bruto_exec.get("entradas"))),
+            "entradas": int(_numero((bruto_exec or {}).get("entradas"))),
             "acertos": int(acertos),
             "erros": int(erros),
-            "expirados": int(_numero(bruto_exec.get("expirados"))),
-            "abertas": int(abertas_exec or 0),
+            "expirados": int(_numero((bruto_exec or {}).get("expirados"))),
+            "abertas": len(abertas_detalhe),
+            "abertas_detalhe": abertas_detalhe,
             "taxa_acerto_pct": round(acertos / decididas * 100.0, 2) if decididas else 0.0,
-            "pnl_bps_total": round(_numero(bruto_exec.get("pnl_bps_total")), 2),
-            "pnl_bps_medio": round(_numero(bruto_exec.get("pnl_bps_medio")), 2),
-            "atualizado_em": bruto_exec.get("atualizado_em"),
+            "pnl_bps_total": round(_numero((bruto_exec or {}).get("pnl_bps_total")), 2),
+            "pnl_bps_medio": round(_numero((bruto_exec or {}).get("pnl_bps_medio")), 2),
+            "atualizado_em": (bruto_exec or {}).get("atualizado_em"),
         }
 
     mt5 = _decodificar(bruto_mt5) if bruto_mt5 else None
@@ -412,6 +445,8 @@ async def _gerar_alertas(redis: aioredis.Redis) -> list:
 
     # Stop financeiro
     stop_usd = float(configuracao.get("stop_financeiro_usd") or 0)
+    moeda_alerta = str(mt5_pos.get("moeda") or _moeda_perfil()).strip().upper()
+    simb_alerta = _simbolo_moeda(moeda_alerta)
     if stop_usd > 0 and n_abertas > 0:
         for pos in mt5_pos.get("posicoes", []):
             ativo = pos.get("ativo", "?")
@@ -419,7 +454,7 @@ async def _gerar_alertas(redis: aioredis.Redis) -> list:
             if abs(lucro_usd) >= stop_usd:
                 alertas.append({
                     "tipo": "ALERT",
-                    "mensagem": f"Posicao {ativo} atingiu stop financeiro USD {lucro_usd:.2f} (limite {stop_usd:.2f}).",
+                    "mensagem": f"Posicao {ativo} atingiu stop financeiro {simb_alerta} {lucro_usd:.2f} (limite {simb_alerta} {stop_usd:.2f}).",
                     "ativo": ativo,
                 })
 
@@ -535,6 +570,9 @@ async def obter_status() -> dict:
         "status": "ok",
         "redis": "conectado",
         "servico": "backend_api",
+        "mercado": "B3" if _eh_perfil_b3() else "FOREX",
+        "moeda": _moeda_perfil(),
+        "simbolo_moeda": _simbolo_moeda(),
         "configuracao_risco": configuracao,
         "controle_ativos": controles,
         "renko_blocos": renko_blocos,
@@ -547,8 +585,10 @@ async def salvar_bloco_renko(corpo: ConfiguracaoRenkoAtivo) -> dict:
     redis = get_redis()
     ativo = corpo.ativo
     brick = float(corpo.brick_size)
+    comando = ComandoControle(acao="ATUALIZAR_RENKO", ativo=ativo, brick_size=brick)
     try:
         await redis.hset(CHAVE_CONFIG_RENKO, ativo, str(brick))
+        assinantes = await redis.publish(CANAL_COMANDOS, comando.model_dump_json())
         bruto = await redis.hgetall(CHAVE_CONFIG_RENKO)
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Falha ao salvar bloco Renko no Redis: {exc}") from exc
@@ -562,13 +602,491 @@ async def salvar_bloco_renko(corpo: ConfiguracaoRenkoAtivo) -> dict:
         except (TypeError, ValueError):
             pass
 
-    logger.info("bloco Renko atualizado ativo=%s brick_size=%s", ativo, brick)
+    logger.info("bloco Renko atualizado ativo=%s brick_size=%s assinantes=%s", ativo, brick, assinantes)
     return {
         "status": "salvo",
         "ativo": ativo,
         "brick_size": brick,
+        "assinantes_notificados": assinantes,
         "renko_blocos": renko_blocos,
     }
+
+
+_CACHE_CAMINHOS_ATIVOS: Dict[str, Any] = {"ts": 0.0, "dados": {}}
+
+
+def _raiz_projeto() -> str:
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+
+def _ler_env_perfil() -> Dict[str, str]:
+    """Le parametros nao-sensiveis do .env/.env.b3 do perfil ativo (sempre fresco)."""
+    env_map: Dict[str, str] = {}
+    env_file = os.getenv("B3_ENV_FILE") or (".env.b3" if _eh_perfil_b3() else ".env")
+    caminho = env_file if os.path.isabs(env_file) else os.path.join(_raiz_projeto(), env_file)
+    if os.path.exists(caminho):
+        try:
+            with open(caminho, "r", encoding="utf-8", errors="ignore") as f:
+                for linha in f:
+                    ln = linha.strip()
+                    if not ln or ln.startswith("#") or "=" not in ln:
+                        continue
+                    k, v = ln.split("=", 1)
+                    ku = k.strip()
+                    if any(seg in ku.upper() for seg in ("TOKEN", "KEY", "SECRET", "PASS")):
+                        continue
+                    env_map[ku] = v.strip().strip('"').strip("'")
+        except OSError:
+            pass
+    for k, v in os.environ.items():
+        if k not in env_map and not any(seg in k.upper() for seg in ("TOKEN", "KEY", "SECRET", "PASS")):
+            env_map[k] = v
+    return env_map
+
+
+def _resumir_caminhos_disco() -> Dict[str, Dict[str, Any]]:
+    """Agrega estatisticas dos caminhos gravados por ativo (cache curto de 8s)."""
+    agora = time.monotonic()
+    if agora - float(_CACHE_CAMINHOS_ATIVOS.get("ts") or 0.0) < 8.0 and _CACHE_CAMINHOS_ATIVOS.get("dados"):
+        return _CACHE_CAMINHOS_ATIVOS["dados"]
+
+    sub = "caminhos_b3" if _eh_perfil_b3() else "caminhos"
+    pasta = os.path.join(_raiz_projeto(), "dados", sub)
+    acum: Dict[str, Dict[str, Any]] = {}
+    if os.path.isdir(pasta):
+        for arq in glob.glob(os.path.join(pasta, "*.json")):
+            try:
+                with open(arq, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+            except Exception:
+                continue
+            at = str(d.get("ativo") or "").strip().upper()
+            if not at or at in ("USDBRL", "HK50"):
+                continue
+            st = acum.setdefault(at, {
+                "total": 0, "executados": 0, "recusados": 0,
+                "acertos": 0, "erros": 0, "breakeven": 0,
+                "scores": [], "mfes": [], "maes": [], "atrs": [],
+            })
+            st["total"] += 1
+            origem = str(d.get("origem") or "").lower()
+            motivo = str(d.get("motivo") or "").lower()
+            if origem == "recusado" or d.get("motivo_recusa"):
+                st["recusados"] += 1
+            else:
+                st["executados"] += 1
+                if motivo in ("alvo", "trailing", "gain"):
+                    st["acertos"] += 1
+                elif motivo in ("stop", "loss"):
+                    st["erros"] += 1
+                elif motivo == "breakeven":
+                    st["breakeven"] += 1
+            feat = d.get("features") if isinstance(d.get("features"), dict) else {}
+            if feat.get("score") is not None:
+                try:
+                    st["scores"].append(float(feat["score"]))
+                except (TypeError, ValueError):
+                    pass
+            if feat.get("atr_m1_bps") is not None:
+                try:
+                    av = float(feat["atr_m1_bps"])
+                    if av > 0:
+                        st["atrs"].append(av)
+                except (TypeError, ValueError):
+                    pass
+            # Calcula MFE/MAE em bps a partir dos pontos se disponivel
+            pts = d.get("pontos")
+            ent = float(d.get("preco_entrada") or 0.0)
+            lado_ef = str(d.get("lado_executado") or d.get("lado") or "").upper()
+            if isinstance(pts, list) and pts and ent > 0 and lado_ef in ("COMPRA", "VENDA"):
+                s = 1.0 if lado_ef == "COMPRA" else -1.0
+                mfe = 0.0
+                mae = 0.0
+                for pt in pts:
+                    px = pt.get("p") if isinstance(pt, dict) else (pt[1] if isinstance(pt, list) and len(pt) >= 2 else None)
+                    if px is None:
+                        continue
+                    try:
+                        bps = (float(px) - ent) / ent * 10000.0 * s
+                    except (TypeError, ValueError):
+                        continue
+                    if bps > mfe:
+                        mfe = bps
+                    if bps < mae:
+                        mae = bps
+                st["mfes"].append(mfe)
+                st["maes"].append(mae)
+
+    saida: Dict[str, Dict[str, Any]] = {}
+    for at, st in acum.items():
+        decididas = st["acertos"] + st["erros"]
+        saida[at] = {
+            "total": st["total"],
+            "executados": st["executados"],
+            "recusados": st["recusados"],
+            "acertos": st["acertos"],
+            "erros": st["erros"],
+            "breakeven": st["breakeven"],
+            "wr_pct": round(st["acertos"] / decididas * 100.0, 1) if decididas > 0 else None,
+            "score_medio": round(sum(st["scores"]) / len(st["scores"]), 1) if st["scores"] else None,
+            "n_com_score": len(st["scores"]),
+            "mfe_medio_bps": round(sum(st["mfes"]) / len(st["mfes"]), 1) if st["mfes"] else None,
+            "mae_medio_bps": round(sum(st["maes"]) / len(st["maes"]), 1) if st["maes"] else None,
+            "atr_medio_bps": round(sum(st["atrs"]) / len(st["atrs"]), 2) if st["atrs"] else None,
+        }
+    _CACHE_CAMINHOS_ATIVOS["ts"] = agora
+    _CACHE_CAMINHOS_ATIVOS["dados"] = saida
+    return saida
+
+
+def _resumir_historico_pnl() -> Dict[str, Dict[str, Any]]:
+    """Soma o historico multi-dia de PnL real por ativo (dados/historico_pnl_diario*.json)."""
+    arq = "historico_pnl_diario_b3.json" if _eh_perfil_b3() else "historico_pnl_diario.json"
+    caminho = os.path.join(_raiz_projeto(), "dados", arq)
+    if not os.path.exists(caminho):
+        return {}
+    try:
+        with open(caminho, "r", encoding="utf-8") as f:
+            bruto = json.load(f)
+    except Exception:
+        return {}
+    if not isinstance(bruto, dict):
+        return {}
+    acum: Dict[str, Dict[str, Any]] = {}
+    for _dia, reg in bruto.items():
+        if not isinstance(reg, dict):
+            continue
+        por_at = reg.get("por_ativo")
+        if not isinstance(por_at, dict):
+            continue
+        for at, v in por_at.items():
+            if not isinstance(v, dict):
+                continue
+            sym = str(at).strip().upper()
+            st = acum.setdefault(sym, {"dias": 0, "fechados": 0, "wins": 0, "losses": 0, "realizado": 0.0, "comissao": 0.0})
+            st["dias"] += 1
+            st["fechados"] += int(v.get("fechados") or 0)
+            st["wins"] += int(v.get("wins") or 0)
+            st["losses"] += int(v.get("losses") or 0)
+            st["realizado"] += float(v.get("realizado") or 0.0)
+            st["comissao"] += float(v.get("comissao") or 0.0)
+    for st in acum.values():
+        st["realizado"] = round(st["realizado"], 2)
+        st["comissao"] = round(st["comissao"], 2)
+        tot_wl = st["wins"] + st["losses"]
+        st["wr_pct"] = round(st["wins"] / tot_wl * 100.0, 1) if tot_wl > 0 else None
+    return acum
+
+
+@app.get("/api/configuracao/ativos")
+async def obter_configuracao_ativos() -> dict:
+    """Retorna calibracao operacional completa e estatisticas reais por ativo (desvinculado do grafico)."""
+    redis = get_redis()
+    env = _ler_env_perfil()
+    eh_b3 = _eh_perfil_b3()
+    moeda = _moeda_perfil()
+    simbolo_moeda = _simbolo_moeda(moeda)
+
+    try:
+        pipe = redis.pipeline()
+        pipe.get(CHAVE_CONFIG_RISCO)
+        pipe.hgetall(CHAVE_CONTROLE_ATIVOS)
+        pipe.hgetall(CHAVE_CONFIG_RENKO)
+        pipe.hgetall(CHAVE_ESTADO_TELEMETRIA)
+        pipe.get(CHAVE_MT5_POSICOES)
+        pipe.get(CHAVE_EXECUTOR_GIRO)
+        cfg_raw, controles_raw, renko_raw, tele_raw, mt5_raw, giro_raw = await pipe.execute()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Falha ao ler configuracao de ativos: {exc}") from exc
+
+    cfg = _decodificar(cfg_raw) or {}
+    if not isinstance(cfg, dict):
+        cfg = {}
+    mt5_dados = _decodificar(mt5_raw) or {}
+    if not isinstance(mt5_dados, dict):
+        mt5_dados = {}
+    giro_dados = _decodificar(giro_raw) or {}
+    if not isinstance(giro_dados, dict):
+        giro_dados = {}
+
+    renko_robo: Dict[str, float] = {}
+    for k, v in (renko_raw or {}).items():
+        try:
+            fv = float(v)
+            if fv > 0:
+                renko_robo[str(k).strip().upper()] = fv
+        except (TypeError, ValueError):
+            pass
+
+    tele_map: Dict[str, Dict[str, Any]] = {}
+    for k, v in (tele_raw or {}).items():
+        dec = _decodificar(v)
+        if isinstance(dec, dict):
+            tele_map[str(k).strip().upper()] = dec
+
+    autorizados = {
+        str(a).strip().upper()
+        for a in (cfg.get("ativos") or ([cfg.get("ativo")] if cfg.get("ativo") else []))
+        if str(a).strip()
+    }
+    giro_permitidos = {
+        a.strip().upper()
+        for a in (env.get("EXECUTOR_GIRO_ATIVOS") or "").split(",")
+        if a.strip()
+    }
+    ativos_invertidos = {
+        a.strip().upper()
+        for a in (env.get("EXECUTOR_INVERTER_ATIVOS") or "").split(",")
+        if a.strip()
+    }
+    giro_ativos_map = giro_dados.get("ativos") if isinstance(giro_dados.get("ativos"), dict) else {}
+    parametros_ativos = cfg.get("parametros_ativos") if isinstance(cfg.get("parametros_ativos"), dict) else {}
+    dia_mt5 = (mt5_dados.get("dia") or {}).get("por_ativo") or {}
+    posicoes_mt5 = mt5_dados.get("posicoes") if isinstance(mt5_dados.get("posicoes"), list) else []
+
+    flut_mt5_por_ativo: Dict[str, float] = {}
+    abertas_mt5_por_ativo: Dict[str, int] = {}
+    for p in posicoes_mt5:
+        if not isinstance(p, dict):
+            continue
+        sym = str(p.get("simbolo") or "").strip().upper()
+        if not sym:
+            continue
+        flut_mt5_por_ativo[sym] = flut_mt5_por_ativo.get(sym, 0.0) + float(p.get("lucro_usd") or 0.0) + float(p.get("swap_usd") or 0.0)
+        abertas_mt5_por_ativo[sym] = abertas_mt5_por_ativo.get(sym, 0) + 1
+
+    caminhos_stats = await asyncio.to_thread(_resumir_caminhos_disco)
+    hist_pnl = await asyncio.to_thread(_resumir_historico_pnl)
+
+    ordem_base = list(autorizados)
+    extras = sorted(
+        (set(giro_permitidos) | set(parametros_ativos.keys()) | set(dia_mt5.keys()) | set(flut_mt5_por_ativo.keys()) | set(hist_pnl.keys()))
+        - set(ordem_base)
+    )
+    lista_ativos = [a for a in (sorted(ordem_base) + extras) if a and a not in ("USDBRL", "HK50")]
+
+    score_min = float(env.get("PONTE_SCORE_MINIMO", "55"))
+    giro_max_lado = int(float(env.get("EXECUTOR_GIRO_HEDGE_MAX_LADO", "5")))
+    giro_espaco = float(env.get("EXECUTOR_GIRO_HEDGE_ESPACO_BRICKS", "2.0"))
+    stop_emerg_padrao = (
+        float(env.get("EXECUTOR_GIRO_STOP_EMERG_WIN", "500"))
+        if eh_b3 else float(env.get("EXECUTOR_GIRO_STOP_EMERG_USD", "120"))
+    )
+
+    itens = []
+    for sym in lista_ativos:
+        tele = tele_map.get(sym) or {}
+        g_at = giro_ativos_map.get(sym) if isinstance(giro_ativos_map.get(sym), dict) else {}
+        h_at = g_at.get("hedge") if isinstance(g_at.get("hedge"), dict) else {}
+        p_at = parametros_ativos.get(sym) if isinstance(parametros_ativos.get(sym), dict) else {}
+        d_hoje = dia_mt5.get(sym) if isinstance(dia_mt5.get(sym), dict) else {}
+        d_hist = hist_pnl.get(sym) or {}
+        d_cam = caminhos_stats.get(sym) or {}
+
+        preco = float(tele.get("last") or g_at.get("preco") or 0.0)
+        point = float(tele.get("point") or h_at.get("tick") or (5.0 if sym.startswith("WIN") else (0.5 if sym.startswith("WDO") else (0.01 if sym == "XAUUSD" else (0.001 if sym.endswith("JPY") else 0.00001)))))
+        bid = float(tele.get("bid") or 0.0)
+        ask = float(tele.get("ask") or 0.0)
+        spread_bps = round((ask - bid) / preco * 10000.0, 2) if (preco > 0 and ask >= bid and bid > 0) else None
+
+        # Brick operacional do robo (b3:config:renko -> giro.hedge.brick -> env)
+        brick_env_str = (
+            env.get(f"EXECUTOR_GIRO_HEDGE_BRICK_{sym}")
+            or (env.get("EXECUTOR_GIRO_HEDGE_BRICK_WIN") if sym.startswith("WIN") else None)
+            or (env.get("EXECUTOR_GIRO_HEDGE_BRICK_WDO") if sym.startswith("WDO") else None)
+            or (env.get("EXECUTOR_GIRO_HEDGE_BRICK_XAU") if sym == "XAUUSD" else None)
+            or (env.get("EXECUTOR_GIRO_HEDGE_BRICK_GBP") if sym == "GBPUSD" else None)
+            or (env.get("EXECUTOR_GIRO_HEDGE_BRICK_AUD") if sym == "AUDUSD" else None)
+            or (env.get("EXECUTOR_GIRO_HEDGE_BRICK_JPY") if sym.endswith("JPY") else None)
+        )
+        brick_op = renko_robo.get(sym) or float(h_at.get("brick") or 0.0) or (float(brick_env_str) if brick_env_str else 0.0)
+        brick_pts = round(brick_op / point, 1) if (brick_op > 0 and point > 0) else None
+        brick_bps = round(brick_op / preco * 10000.0, 2) if (brick_op > 0 and preco > 0) else None
+
+        lote_giro_str = env.get(f"EXECUTOR_GIRO_LOTE_{sym}") or env.get("EXECUTOR_GIRO_LOTE") or "1.0"
+        try:
+            lote_giro = float(lote_giro_str)
+        except ValueError:
+            lote_giro = 1.0
+        val_ponto = float(h_at.get("val_ponto") or 0.0)
+        if val_ponto <= 0:
+            if sym.startswith("WIN"):
+                val_ponto = 0.20
+            elif sym.startswith("WDO"):
+                val_ponto = 10.0
+            elif sym == "XAUUSD":
+                val_ponto = 100.0
+            elif sym in ("BTCUSD", "USTEC", "US500", "HK50"):
+                val_ponto = 1.0
+            elif sym.endswith("JPY"):
+                val_ponto = round(100000.0 / preco, 2) if preco > 0 else 619.2
+            elif sym.endswith("USD"):
+                val_ponto = 100000.0
+            elif sym.startswith("USD") and preco > 0:
+                val_ponto = round(100000.0 / preco, 2)
+            elif sym.endswith("CAD"):
+                val_ponto = 69260.0
+            else:
+                val_ponto = 100000.0
+
+        tp_estimado = round(brick_op * val_ponto * lote_giro, 2) if (brick_op > 0 and val_ponto > 0 and lote_giro > 0) else None
+        stop_emerg = float(h_at.get("stop_emerg") or (
+            float(env.get("EXECUTOR_GIRO_STOP_EMERG_WDO", "400")) if sym.startswith("WDO")
+            else stop_emerg_padrao
+        ))
+        giro_hab = (not giro_permitidos) or (sym in giro_permitidos)
+
+        # Telemetria config
+        lote_tele = float(p_at.get("lote") or env.get(f"EXECUTOR_LOTE_{sym}") or (1.0 if eh_b3 else 0.1))
+        sl_pct = float(p_at.get("stop_loss_pct") if p_at.get("stop_loss_pct") is not None else (cfg.get("stop_loss_pct") or 0.15))
+        tp_pct = float(p_at.get("take_profit_pct") if p_at.get("take_profit_pct") is not None else (cfg.get("take_profit_pct") or 0.30))
+        cooldown_s = float(p_at.get("cooldown_s") if p_at.get("cooldown_s") is not None else (180.0 if eh_b3 else 120.0))
+        sl_bps_env = env.get(f"EXECUTOR_STOP_BPS_{sym}")
+        tp_bps_env = env.get(f"EXECUTOR_GAIN_BPS_{sym}")
+
+        w_hoje = int(d_hoje.get("wins") or 0)
+        l_hoje = int(d_hoje.get("losses") or 0)
+        wl_hoje = w_hoje + l_hoje
+
+        max_lado_sym = int(float(env.get(f"EXECUTOR_GIRO_HEDGE_MAX_LADO_{sym}") or h_at.get("max_por_lado") or giro_max_lado))
+        espaco_sym = float(env.get(f"EXECUTOR_GIRO_HEDGE_ESPACO_BRICKS_{sym}") or giro_espaco)
+
+        itens.append({
+            "ativo": sym,
+            "autorizado": sym in autorizados,
+            "giro_habilitado": giro_hab,
+            "controle": str((controles_raw or {}).get(sym) or "PLAY").strip().upper(),
+            "modo_telemetria": "REVERSAO" if sym in ativos_invertidos else "NORMAL",
+            "mercado": {
+                "preco": preco,
+                "point": point,
+                "spread_bps": spread_bps,
+                "regime": tele.get("regime"),
+                "atr_m1_bps": d_cam.get("atr_medio_bps"),
+            },
+            "giro": {
+                "brick_operacional": brick_op,
+                "brick_pts": brick_pts,
+                "brick_bps": brick_bps,
+                "lote": lote_giro,
+                "val_ponto": round(val_ponto, 2),
+                "tp_estimado": tp_estimado,
+                "stop_emerg": stop_emerg,
+                "max_lado": max_lado_sym,
+                "espaco_bricks": espaco_sym,
+                "qtd_compra": int(h_at.get("qtd_compra") or 0),
+                "qtd_venda": int(h_at.get("qtd_venda") or 0),
+                "flutuante": round(float(h_at.get("flutuante_brl") or 0.0), 2),
+                "realizado_dia": round(float(h_at.get("pnl_realizado_brl") or 0.0), 2),
+                "giros_dia": int(h_at.get("giros") or 0),
+            },
+            "telemetria": {
+                "lote": lote_tele,
+                "stop_loss_pct": sl_pct,
+                "take_profit_pct": tp_pct,
+                "stop_bps_efetivo": float(sl_bps_env) if sl_bps_env else round(sl_pct * 100.0, 2),
+                "gain_bps_efetivo": float(tp_bps_env) if tp_bps_env else round(tp_pct * 100.0, 2),
+                "override_env_bps": bool(sl_bps_env or tp_bps_env),
+                "cooldown_s": cooldown_s,
+            },
+            "hoje": {
+                "fechados": int(d_hoje.get("fechados") or 0),
+                "wins": w_hoje,
+                "losses": l_hoje,
+                "wr_pct": round(w_hoje / wl_hoje * 100.0, 1) if wl_hoje > 0 else None,
+                "realizado": round(float(d_hoje.get("realizado") or 0.0), 2),
+                "comissao": round(float(d_hoje.get("comissao") or 0.0), 2),
+                "flutuante_mt5": round(flut_mt5_por_ativo.get(sym, 0.0), 2),
+                "posicoes_abertas": abertas_mt5_por_ativo.get(sym, 0),
+            },
+            "historico": {
+                "dias": int(d_hist.get("dias") or 0),
+                "fechados": int(d_hist.get("fechados") or 0),
+                "wins": int(d_hist.get("wins") or 0),
+                "losses": int(d_hist.get("losses") or 0),
+                "wr_pct": d_hist.get("wr_pct"),
+                "realizado": float(d_hist.get("realizado") or 0.0),
+                "comissao": float(d_hist.get("comissao") or 0.0),
+            },
+            "caminhos": d_cam,
+        })
+
+    return {
+        "perfil": {
+            "mercado": "B3" if eh_b3 else "FOREX",
+            "moeda": moeda,
+            "simbolo_moeda": simbolo_moeda,
+            "conta_demo": cfg.get("conta_demo") or mt5_dados.get("conta"),
+            "score_minimo": score_min,
+            "giro_modo": env.get("EXECUTOR_GIRO_MODO", "hedge_b3"),
+            "giro_max_lado": giro_max_lado,
+            "giro_espaco_bricks": giro_espaco,
+            "stop_emerg_padrao": stop_emerg_padrao,
+            "corr_b3_ativa": eh_b3 and (env.get("PONTE_CORR_B3_ATIVA", "1") != "0"),
+            "total_telemetria": len(autorizados),
+            "total_giro": sum(1 for it in itens if it["giro_habilitado"]),
+        },
+        "ativos": itens,
+        "atualizado_em": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@app.post("/api/configuracao/ativo")
+async def salvar_configuracao_ativo(corpo: Dict[str, Any] = Body(...)) -> dict:
+    """Atualiza parametros operacionais individuais de 1 ativo (risco e/ou brick do robo)."""
+    redis = get_redis()
+    sym = str(corpo.get("ativo") or "").strip().upper()
+    if not sym:
+        raise HTTPException(status_code=400, detail="Campo 'ativo' obrigatorio")
+
+    resultados: Dict[str, Any] = {"ativo": sym}
+
+    # 1) Bloco operacional do robo (se enviado)
+    if corpo.get("brick_size") is not None:
+        try:
+            brick = float(corpo["brick_size"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="brick_size invalido") from exc
+        if brick <= 0:
+            raise HTTPException(status_code=400, detail="brick_size deve ser > 0")
+        cmd_r = ComandoControle(acao="ATUALIZAR_RENKO", ativo=sym, brick_size=brick)
+        await redis.hset(CHAVE_CONFIG_RENKO, sym, str(brick))
+        await redis.publish(CANAL_COMANDOS, cmd_r.model_dump_json())
+        resultados["brick_size"] = brick
+
+    # 2) Parametros de risco da Telemetria por ativo (se enviados)
+    tem_risco = any(k in corpo for k in ("stop_loss_pct", "take_profit_pct", "cooldown_s", "lote"))
+    if tem_risco:
+        cfg_raw = await redis.get(CHAVE_CONFIG_RISCO)
+        cfg = _decodificar(cfg_raw) or {}
+        if not isinstance(cfg, dict):
+            cfg = {}
+        params = cfg.get("parametros_ativos") if isinstance(cfg.get("parametros_ativos"), dict) else {}
+        atual = dict(params.get(sym) or {})
+        try:
+            if corpo.get("stop_loss_pct") is not None:
+                atual["stop_loss_pct"] = float(corpo["stop_loss_pct"])
+            if corpo.get("take_profit_pct") is not None:
+                atual["take_profit_pct"] = float(corpo["take_profit_pct"])
+            if corpo.get("cooldown_s") is not None:
+                atual["cooldown_s"] = float(corpo["cooldown_s"])
+            if corpo.get("lote") is not None:
+                atual["lote"] = float(corpo["lote"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Parametro de risco invalido") from exc
+        if float(atual.get("stop_loss_pct") or 0) <= 0 or float(atual.get("take_profit_pct") or 0) <= 0 or float(atual.get("lote") or 0) <= 0:
+            raise HTTPException(status_code=400, detail="stop_loss_pct, take_profit_pct e lote devem ser > 0")
+        params[sym] = atual
+        cfg["parametros_ativos"] = params
+        cfg_model = ConfiguracaoRisco(**cfg)
+        payload = cfg_model.model_dump()
+        cmd_c = ComandoControle(acao="ATUALIZAR_CONFIGURACAO", configuracao=cfg_model)
+        await redis.set(CHAVE_CONFIG_RISCO, json.dumps(payload))
+        await redis.publish(CANAL_COMANDOS, cmd_c.model_dump_json())
+        resultados["parametros_risco"] = atual
+
+    logger.info("configuracao individual salva: %s", resultados)
+    return {"status": "salvo", **resultados}
 
 
 @app.post("/api/configuracao")
@@ -674,6 +1192,71 @@ async def reiniciar_executor() -> dict:
         "canal": CANAL_COMANDOS,
         "assinantes_notificados": assinantes,
     }
+
+
+async def _executar_comando_mt5_com_resposta(redis: aioredis.Redis, payload: Dict[str, Any], timeout_s: float = 4.5) -> Dict[str, Any]:
+    """Publica um comando para o executor e aguarda a resposta real do MT5 via Redis."""
+    req_id = f"{int(time.time() * 1000)}-{os.getpid()}-{id(payload) % 10000}"
+    chave_resp = f"b3:cmd:resp:{req_id}"
+    msg = dict(payload)
+    msg["req_id"] = req_id
+    assinantes = await redis.publish(CANAL_COMANDOS, json.dumps(msg))
+    if not assinantes:
+        raise HTTPException(status_code=503, detail="Executor nao conectado ao canal de comandos")
+    fim = time.monotonic() + timeout_s
+    while time.monotonic() < fim:
+        bruto = await redis.get(chave_resp)
+        if bruto:
+            await redis.delete(chave_resp)
+            dec = _decodificar(bruto)
+            return dec if isinstance(dec, dict) else {"ok": False, "erro": "Resposta invalida do executor"}
+        await asyncio.sleep(0.05)
+    raise HTTPException(status_code=504, detail="Tempo esgotado aguardando confirmacao do MT5")
+
+
+@app.post("/api/mt5/posicao/sltp")
+async def modificar_sltp_posicao(corpo: Dict[str, Any] = Body(...)) -> dict:
+    """Altera SL e/ou TP de uma posicao aberta no MT5 (arraste no grafico — 100% DEMO)."""
+    redis = get_redis()
+    try:
+        ticket = int(corpo.get("ticket") or 0)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Ticket invalido") from exc
+    if ticket <= 0:
+        raise HTTPException(status_code=400, detail="Ticket obrigatorio")
+
+    sl = corpo.get("sl")
+    tp = corpo.get("tp")
+    if sl is None and tp is None:
+        raise HTTPException(status_code=400, detail="Informe sl ou tp")
+
+    payload: Dict[str, Any] = {"acao": "MODIFICAR_SLTP_TICKET", "ticket": ticket}
+    if sl is not None:
+        payload["sl"] = float(sl)
+    if tp is not None:
+        payload["tp"] = float(tp)
+
+    res = await _executar_comando_mt5_com_resposta(redis, payload)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("erro") or "Falha ao modificar SL/TP no MT5")
+    return res
+
+
+@app.post("/api/mt5/posicao/fechar")
+async def fechar_posicao_mt5(corpo: Dict[str, Any] = Body(...)) -> dict:
+    """Fecha uma posicao aberta no MT5 pelo ticket (botao X na etiqueta do grafico — 100% DEMO)."""
+    redis = get_redis()
+    try:
+        ticket = int(corpo.get("ticket") or 0)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Ticket invalido") from exc
+    if ticket <= 0:
+        raise HTTPException(status_code=400, detail="Ticket obrigatorio")
+
+    res = await _executar_comando_mt5_com_resposta(redis, {"acao": "FECHAR_TICKET_MT5", "ticket": ticket})
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("erro") or "Falha ao fechar posicao no MT5")
+    return res
 
 
 @app.get("/api/telemetria")

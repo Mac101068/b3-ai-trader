@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import sys
 import time
@@ -107,6 +108,21 @@ LIMIAR_AMPLITUDE_BPS = float(os.getenv("PONTE_LIMIAR_AMPLITUDE_BPS", "10.0"))   
 LIMIAR_TENDENCIA_M1_BPS = float(os.getenv("PONTE_LIMIAR_TENDENCIA_M1_BPS", "3.0"))   # desvio EMA20 vs EMA60 (M1) para definir tendencia
 ATIVOS_ALTA_VOL = {"XAUUSD", "BTCUSD", "USTEC", "US500"}
 LIMIAR_DEFESA_BOOK = 0.20         # imbalance minimo indicando defesa passiva
+JANELA_BOOK_PERSISTENCIA = int(os.getenv("PONTE_JANELA_BOOK_PERSISTENCIA", "10"))    # anti-spoofing: media dos ultimos N snapshots de DOM
+SCORE_MINIMO_SINAL = float(os.getenv("PONTE_SCORE_MINIMO", "55.0"))                  # piso de confianca (0..100) para aprovar sinal
+# Correlacao inversa B3 (WIN x WDO): bonus/penalidade no score e bloqueio em divergencia forte
+CORR_B3_ATIVA = os.getenv("PONTE_CORR_B3_ATIVA", "1").strip().lower() not in {"0", "false", "nao", "off"}
+CORR_B3_BLOQUEAR_FORTE = os.getenv("PONTE_BLOQUEAR_DIVERGENCIA_B3", "1").strip().lower() not in {"0", "false", "nao", "off"}
+CORR_B3_BONUS = float(os.getenv("PONTE_CORR_B3_BONUS", "12.0"))
+CORR_B3_PENALIDADE = float(os.getenv("PONTE_CORR_B3_PENALIDADE", "15.0"))
+CORR_B3_VAR_CONF_BPS = float(os.getenv("PONTE_CORR_B3_VAR_CONF_BPS", "1.5"))
+CORR_B3_VAR_DIV_BPS = float(os.getenv("PONTE_CORR_B3_VAR_DIV_BPS", "2.0"))
+CORR_B3_VAR_BLOQ_BPS = float(os.getenv("PONTE_CORR_B3_VAR_BLOQ_BPS", "3.5"))
+ATIVOS_INVERTER_EXEC = {
+    a.strip().upper()
+    for a in os.getenv("EXECUTOR_INVERTER_ATIVOS", "").split(",")
+    if a.strip()
+}
 # Cambio na MetaQuotes-Demo publica profundidade quase simetrica (imbalance ~0).
 # Abaixo deste desvio o book nao serve para medir defesa passiva.
 TOLERANCIA_IMBALANCE_BOOK = 0.02
@@ -220,11 +236,37 @@ class PonteMacOS:
         self._ativos_arquivo: "set[str]" = set()
         # Ativo canonico -> simbolo cru do MT5 (nome dos arquivos de comando).
         self.simbolos: Dict[str, str] = {}
-        # Historico de fechamentos M1 por ativo ({ts_vela: close}) para tendencia EMA20/60.
-        self._velas_m1: Dict[str, Dict[int, float]] = {}
+        # Historico de velas M1 completas por ativo ({ts_vela: (o, h, l, c, v)}) para EMA, ATR, VWAP e faixa 60m.
+        self._velas_m1: Dict[str, Dict[int, tuple]] = {}
+        # Controle de volume cumulativo legado por ativo: ativo -> (ts_bar1m, vol_anterior)
+        self._ultimo_vol_bar: Dict[str, tuple[int, float]] = {}
+
+    def _normalizar_vol_tick(self, ativo: str, dados: Dict[str, Any]) -> float:
+        """Extrai volume real por tick; se vier iVolume cumulativo legado, converte em delta."""
+        if "vol_tick" in dados and dados.get("vol_tick") is not None:
+            try:
+                vt = float(dados["vol_tick"])
+                return vt if vt > 0 else 1.0
+            except (TypeError, ValueError):
+                pass
+        try:
+            vol_bruto = float(dados.get("vol") or 0.0)
+        except (TypeError, ValueError):
+            vol_bruto = 0.0
+        bar = dados.get("bar1m")
+        ts_bar = int(bar.get("t") or bar.get("time") or 0) if isinstance(bar, dict) else 0
+        prev = self._ultimo_vol_bar.get(ativo)
+        self._ultimo_vol_bar[ativo] = (ts_bar, vol_bruto)
+        if vol_bruto <= 0:
+            return 1.0
+        if prev is not None and ts_bar > 0 and prev[0] == ts_bar and vol_bruto >= prev[1]:
+            delta = vol_bruto - prev[1]
+            return delta if delta > 0 else 1.0
+        # Se mudou de barra ou nao ha referencia, limita picos artificiais de barra acumulada
+        return min(vol_bruto, 50.0) if prev is None else max(1.0, min(vol_bruto, 50.0))
 
     async def semear_velas_m1(self) -> None:
-        """Carrega velas M1 ja salvas no Redis (b3:historico:velas1m:*) para EMA20/60 imediata."""
+        """Carrega velas M1 ja salvas no Redis (b3:historico:velas1m:*) para EMA/ATR/VWAP imediatos."""
         semeados = 0
         try:
             chaves = await self.redis.keys("b3:historico:velas1m:*")
@@ -237,17 +279,21 @@ class PonteMacOS:
                 if not isinstance(velas, list):
                     continue
                 mapa = self._velas_m1.setdefault(ativo, {})
-                for v in velas[-240:]:
+                for v in velas[-300:]:
                     if isinstance(v, dict):
                         ts = int(v.get("t") or v.get("time") or 0)
                         c = float(v.get("c") or v.get("close") or 0.0)
+                        o = float(v.get("o") or v.get("open") or c)
+                        h = float(v.get("h") or v.get("high") or max(o, c))
+                        lo = float(v.get("l") or v.get("low") or min(o, c))
+                        vol = float(v.get("v") or v.get("vol") or 1.0)
                         if ts > 0 and c > 0:
-                            mapa[ts] = c
+                            mapa[ts] = (o, h, lo, c, max(1.0, vol))
                 if mapa:
                     semeados += 1
         except Exception as exc:
             logger.warning("nao consegui semear velas M1 do Redis: %s", exc)
-        logger.info("tendencia M1 semeada para %d ativo(s)", semeados)
+        logger.info("contexto M1 (EMA/ATR/VWAP) semeado para %d ativo(s)", semeados)
 
     def _atualizar_vela_m1(self, ativo: str, bar: Any) -> None:
         if not isinstance(bar, dict):
@@ -255,40 +301,216 @@ class PonteMacOS:
         try:
             ts = int(bar.get("t") or bar.get("time") or 0)
             c = float(bar.get("c") or bar.get("close") or 0.0)
+            o = float(bar.get("o") or bar.get("open") or c)
+            h = float(bar.get("h") or bar.get("high") or max(o, c))
+            lo = float(bar.get("l") or bar.get("low") or min(o, c))
+            vol = float(bar.get("v") or bar.get("vol") or 1.0)
         except (TypeError, ValueError):
             return
         if ts <= 0 or c <= 0:
             return
         mapa = self._velas_m1.setdefault(ativo, {})
-        mapa[ts] = c
-        if len(mapa) > 260:
-            cortar = sorted(mapa.keys())[:-240]
+        mapa[ts] = (o, h, lo, c, max(1.0, vol))
+        if len(mapa) > 320:
+            cortar = sorted(mapa.keys())[:-300]
             for k in cortar:
                 mapa.pop(k, None)
+
+    @staticmethod
+    def _ema_tendencia(closes: List[float], curto: int, longo: int, limiar_bps: float) -> Optional[str]:
+        if len(closes) < longo:
+            return None
+        e_c = closes[0]
+        e_l = closes[0]
+        kc = 2.0 / (curto + 1.0)
+        kl = 2.0 / (longo + 1.0)
+        for c in closes[1:]:
+            e_c = c * kc + e_c * (1.0 - kc)
+            e_l = c * kl + e_l * (1.0 - kl)
+        ultimo = closes[-1]
+        if ultimo <= 0:
+            return None
+        desvio_bps = (e_c - e_l) / ultimo * 10000.0
+        if desvio_bps >= limiar_bps:
+            return "TENDENCIA_ALTA"
+        if desvio_bps <= -limiar_bps:
+            return "TENDENCIA_BAIXA"
+        return "LATERAL"
 
     def tendencia_m1(self, ativo: str) -> Optional[str]:
         """Calcula tendencia estrutural real (EMA20 vs EMA60 em M1)."""
         mapa = self._velas_m1.get(ativo)
         if not mapa or len(mapa) < 60:
             return None
-        closes = [mapa[t] for t in sorted(mapa.keys())[-180:]]
-        ema20 = closes[0]
-        ema60 = closes[0]
-        k20 = 2.0 / 21.0
-        k60 = 2.0 / 61.0
-        for c in closes[1:]:
-            ema20 = c * k20 + ema20 * (1.0 - k20)
-            ema60 = c * k60 + ema60 * (1.0 - k60)
-        ultimo = closes[-1]
-        if ultimo <= 0:
-            return None
-        desvio_bps = (ema20 - ema60) / ultimo * 10000.0
+        closes = [mapa[t][3] for t in sorted(mapa.keys())[-180:]]
         limiar = LIMIAR_TENDENCIA_M1_BPS * (2.0 if ativo in ATIVOS_ALTA_VOL else 1.0)
-        if desvio_bps >= limiar:
-            return "TENDENCIA_ALTA"
-        if desvio_bps <= -limiar:
-            return "TENDENCIA_BAIXA"
-        return "LATERAL"
+        return self._ema_tendencia(closes, 20, 60, limiar)
+
+    def contexto_estrutural(self, ativo: str, preco_atual: float) -> Dict[str, Any]:
+        """Calcula VWAP rolante, ATR M1 (14), faixa 60m e tendencia M5 a partir das velas M1."""
+        out: Dict[str, Any] = {
+            "atr_m1_bps": None,
+            "atr_ratio": None,
+            "vwap": None,
+            "dist_vwap_bps": None,
+            "vwap_z": None,
+            "pos_faixa_60m": None,
+            "tendencia_m5": None,
+        }
+        mapa = self._velas_m1.get(ativo)
+        if not mapa or preco_atual <= 0:
+            return out
+        chaves = sorted(mapa.keys())
+        velas = [mapa[t] for t in chaves[-240:]]
+
+        # 1) ATR M1 (14) e ATR medio (60) em bps
+        if len(velas) >= 16:
+            trs = []
+            for i in range(1, len(velas)):
+                _, h, lo, _, _ = velas[i]
+                prev_c = velas[i - 1][3]
+                tr = max(h - lo, abs(h - prev_c), abs(lo - prev_c))
+                trs.append(tr)
+            atr14 = _media(trs[-14:])
+            atr60 = _media(trs[-60:]) if len(trs) >= 30 else atr14
+            out["atr_m1_bps"] = round(atr14 / preco_atual * 10000.0, 2)
+            out["atr_ratio"] = round(atr14 / atr60, 2) if atr60 > 1e-12 else 1.0
+
+        # 2) VWAP rolante (ultimas 120 velas M1 = 2h) + desvio-padrao
+        rec_vwap = velas[-120:]
+        if len(rec_vwap) >= 10:
+            soma_v = 0.0
+            soma_pv = 0.0
+            tps = []
+            vols = []
+            for _, h, lo, c, v in rec_vwap:
+                tp = (h + lo + c) / 3.0
+                w = max(1.0, float(v))
+                tps.append(tp)
+                vols.append(w)
+                soma_v += w
+                soma_pv += tp * w
+            if soma_v > 0:
+                vwap = soma_pv / soma_v
+                var_v = sum(w * ((tp - vwap) ** 2) for tp, w in zip(tps, vols)) / soma_v
+                dp = math.sqrt(max(0.0, var_v))
+                out["vwap"] = round(vwap, 5)
+                out["dist_vwap_bps"] = round((preco_atual - vwap) / vwap * 10000.0, 2) if vwap > 0 else 0.0
+                out["vwap_z"] = round((preco_atual - vwap) / dp, 2) if dp > 1e-9 else 0.0
+
+        # 3) Posicao estrutural na faixa das ultimas 60 velas M1 (0 = fundo, 1 = topo)
+        rec_60 = velas[-60:]
+        if len(rec_60) >= 10:
+            hi60 = max(v[1] for v in rec_60)
+            lo60 = min(v[2] for v in rec_60)
+            amp60 = hi60 - lo60
+            if amp60 > 1e-9:
+                pos = max(0.0, min(1.0, (preco_atual - lo60) / amp60))
+                out["pos_faixa_60m"] = round(pos, 3)
+
+        # 4) Tendencia M5 (EMA9 vs EMA21 sobre velas agregadas de 5 min)
+        if len(chaves) >= 105:
+            buckets_m5: Dict[int, float] = {}
+            for t in chaves[-240:]:
+                buckets_m5[t // 300] = mapa[t][3]
+            closes_m5 = [buckets_m5[b] for b in sorted(buckets_m5.keys())]
+            limiar_m5 = LIMIAR_TENDENCIA_M1_BPS * (2.5 if ativo in ATIVOS_ALTA_VOL else 1.5)
+            out["tendencia_m5"] = self._ema_tendencia(closes_m5, 9, 21, limiar_m5)
+
+        return out
+
+    def _ativo_inverso_b3(self, ativo: str) -> Optional[str]:
+        """Devolve o ativo de correlacao inversa na B3 (WIN <-> WDO), se presente na ponte."""
+        u = (ativo or "").strip().upper()
+        if u.startswith(("WIN", "IND")):
+            alvo_pref = ("WDO", "DOL")
+        elif u.startswith(("WDO", "DOL")):
+            alvo_pref = ("WIN", "IND")
+        else:
+            return None
+        candidatos = list(self.janelas.keys()) + list(self._velas_m1.keys())
+        for sym in candidatos:
+            su = str(sym).strip().upper()
+            if su.startswith(alvo_pref):
+                return su
+        return None
+
+    def correlacao_inversa_b3(self, ativo: str, lado_sinal: str) -> Dict[str, Any]:
+        """Mede confluencia/divergencia do par inverso B3 (WIN x WDO) sobre o lado efetivo."""
+        res: Dict[str, Any] = {
+            "par": None,
+            "lado_efetivo": lado_sinal,
+            "status": "INDISPONIVEL",
+            "var_bps": 0.0,
+            "delta_liq": 0.0,
+            "ajuste_score": 0.0,
+            "bloquear": False,
+        }
+        if not CORR_B3_ATIVA:
+            return res
+        par = self._ativo_inverso_b3(ativo)
+        if not par:
+            return res
+        u = (ativo or "").strip().upper()
+        lado_ef = (
+            ("VENDA" if lado_sinal == "COMPRA" else "COMPRA")
+            if u in ATIVOS_INVERTER_EXEC and lado_sinal in ("COMPRA", "VENDA")
+            else lado_sinal
+        )
+        res["par"] = par
+        res["lado_efetivo"] = lado_ef
+
+        jan_par = list(self.janelas.get(par, ()))[-JANELA_AGRESSAO_TICKS:]
+        precos_par = [float(s.get("last") or 0.0) for s in jan_par if float(s.get("last") or 0.0) > 0]
+        var_bps = 0.0
+        delta_liq = 0.0
+        if len(precos_par) >= 4:
+            n_slice = max(1, len(precos_par) // 3)
+            p_ini = _media(precos_par[:n_slice])
+            p_fim = _media(precos_par[-n_slice:])
+            if p_ini > 0:
+                var_bps = (p_fim - p_ini) / p_ini * 10000.0
+            m_par = self.metricas(jan_par)
+            tot_ag = m_par["agressao_compra"] + m_par["agressao_venda"]
+            if tot_ag > 0:
+                delta_liq = m_par["delta"] / tot_ag
+        else:
+            # Fallback pelas ultimas 5 velas M1 caso a janela de ticks ainda esteja curta
+            mapa_par = self._velas_m1.get(par) or {}
+            if len(mapa_par) >= 5:
+                ks = sorted(mapa_par.keys())[-5:]
+                p_ini = mapa_par[ks[0]][3]
+                p_fim = mapa_par[ks[-1]][3]
+                if p_ini > 0:
+                    var_bps = (p_fim - p_ini) / p_ini * 10000.0
+
+        res["var_bps"] = round(var_bps, 2)
+        res["delta_liq"] = round(delta_liq, 3)
+
+        # Correlacao inversa: COMPRA no ativo espera par caindo (sinal_esperado = -1);
+        # VENDA no ativo espera par subindo (sinal_esperado = +1).
+        sinal_esperado = -1.0 if lado_ef == "COMPRA" else 1.0
+        alinhamento_var = var_bps * sinal_esperado       # > 0 = confluente, < 0 = divergente
+        alinhamento_delta = delta_liq * sinal_esperado   # > 0 = confluente, < 0 = divergente
+
+        if (
+            CORR_B3_BLOQUEAR_FORTE
+            and alinhamento_var <= -CORR_B3_VAR_BLOQ_BPS
+            and alinhamento_delta <= -0.25
+        ):
+            res["status"] = "DIVERGENCIA_FORTE"
+            res["ajuste_score"] = -CORR_B3_PENALIDADE
+            res["bloquear"] = True
+        elif alinhamento_var >= CORR_B3_VAR_CONF_BPS or (alinhamento_var >= 0.5 and alinhamento_delta >= 0.20):
+            res["status"] = "CONFLUENTE"
+            res["ajuste_score"] = CORR_B3_BONUS
+        elif alinhamento_var <= -CORR_B3_VAR_DIV_BPS and alinhamento_delta <= -0.15:
+            res["status"] = "DIVERGENTE"
+            res["ajuste_score"] = -CORR_B3_PENALIDADE
+        else:
+            res["status"] = "NEUTRO"
+            res["ajuste_score"] = 0.0
+        return res
 
     def janela_de(self, ativo: str) -> Deque[Dict[str, Any]]:
         """Janela circular do ativo, criada sob demanda."""
@@ -478,16 +700,30 @@ class PonteMacOS:
         book_ask = float(ultimo.get("book_ask") or 0.0)
         profundidade = book_bid + book_ask
         imbalance = (book_bid - book_ask) / profundidade if profundidade > 0 else 0.0
+        # Anti-spoofing: persistencia do imbalance nos ultimos N snapshots com book real
+        imbs_recentes = []
+        for s in janela[-max(3, JANELA_BOOK_PERSISTENCIA):]:
+            bb = float(s.get("book_bid") or 0.0)
+            ba = float(s.get("book_ask") or 0.0)
+            if bb + ba > 0:
+                imbs_recentes.append((bb - ba) / (bb + ba))
+        imbalance_medio = _media(imbs_recentes) if imbs_recentes else imbalance
         preco_medio = _media(precos)
         amplitude_bps = (
             (max(precos) - min(precos)) / preco_medio * 10000.0 if precos and preco_medio else 0.0
         )
+        bid_u = float(ultimo.get("bid") or 0.0)
+        ask_u = float(ultimo.get("ask") or 0.0)
+        mid_u = (bid_u + ask_u) / 2.0 if (bid_u > 0 and ask_u > 0) else preco_medio
+        spread_bps = ((ask_u - bid_u) / mid_u * 10000.0) if (bid_u > 0 and ask_u > bid_u and mid_u > 0) else 0.0
         return {
             "agressao_compra": volume_compra,
             "agressao_venda": volume_venda,
             "delta": volume_compra - volume_venda,
             "imbalance": imbalance,
+            "imbalance_medio": round(imbalance_medio, 4),
             "amplitude_bps": amplitude_bps,
+            "spread_bps": round(spread_bps, 2),
             "volume_medio": _media([float(s["vol"]) for s in janela]),
             "ticks": len(janela),
         }
@@ -547,8 +783,96 @@ class PonteMacOS:
             return "TENDENCIA_BAIXA"
         return "LATERAL"
 
+    @staticmethod
+    def _confirmacao_preco(janela: List[Dict[str, Any]], lado: str) -> bool:
+        """Verifica micro-rejeicao nos ultimos 8 ticks (nao renovando extremo contra o sinal)."""
+        precos = [float(s.get("last") or 0.0) for s in janela[-8:] if float(s.get("last") or 0.0) > 0]
+        if len(precos) < 3:
+            return False
+        ult = precos[-1]
+        if lado == "COMPRA":
+            return ult > min(precos[:-1])
+        return ult < max(precos[:-1])
+
+    def _calcular_score_sinal(
+        self,
+        lado: str,
+        vol_ratio: float,
+        imbalance_medio: float,
+        liquida: float,
+        sem_book: bool,
+        tendencia_m1: Optional[str],
+        ctx: Dict[str, Any],
+        spread_bps: float,
+        confirmacao: bool,
+    ) -> tuple[float, Dict[str, float]]:
+        """Pontua a confiabilidade do sinal de 0 a 100 em 5 pilares transparentes."""
+        # 1) Fluxo / Volume real (0..25)
+        p_fluxo = min(25.0, max(0.0, (vol_ratio - 1.0) / 1.5 * 25.0))
+
+        # 2) Defesa passiva no DOM ou forca de agressao liquida (0..20)
+        if not sem_book:
+            p_defesa = min(20.0, max(0.0, abs(imbalance_medio) / 0.50 * 20.0))
+        else:
+            p_defesa = min(20.0, max(0.0, liquida / 0.60 * 20.0))
+
+        # 3) Contexto estrutural: extremo de faixa 60m + banda VWAP (0..25)
+        pos60 = ctx.get("pos_faixa_60m")
+        vwap_z = ctx.get("vwap_z")
+        p_faixa = 7.0
+        if isinstance(pos60, (int, float)):
+            if lado == "COMPRA":
+                p_faixa = 15.0 if pos60 <= 0.25 else (10.0 if pos60 <= 0.45 else 4.0)
+            else:
+                p_faixa = 15.0 if pos60 >= 0.75 else (10.0 if pos60 >= 0.55 else 4.0)
+        p_vwap = 5.0
+        if isinstance(vwap_z, (int, float)):
+            if (lado == "COMPRA" and vwap_z <= -0.8) or (lado == "VENDA" and vwap_z >= 0.8):
+                p_vwap = 10.0
+            elif abs(vwap_z) <= 0.5:
+                p_vwap = 7.0
+            else:
+                p_vwap = 3.0
+        p_estrutura = min(25.0, p_faixa + p_vwap)
+
+        # 4) Confluencia Multi-Timeframe M1 + M5 (0..15)
+        t_m5 = ctx.get("tendencia_m5")
+        lado_tend = "TENDENCIA_ALTA" if lado == "COMPRA" else "TENDENCIA_BAIXA"
+        lado_contra = "TENDENCIA_BAIXA" if lado == "COMPRA" else "TENDENCIA_ALTA"
+        p_mtf = 9.0
+        if t_m5 == lado_tend and tendencia_m1 == lado_tend:
+            p_mtf = 15.0
+        elif t_m5 == lado_tend or (t_m5 == "LATERAL" and tendencia_m1 in (lado_tend, "LATERAL", None)):
+            p_mtf = 12.0
+        elif t_m5 == lado_contra:
+            p_mtf = 2.0
+
+        # 5) Qualidade de execucao: ATR saudavel + spread baixo + micro-confirmacao (0..15)
+        p_exec = 0.0
+        atr_ratio = ctx.get("atr_ratio")
+        if atr_ratio is None or (0.40 <= float(atr_ratio) <= 2.50):
+            p_exec += 6.0
+        elif 0.25 <= float(atr_ratio) <= 3.20:
+            p_exec += 3.0
+        if spread_bps <= 1.5:
+            p_exec += 5.0
+        elif spread_bps <= 3.0:
+            p_exec += 2.5
+        if confirmacao:
+            p_exec += 4.0
+
+        total = round(p_fluxo + p_defesa + p_estrutura + p_mtf + p_exec, 1)
+        detalhe = {
+            "fluxo": round(p_fluxo, 1),
+            "defesa": round(p_defesa, 1),
+            "estrutura": round(p_estrutura, 1),
+            "mtf": round(p_mtf, 1),
+            "execucao": round(p_exec, 1),
+        }
+        return total, detalhe
+
     def detectar_absorcao(self, regime: Optional[str], ativo: str) -> Optional[Dict[str, Any]]:
-        """Absorcao/exaustao: volume agredido alto, preco travado e filtro de tendencia M1."""
+        """Absorcao/exaustao: volume real por tick, book persistente, VWAP/ATR/M5 e Score 0-100."""
         if regime == "BLOQUEADO":
             return None
         janela = list(self.janelas.get(ativo, ()))
@@ -563,6 +887,7 @@ class PonteMacOS:
         referencia = agressao_total / len(janela) * len(recente)
         if referencia <= 0 or agressao_recente < LIMIAR_VOLUME_AGREDIDO * referencia:
             return None
+        vol_ratio = round(agressao_recente / referencia, 3)
         dados = dados_recentes
         limiar_amp = LIMIAR_AMPLITUDE_BPS * (2.0 if ativo in ATIVOS_ALTA_VOL else 1.0)
         if dados["amplitude_bps"] > limiar_amp:
@@ -570,30 +895,26 @@ class PonteMacOS:
 
         delta = dados["delta"]
         imbalance = dados["imbalance"]
+        imbalance_medio = float(dados.get("imbalance_medio", imbalance))
         sem_book = not self.book_util(janela)
+        agressao = dados["agressao_compra"] + dados["agressao_venda"]
+        liquida = abs(delta) / agressao if agressao > 0 else 0.0
         if sem_book:
-            # Sem book nao da para medir defesa passiva: no modo reversao
-            # (padrao), agressao alta com preco travado indica absorcao pelo
-            # lado passivo oposto; no modo tendencia, segue o agressor.
             if not ABSORCAO_SEM_BOOK:
                 return None
-            agressao = dados["agressao_compra"] + dados["agressao_venda"]
-            liquida = abs(delta) / agressao if agressao > 0 else 0.0
             if liquida < LIMIAR_AGRESSAO_LIQUIDA or delta == 0:
                 return None
             if ABSORCAO_SEM_BOOK_MODO == "tendencia":
                 lado = "COMPRA" if delta > 0 else "VENDA"
             else:
                 lado = "VENDA" if delta > 0 else "COMPRA"
-        elif delta > 0 and imbalance <= -LIMIAR_DEFESA_BOOK:
-            lado = "COMPRA"  # compradores agridem, vendedores defendem o ask
-        elif delta < 0 and imbalance >= LIMIAR_DEFESA_BOOK:
-            lado = "VENDA"   # vendedores agridem, compradores defendem o bid
+        elif delta > 0 and imbalance_medio <= -LIMIAR_DEFESA_BOOK:
+            lado = "COMPRA"  # compradores agridem, defesa persistente no ask
+        elif delta < 0 and imbalance_medio >= LIMIAR_DEFESA_BOOK:
+            lado = "VENDA"   # vendedores agridem, defesa persistente no bid
         else:
             return None
 
-        # Nao entra contra tendencia clara: prioriza EMA20/EMA60 em M1 (1 hora),
-        # caindo para regime da IA ou janela curta de ticks se ainda nao houver M1.
         tendencia = self.tendencia_m1(ativo) or (
             regime if regime in REGIMES_SEM_ABSORCAO else self.regime_local(janela)
         )
@@ -602,14 +923,59 @@ class PonteMacOS:
         if tendencia == "TENDENCIA_BAIXA" and lado == "COMPRA":
             return None
 
+        preco_atual = float(janela[-1].get("last") or 0.0)
+        ctx = self.contexto_estrutural(ativo, preco_atual)
+        spread_bps = float(dados.get("spread_bps") or 0.0)
+        confirmacao = self._confirmacao_preco(janela, lado)
+        corr_b3 = self.correlacao_inversa_b3(ativo, lado)
+        if corr_b3.get("bloquear"):
+            return None
+
+        score, score_det = self._calcular_score_sinal(
+            lado=lado,
+            vol_ratio=vol_ratio,
+            imbalance_medio=imbalance_medio,
+            liquida=liquida,
+            sem_book=sem_book,
+            tendencia_m1=tendencia,
+            ctx=ctx,
+            spread_bps=spread_bps,
+            confirmacao=confirmacao,
+        )
+        ajuste_corr = float(corr_b3.get("ajuste_score") or 0.0)
+        if ajuste_corr != 0.0:
+            score = round(max(0.0, min(100.0, score + ajuste_corr)), 1)
+            score_det["correlacao_b3"] = round(ajuste_corr, 1)
+
+        if SCORE_MINIMO_SINAL > 0 and score < SCORE_MINIMO_SINAL:
+            return None
+
         return {
             "lado": lado,
+            "score": score,
+            "score_detalhe": score_det,
+            "vol_ratio": vol_ratio,
             "volume_agredido": agressao_total,
             "delta": delta,
             "imbalance": imbalance,
+            "imbalance_medio": imbalance_medio,
             "amplitude_bps": dados["amplitude_bps"],
+            "spread_bps": spread_bps,
+            "confirmacao_preco": confirmacao,
             "sem_book": sem_book,
             "tendencia_m1": tendencia,
+            "tendencia_m5": ctx.get("tendencia_m5"),
+            "atr_m1_bps": ctx.get("atr_m1_bps"),
+            "atr_ratio": ctx.get("atr_ratio"),
+            "vwap": ctx.get("vwap"),
+            "dist_vwap_bps": ctx.get("dist_vwap_bps"),
+            "vwap_z": ctx.get("vwap_z"),
+            "pos_faixa_60m": ctx.get("pos_faixa_60m"),
+            "corr_b3_par": corr_b3.get("par"),
+            "corr_b3_status": corr_b3.get("status"),
+            "corr_b3_var_bps": corr_b3.get("var_bps"),
+            "corr_b3_delta_liq": corr_b3.get("delta_liq"),
+            "corr_b3_ajuste": ajuste_corr,
         }
 
     # ------------------------------------------------------------ telemetria
@@ -628,12 +994,13 @@ class PonteMacOS:
             if ativo in ATIVOS_IGNORADOS or simbolo in ATIVOS_IGNORADOS:
                 return
             self.simbolos[ativo] = simbolo
+            vol_tick_norm = self._normalizar_vol_tick(ativo, dados)
             snapshot = {
                 "ativo": ativo,
                 "ts_unix": int(dados.get("ts") or 0),
                 "point": float(dados.get("point") or 0.0),
                 "last": float(dados.get("last") or 0.0),
-                "vol": float(dados.get("vol") or 0.0),
+                "vol": vol_tick_norm,
                 "flags": int(dados.get("flags") or 0),
                 "bid": float(dados.get("bid") or 0.0),
                 "ask": float(dados.get("ask") or 0.0),
@@ -708,6 +1075,7 @@ class PonteMacOS:
                 and ativo in ativos_autorizados
             ),
             "janela_ticks": len(janela),
+            "estrutura": self.contexto_estrutural(ativo, snapshot["last"]),
             "absorcao": self.detectar_absorcao(regime, ativo),
         }
         payload.update(self.metricas(list(janela)))

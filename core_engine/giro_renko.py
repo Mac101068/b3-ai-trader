@@ -125,14 +125,78 @@ class GiroRenko:
     blocos = max(1, int(_env_float("EXECUTOR_GIRO_BLOCOS", 1.0, 1.0)))
     timeout_s = _env_float("EXECUTOR_GIRO_TIMEOUT_S", 300.0, 1.0)
     cooldown_s = _env_float("EXECUTOR_GIRO_COOLDOWN_S", 90.0, 0.0)
-    # Parametros especificos do modo hedge_b3 (unidades de preco reais: WIN=50pts, WDO=2pts)
-    hedge_max_por_lado = max(1, int(_env_float("EXECUTOR_GIRO_HEDGE_MAX_LADO", 1.0, 1.0)))
-    hedge_brick_win = _env_float("EXECUTOR_GIRO_HEDGE_BRICK_WIN", 50.0, 5.0)
-    hedge_gain_win = _env_float("EXECUTOR_GIRO_HEDGE_GAIN_WIN", 50.0, 5.0)
+    # Parametros especificos do modo hedge_b3 (unidades de preco reais: WIN=50pts, WDO=2pts, Forex/Ouro)
+    # Lista opcional de ativos permitidos no giro (vazio = todos os ativos da telemetria)
+    ativos_permitidos = {
+        a.strip().upper()
+        for a in os.getenv("EXECUTOR_GIRO_ATIVOS", "").split(",")
+        if a.strip()
+    }
+    # Limite de contratos abertos por lado (ex.: 5 compras + 5 vendas) e espacamento minimo entre pernas (2x brick)
+    hedge_max_por_lado = max(1, int(_env_float("EXECUTOR_GIRO_HEDGE_MAX_LADO", 5.0, 1.0)))
+    hedge_espaco_bricks = _env_float("EXECUTOR_GIRO_HEDGE_ESPACO_BRICKS", 2.0, 1.0)
+    hedge_brick_win = _env_float("EXECUTOR_GIRO_HEDGE_BRICK_WIN", 75.0, 5.0)
+    hedge_gain_win = _env_float("EXECUTOR_GIRO_HEDGE_GAIN_WIN", 75.0, 5.0)
     hedge_tol_win = _env_float("EXECUTOR_GIRO_HEDGE_TOL_WIN", 5.0, 0.0)
-    hedge_brick_wdo = _env_float("EXECUTOR_GIRO_HEDGE_BRICK_WDO", 2.0, 0.5)
-    hedge_gain_wdo = _env_float("EXECUTOR_GIRO_HEDGE_GAIN_WDO", 2.0, 0.5)
+    hedge_brick_wdo = _env_float("EXECUTOR_GIRO_HEDGE_BRICK_WDO", 10.0, 0.5)
+    hedge_gain_wdo = _env_float("EXECUTOR_GIRO_HEDGE_GAIN_WDO", 10.0, 0.5)
     hedge_tol_wdo = _env_float("EXECUTOR_GIRO_HEDGE_TOL_WDO", 0.5, 0.0)
+    # Protecao de cauda: stop de ciclo de emergencia por ativo (em BRL na B3, USD no Forex; 0 desliga)
+    hedge_stop_emerg_wdo = _env_float("EXECUTOR_GIRO_STOP_EMERG_WDO", 400.0, 0.0)
+    hedge_stop_emerg_win = _env_float("EXECUTOR_GIRO_STOP_EMERG_WIN", 500.0, 0.0)
+    hedge_stop_emerg_usd = _env_float("EXECUTOR_GIRO_STOP_EMERG_USD", 120.0, 0.0)
+    hedge_stop_emerg_cooldown_s = _env_float("EXECUTOR_GIRO_STOP_EMERG_COOLDOWN_S", 120.0, 0.0)
+    # Forex e Ouro: blocos calibrados na faixa 15R-20R (4.8-6.3 bps) e maos equalizadas (~$5/TP)
+    # tol negativo exige lucro bruto minimo para cobrir comissao antes de zerar/rolar no 0x0
+    hedge_brick_xau = _env_float("EXECUTOR_GIRO_HEDGE_BRICK_XAU", 3.5, 0.5)
+    hedge_tol_xau = _env_float("EXECUTOR_GIRO_HEDGE_TOL_XAU", -0.15, -10.0)
+    hedge_brick_gbp = _env_float("EXECUTOR_GIRO_HEDGE_BRICK_GBP", 0.0008, 0.0001)
+    hedge_brick_aud = _env_float("EXECUTOR_GIRO_HEDGE_BRICK_AUD", 0.0004, 0.0001)
+    hedge_brick_jpy = _env_float("EXECUTOR_GIRO_HEDGE_BRICK_JPY", 0.090, 0.01)
+    hedge_brick_fx = _env_float("EXECUTOR_GIRO_HEDGE_BRICK_FX", 0.0006, 0.0001)
+    hedge_tol_fx = _env_float("EXECUTOR_GIRO_HEDGE_TOL_FX", -0.00010, -0.01)
+    hedge_brick_por_ativo = {
+        ativo: _env_float(f"EXECUTOR_GIRO_HEDGE_BRICK_{ativo}", 0.0, 0.0)
+        for ativo in [
+            "XAUUSD", "GBPUSD", "AUDUSD", "AUDCAD", "USDCAD", "USDCHF", "USDJPY", "EURUSD",
+            "USTEC", "US500", "HK50", "BTCUSD",
+        ]
+    }
+    hedge_espaco_por_ativo = {
+        ativo: _env_float(f"EXECUTOR_GIRO_HEDGE_ESPACO_BRICKS_{ativo}", 0.0, 0.0)
+        for ativo in [
+            "XAUUSD", "GBPUSD", "AUDUSD", "AUDCAD", "USDCAD", "USDCHF", "USDJPY", "EURUSD",
+            "USTEC", "US500", "HK50", "BTCUSD", "WING27", "WDOF27",
+        ]
+    }
+    hedge_max_lado_por_ativo = {
+        ativo: int(_env_float(f"EXECUTOR_GIRO_HEDGE_MAX_LADO_{ativo}", 0.0, 0.0))
+        for ativo in [
+            "XAUUSD", "GBPUSD", "AUDUSD", "AUDCAD", "USDCAD", "USDCHF", "USDJPY", "EURUSD",
+            "USTEC", "US500", "HK50", "BTCUSD", "WING27", "WDOF27",
+        ]
+    }
+    # Filtro de exaustao via telemetria: bloqueia compras no topo e vendas no fundo
+    hedge_filtro_exaustao = os.getenv("EXECUTOR_GIRO_FILTRO_EXAUSTAO", "1").strip().lower() not in {
+        "0", "false", "nao", "no", "off",
+    }
+    hedge_filtro_exaustao_por_ativo = {
+        ativo: os.getenv(f"EXECUTOR_GIRO_FILTRO_EXAUSTAO_{ativo}", "").strip().lower() not in {
+            "0", "false", "nao", "no", "off",
+        }
+        for ativo in [
+            "XAUUSD", "GBPUSD", "AUDUSD", "AUDCAD", "USDCAD", "USDCHF", "USDJPY", "EURUSD",
+            "USTEC", "US500", "HK50", "BTCUSD", "WING27", "WDOF27",
+        ]
+        if os.getenv(f"EXECUTOR_GIRO_FILTRO_EXAUSTAO_{ativo}", "").strip() != ""
+    }
+    hedge_exaustao_ttl_s = _env_float("EXECUTOR_GIRO_EXAUSTAO_TTL_S", 120.0, 10.0)
+    hedge_exaustao_margem_bricks = _env_float("EXECUTOR_GIRO_EXAUSTAO_MARGEM_BRICKS", 1.5, 0.25)
+    hedge_exaustao_seq_tijolos = max(2, int(_env_float("EXECUTOR_GIRO_EXAUSTAO_SEQ_TIJOLOS", 3.0, 2.0)))
+    # Definicao estrutural de topo e fundo: faixa movel dos ultimos N segundos (padrao 20 min)
+    hedge_faixa_janela_s = _env_float("EXECUTOR_GIRO_FAIXA_JANELA_S", 1200.0, 120.0)
+    hedge_faixa_topo_pct = _env_float("EXECUTOR_GIRO_FAIXA_TOPO_PCT", 0.75, 0.55)
+    hedge_faixa_fundo_pct = _env_float("EXECUTOR_GIRO_FAIXA_FUNDO_PCT", 0.25, 0.05)
     lote = _env_float(
         "EXECUTOR_GIRO_LOTE",
         _env_float("EXECUTOR_LOTE_MT5", 1.0, 0.01),
@@ -156,6 +220,89 @@ class GiroRenko:
     def __init__(self) -> None:
         self.ativos: Dict[str, Dict[str, Any]] = {}
         self.stats: Dict[str, Any] = self._novo_stats()
+        self.blocos_custom: Dict[str, float] = {}
+        self._ultimo_publish_flut: Dict[str, Tuple[float, float]] = {}
+        # Janela movel de topo/fundo por ativo: lista de [bucket_ts, high, low] a cada 5s
+        self._faixas: Dict[str, List[List[float]]] = {}
+        # Timestamp da ultima alteracao de posicoes abertas no Giro (evita briga com ordens em transito)
+        self._ultimo_evento_ts: Dict[str, float] = {}
+        # Data do pregao (YYYY-MM-DD em America/Sao_Paulo) para virada diaria automatica
+        self.data_pregao: str = ""
+
+    def semear_faixa(self, ativo: str, velas1m: List[Dict[str, Any]], agora: Optional[float] = None) -> int:
+        """Semeia a faixa movel de topo/fundo (20m) a partir das velas M1 do Redis."""
+        sym = (ativo or "").strip().upper()
+        if not sym or not isinstance(velas1m, list):
+            return 0
+        if agora is None:
+            agora = time.time()
+        limite_ts = agora - self.hedge_faixa_janela_s
+        amostras: List[List[float]] = []
+        for v in velas1m:
+            if not isinstance(v, dict):
+                continue
+            try:
+                t = float(v.get("t") or 0.0)
+                hi = float(v.get("h") or 0.0)
+                lo = float(v.get("l") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if t >= limite_ts and hi > 0 and lo > 0:
+                amostras.append([t, hi, lo])
+        if amostras:
+            amostras.sort(key=lambda item: item[0])
+            self._faixas[sym] = amostras
+        return len(amostras)
+
+    def _atualizar_faixa(self, ativo: str, preco: float, agora: float) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+        """Atualiza janela movel de topo/fundo e devolve (fundo, topo, pos_0_a_1)."""
+        if preco <= 0:
+            return None, None, None
+        bucket = float(int(agora // 5) * 5)
+        lista = self._faixas.setdefault(ativo, [])
+        if lista and abs(lista[-1][0] - bucket) < 1e-6:
+            if preco > lista[-1][1]:
+                lista[-1][1] = preco
+            if preco < lista[-1][2]:
+                lista[-1][2] = preco
+        else:
+            lista.append([bucket, preco, preco])
+        limite = agora - self.hedge_faixa_janela_s
+        while len(lista) > 1 and lista[0][0] < limite:
+            lista.pop(0)
+        if not lista:
+            return None, None, None
+        topo = max(x[1] for x in lista)
+        fundo = min(x[2] for x in lista)
+        amp = topo - fundo
+        pos = (preco - fundo) / amp if amp > 1e-9 else 0.5
+        return fundo, topo, max(0.0, min(1.0, pos))
+
+    def definir_bloco(self, ativo: str, brick_size: float) -> bool:
+        """Define tamanho de bloco Renko customizado (em unidade de preco) para o ativo."""
+        sym = (ativo or "").strip().upper()
+        try:
+            val = float(brick_size)
+        except (TypeError, ValueError):
+            return False
+        if not sym or val <= 0:
+            return False
+        self.blocos_custom[sym] = val
+        estado = self.ativos.get(sym)
+        if estado is not None:
+            renko = estado.get("renko")
+            h = estado.get("hedge")
+            if isinstance(h, dict):
+                tick = float(h.get("tick") or 0.0)
+                novo_val = _no_ponto(val, tick) if tick > 0 else val
+                if novo_val > 0:
+                    h["brick"] = novo_val
+                    h["gain"] = novo_val
+                    if isinstance(renko, dict) and not h.get("abertas") and not h.get("pendente"):
+                        renko["preco_base"] = None
+            elif isinstance(renko, dict) and not estado.get("giro"):
+                renko["preco_base"] = None
+        return True
 
     @staticmethod
     def _novo_stats() -> Dict[str, Any]:
@@ -169,6 +316,8 @@ class GiroRenko:
             "expirados": 0,
             "cancelados": 0,
             "zeragens_zero": 0,
+            "stops_emergencia": 0,
+            "bloqueios_exaustao": 0,
             "pnl_usd_total": 0.0,
             "pnl_pontos_total": 0.0,
         }
@@ -339,6 +488,8 @@ class GiroRenko:
         estado["ponto"] = ponto
         if not self.ativo:
             return False, []
+        if self.ativos_permitidos and ativo not in self.ativos_permitidos:
+            return False, []
 
         if self.modo == "hedge_b3":
             return self._processar_hedge_b3(ativo, estado, payload, bid, ask, last, pausado, agora)
@@ -351,7 +502,8 @@ class GiroRenko:
             "renko", {"preco_base": None, "direcao": None, "tijolos": 0}
         )
         base = _float(renko.get("preco_base"))
-        brick = self.brick_pontos * ponto
+        brick_custom = self.blocos_custom.get(ativo)
+        brick = float(brick_custom) if brick_custom and brick_custom > 0 else self.brick_pontos * ponto
         sinais: List[Tuple[str, float]] = []
         if base <= 0:
             renko["preco_base"] = round(last, 8)
@@ -450,31 +602,111 @@ class GiroRenko:
         return mudou, comandos
 
     # ------------------------------------------------------- modo hedge_b3
-    def _spec_hedge_b3(self, ativo: str) -> Dict[str, Any]:
-        """Parametros reais da B3 em unidade de preco (WIN=50pts/R$0,20; WDO=2pts/R$10)."""
+    def _spec_hedge_b3(self, ativo: str, preco_ref: float = 0.0) -> Dict[str, Any]:
+        """Parametros reais por classe (B3: WIN/WDO em BRL; Forex/Ouro em USD)."""
         u = (ativo or "").strip().upper()
+        custom = self.blocos_custom.get(u)
         if u.startswith("WDO") or u.startswith("DOL"):
+            brick = _no_ponto(custom, 0.5) if custom and custom > 0 else self.hedge_brick_wdo
+            gain = brick if custom and custom > 0 else self.hedge_gain_wdo
             return {
-                "brick": self.hedge_brick_wdo,
-                "gain": self.hedge_gain_wdo,
+                "brick": max(0.5, brick),
+                "gain": max(0.5, gain),
                 "tol_zero": self.hedge_tol_wdo,
                 "tick": 0.5,
                 "val_ponto": 10.0,
                 "moeda": "BRL",
+                "stop_emerg": self.hedge_stop_emerg_wdo,
             }
-        # Padrao WIN / IND
+        if u.startswith("WIN") or u.startswith("IND"):
+            brick = _no_ponto(custom, 5.0) if custom and custom > 0 else self.hedge_brick_win
+            gain = brick if custom and custom > 0 else self.hedge_gain_win
+            return {
+                "brick": max(5.0, brick),
+                "gain": max(5.0, gain),
+                "tol_zero": self.hedge_tol_win,
+                "tick": 5.0,
+                "val_ponto": 0.20,
+                "moeda": "BRL",
+                "stop_emerg": self.hedge_stop_emerg_win,
+            }
+        if u == "XAUUSD":
+            tick = 0.01
+            brick = _no_ponto(custom, tick) if custom and custom > 0 else self.hedge_brick_xau
+            return {
+                "brick": max(0.5, brick),
+                "gain": max(0.5, brick),
+                "tol_zero": self.hedge_tol_xau,
+                "tick": tick,
+                "val_ponto": 100.0,
+                "moeda": "USD",
+                "stop_emerg": self.hedge_stop_emerg_usd,
+            }
+        if u in ("USTEC", "US500", "HK50", "BTCUSD"):
+            tick = 0.01
+            padrao_idx = self.hedge_brick_por_ativo.get(u) or (5.0 if u == "USTEC" else (1.0 if u == "US500" else 15.0))
+            brick = _no_ponto(custom, tick) if custom and custom > 0 else padrao_idx
+            return {
+                "brick": max(0.5, brick),
+                "gain": max(0.5, brick),
+                "tol_zero": 0.0,
+                "tick": tick,
+                "val_ponto": 1.0,
+                "moeda": "USD",
+                "stop_emerg": self.hedge_stop_emerg_usd,
+            }
+        if u.endswith("JPY"):
+            tick = 0.001
+            padrao_jpy = self.hedge_brick_por_ativo.get(u) or self.hedge_brick_jpy
+            brick = _no_ponto(custom, tick) if custom and custom > 0 else padrao_jpy
+            ref_jpy = preco_ref if (u == "USDJPY" and preco_ref > 0) else _float((self.ativos.get("USDJPY") or {}).get("preco"))
+            val_pt = (100000.0 / ref_jpy) if ref_jpy > 0 else (100000.0 / 161.5)
+            return {
+                "brick": max(0.01, brick),
+                "gain": max(0.01, brick),
+                "tol_zero": -0.012,
+                "tick": tick,
+                "val_ponto": round(val_pt, 4),
+                "moeda": "USD",
+                "stop_emerg": self.hedge_stop_emerg_usd,
+            }
+        # Pares Forex 5 digitos (GBPUSD, AUDUSD, EURUSD, USDCAD, USDCHF, AUDCAD...)
+        tick = POINTS_POR_ATIVO.get(u, 0.00001)
+        padrao_fx = (
+            self.hedge_brick_por_ativo.get(u)
+            or (
+                self.hedge_brick_gbp if u == "GBPUSD"
+                else (self.hedge_brick_aud if u == "AUDUSD" else self.hedge_brick_fx)
+            )
+        )
+        brick = _no_ponto(custom, tick) if custom and custom > 0 else padrao_fx
+        if u.endswith("USD"):
+            val_pt = 100000.0
+        elif u.startswith("USD") and preco_ref > 0:
+            val_pt = 100000.0 / preco_ref
+        elif u.endswith("CAD"):
+            ref_cad = _float((self.ativos.get("USDCAD") or {}).get("preco")) or 1.444
+            val_pt = 100000.0 / ref_cad
+        elif u.endswith("CHF"):
+            ref_chf = _float((self.ativos.get("USDCHF") or {}).get("preco")) or 0.867
+            val_pt = 100000.0 / ref_chf
+        else:
+            val_pt = 100000.0
+        tol_fx = -0.00012 if u.endswith("CAD") else (-0.00008 if u.endswith("CHF") else self.hedge_tol_fx)
         return {
-            "brick": self.hedge_brick_win,
-            "gain": self.hedge_gain_win,
-            "tol_zero": self.hedge_tol_win,
-            "tick": 5.0,
-            "val_ponto": 0.20,
-            "moeda": "BRL",
+            "brick": max(tick * 10.0, brick),
+            "gain": max(tick * 10.0, brick),
+            "tol_zero": tol_fx,
+            "tick": tick,
+            "val_ponto": round(val_pt, 4),
+            "moeda": "USD",
+            "stop_emerg": self.hedge_stop_emerg_usd,
         }
 
     def _garantir_hedge(self, ativo: str, estado: Dict[str, Any]) -> Dict[str, Any]:
-        spec = self._spec_hedge_b3(ativo)
+        spec = self._spec_hedge_b3(ativo, _float(estado.get("preco")))
         h = estado.get("hedge")
+        max_lado_ef = self.hedge_max_lado_por_ativo.get(ativo) or self.hedge_max_por_lado
         if not isinstance(h, dict):
             h = {
                 "modo": "hedge_b3",
@@ -484,22 +716,55 @@ class GiroRenko:
                 "tick": spec["tick"],
                 "val_ponto": spec["val_ponto"],
                 "moeda": spec["moeda"],
-                "max_por_lado": self.hedge_max_por_lado,
+                "stop_emerg": spec["stop_emerg"],
+                "cooldown_emerg_ate": 0.0,
+                "max_por_lado": max_lado_ef,
                 "abertas": [],
                 "pendente": None,
                 "realizado_ciclo_pts": 0.0,
                 "flutuante_pts": 0.0,
+                "flutuante_brl": 0.0,
                 "pnl_ciclo_pts": 0.0,
                 "pnl_ciclo_brl": 0.0,
+                "qtd_compra": 0,
+                "pm_compra": None,
+                "pnl_compra_brl": 0.0,
+                "qtd_venda": 0,
+                "pm_venda": None,
+                "pnl_venda_brl": 0.0,
+                "zona_topo": None,
+                "zona_fundo": None,
+                "faixa_topo": None,
+                "faixa_fundo": None,
+                "pos_faixa_pct": None,
+                "bloqueios_exaustao_compra": 0,
+                "bloqueios_exaustao_venda": 0,
                 "houve_hedge": False,
                 "tps": 0,
                 "zeragens_zero": 0,
+                "stops_emergencia": 0,
                 "pnl_total_pts": 0.0,
                 "pnl_total_brl": 0.0,
                 "ultimo_evento": None,
                 "seq": 0,
             }
             estado["hedge"] = h
+        else:
+            # Sincroniza limite vigente, stop de emergencia e moeda ao recarregar estado persistido do Redis.
+            h["max_por_lado"] = max_lado_ef
+            h["moeda"] = spec["moeda"]
+            h["val_ponto"] = spec["val_ponto"]
+            h["stop_emerg"] = spec["stop_emerg"]
+            if not h.get("abertas"):
+                h["brick"] = spec["brick"]
+                h["gain"] = spec["gain"]
+            h.setdefault("cooldown_emerg_ate", 0.0)
+            h.setdefault("flutuante_brl", 0.0)
+            h.setdefault("stops_emergencia", 0)
+            h.setdefault("zona_topo", None)
+            h.setdefault("zona_fundo", None)
+            h.setdefault("bloqueios_exaustao_compra", 0)
+            h.setdefault("bloqueios_exaustao_venda", 0)
         return h
 
     def _zerar_ciclo_hedge(
@@ -515,27 +780,40 @@ class GiroRenko:
     ) -> None:
         lote = self.lote_por_ativo.get(ativo, self.lote)
         val_pt = float(h.get("val_ponto") or 1.0)
+        tick = float(h.get("tick") or 1.0)
+        prec_pts = 5 if tick < 0.01 else 2
         fl_pts = 0.0
         for p in h["abertas"]:
             saida = (bid if p["lado"] == "COMPRA" else ask) or last
             s = 1.0 if p["lado"] == "COMPRA" else -1.0
             fl_pts += (saida - float(p["preco_entrada"])) * s
         fl_brl = fl_pts * val_pt * lote
-        h["pnl_total_pts"] = round(float(h.get("pnl_total_pts") or 0.0) + fl_pts, 2)
+        h["pnl_total_pts"] = round(float(h.get("pnl_total_pts") or 0.0) + fl_pts, prec_pts)
         h["pnl_total_brl"] = round(float(h.get("pnl_total_brl") or 0.0) + fl_brl, 2)
-        self.stats["pnl_pontos_total"] = round(float(self.stats["pnl_pontos_total"]) + fl_pts, 2)
+        self.stats["pnl_pontos_total"] = round(float(self.stats["pnl_pontos_total"]) + fl_pts, prec_pts)
         self.stats["pnl_usd_total"] = round(float(self.stats["pnl_usd_total"]) + fl_brl, 2)
         if motivo == "ZERO_CICLO":
             h["zeragens_zero"] = int(h.get("zeragens_zero") or 0) + 1
             self.stats["zeragens_zero"] = int(self.stats.get("zeragens_zero") or 0) + 1
+        elif motivo == "STOP_EMERGENCIA":
+            h["stops_emergencia"] = int(h.get("stops_emergencia") or 0) + 1
+            self.stats["stops_emergencia"] = int(self.stats.get("stops_emergencia") or 0) + 1
+            h["cooldown_emerg_ate"] = agora + self.hedge_stop_emerg_cooldown_s
         else:
             self.stats["expirados"] = int(self.stats.get("expirados") or 0) + len(h["abertas"])
         h["abertas"] = []
         h["pendente"] = None
         h["realizado_ciclo_pts"] = 0.0
         h["flutuante_pts"] = 0.0
+        h["flutuante_brl"] = 0.0
         h["pnl_ciclo_pts"] = 0.0
         h["pnl_ciclo_brl"] = 0.0
+        h["qtd_compra"] = 0
+        h["pm_compra"] = None
+        h["pnl_compra_brl"] = 0.0
+        h["qtd_venda"] = 0
+        h["pm_venda"] = None
+        h["pnl_venda_brl"] = 0.0
         h["houve_hedge"] = False
         h["ultimo_evento"] = {
             "tipo": motivo,
@@ -543,6 +821,7 @@ class GiroRenko:
             "fl_pts": round(fl_pts, 2),
             "em": _iso(agora),
         }
+        self._ultimo_evento_ts[ativo] = agora
 
     def _processar_hedge_b3(
         self,
@@ -555,47 +834,288 @@ class GiroRenko:
         pausado: bool,
         agora: float,
     ) -> Tuple[bool, List[str]]:
-        """Giro Hedge Renko B3:
-        - WIN: bloco 50 pts, gain 50 pts, sem stop.
-        - WDO: bloco 2 pts, gain 2 pts, sem stop.
-        - Fechou bloco positivo -> COMPRA (+gain) e ordem limite oposta no fechamento do proximo bloco negativo.
-        - Fechou bloco negativo -> VENDA (-gain) e ordem limite oposta no fechamento do proximo bloco positivo.
-        - Sempre hedgeado; quando perda do ciclo chega proximo de zero (realizado_ciclo + flutuante >= -tol_zero), zera tudo.
+        """Giro Scalper Hedge Renko B3 (sempre no maximo 2 ordens: 1 COMPRA + 1 VENDA):
+        - Fechou tijolo verde -> realiza TP se houver COMPRA no alvo e abre nova COMPRA imediatamente (+gain).
+        - Fechou tijolo vermelho -> realiza TP se houver VENDA no alvo e abre nova VENDA imediatamente (-gain).
+        - Nunca abre 2 ordens do mesmo lado (max_por_lado = 1 -> no maximo 1 COMPRA + 1 VENDA).
+        - Quando ja existe perna oposta presa e o realizado do ciclo cobre sua perda (realizado + pnl >= -tol_zero),
+          quita/rola a perna antiga no zero-a-zero e abre nova perna no nivel atual, mantendo o scalper sempre girando.
+        - Quando hedgeado (1C + 1V) e o ciclo inteiro chega a >= -tol_zero, zera tudo (ZERO_CICLO).
         """
         h = self._garantir_hedge(ativo, estado)
         brick = float(h["brick"])
         gain = float(h["gain"])
         tol_zero = float(h["tol_zero"])
         tick = float(h["tick"])
+        prec_pts = 5 if tick < 0.01 else 2
+        prec_px = 5 if tick < 0.01 else 4
         val_pt = float(h["val_ponto"])
-        max_lado = int(h["max_por_lado"])
+        max_lado = max(1, int(h["max_por_lado"]))
         lote = self.lote_por_ativo.get(ativo, self.lote)
         dentro_horario = bool(payload.get("dentro_horario", True))
 
         mudou = False
         comandos: List[str] = []
 
+        # Limpa qualquer pendente residual do modelo antigo (sem linha amarela adiantada).
+        if h.get("pendente") is not None:
+            h["pendente"] = None
+            mudou = True
+
         # Fora da janela B3 (ex.: fechamento 17:15): zera posicoes abertas e nao abre novas.
         if not dentro_horario:
-            if h["abertas"] or h["pendente"]:
+            if h["abertas"]:
                 self._zerar_ciclo_hedge(ativo, estado, h, bid, ask, last, agora, "FECHAMENTO_B3")
                 comandos.append("GIRO_ZERAR")
                 mudou = True
             return mudou, comandos
 
-        renko = estado.setdefault("renko", {"preco_base": None, "direcao": None, "tijolos": 0})
+        renko = estado.setdefault("renko", {"preco_base": None, "direcao": None, "tijolos": 0, "seq_dir": 0})
         base = _float(renko.get("preco_base"))
         if base <= 0:
             renko["preco_base"] = _no_ponto(last, tick)
             return True, []
 
-        def _abrir_perna(lado_p: str, px_ref: float, origem: str) -> None:
+        delta_atual = _float(payload.get("delta"))
+        absorcao = payload.get("absorcao")
+        margem_ex = brick * self.hedge_exaustao_margem_bricks
+
+        # Atualiza faixa estrutural (topo e fundo reais nos ultimos 20m)
+        faixa_fundo, faixa_topo, pos_faixa = self._atualizar_faixa(ativo, last, agora)
+        amp_faixa = (faixa_topo - faixa_fundo) if (faixa_topo is not None and faixa_fundo is not None) else 0.0
+        faixa_valida = amp_faixa >= 3.0 * brick - 1e-9
+        h["faixa_fundo"] = round(faixa_fundo, 4) if faixa_fundo is not None else None
+        h["faixa_topo"] = round(faixa_topo, 4) if faixa_topo is not None else None
+        h["pos_faixa_pct"] = round(pos_faixa * 100.0, 1) if (pos_faixa is not None and faixa_valida) else None
+
+        esta_no_topo = faixa_valida and pos_faixa is not None and pos_faixa >= self.hedge_faixa_topo_pct
+        esta_no_fundo = faixa_valida and pos_faixa is not None and pos_faixa <= self.hedge_faixa_fundo_pct
+
+        # Atualiza zonas de exaustao pela telemetria SOMENTE quando confirmadas no topo ou fundo real
+        filtro_exaustao_ativo = self.hedge_filtro_exaustao_por_ativo.get(ativo, self.hedge_filtro_exaustao)
+        if filtro_exaustao_ativo:
+            if isinstance(absorcao, dict):
+                lado_abs = str(absorcao.get("lado") or "").strip().upper()
+                px_abs = _no_ponto(last, tick)
+                if lado_abs == "VENDA" and esta_no_topo:
+                    # Exaustao compradora confirmada no TOPO real -> bloqueia novas COMPRAS
+                    h["zona_topo"] = {
+                        "preco": px_abs,
+                        "ate_ts": agora + self.hedge_exaustao_ttl_s,
+                        "ate_em": _iso(agora + self.hedge_exaustao_ttl_s),
+                        "delta": round(delta_atual, 1),
+                        "pos_pct": h["pos_faixa_pct"],
+                        "origem": "ABSORCAO",
+                    }
+                    # Se havia zona_fundo colada (< 2 bricks), invalida
+                    zf_cur = h.get("zona_fundo")
+                    if isinstance(zf_cur, dict) and abs(px_abs - float(zf_cur.get("preco") or 0.0)) < 2.0 * brick:
+                        h["zona_fundo"] = None
+                    mudou = True
+                elif lado_abs == "COMPRA" and esta_no_fundo:
+                    # Exaustao vendedora confirmada no FUNDO real -> bloqueia novas VENDAS
+                    h["zona_fundo"] = {
+                        "preco": px_abs,
+                        "ate_ts": agora + self.hedge_exaustao_ttl_s,
+                        "ate_em": _iso(agora + self.hedge_exaustao_ttl_s),
+                        "delta": round(delta_atual, 1),
+                        "pos_pct": h["pos_faixa_pct"],
+                        "origem": "ABSORCAO",
+                    }
+                    zt_cur = h.get("zona_topo")
+                    if isinstance(zt_cur, dict) and abs(px_abs - float(zt_cur.get("preco") or 0.0)) < 2.0 * brick:
+                        h["zona_topo"] = None
+                    mudou = True
+
+            # Valida/expira zonas existentes (por tempo, rompimento ou perda de coerencia com a faixa)
+            zt = h.get("zona_topo")
+            if isinstance(zt, dict):
+                px_zt = float(zt.get("preco") or 0.0)
+                fora_do_topo = faixa_valida and faixa_fundo is not None and px_zt < (faixa_fundo + 0.60 * amp_faixa)
+                if agora > float(zt.get("ate_ts") or 0.0) or last > px_zt + 2.0 * brick or fora_do_topo:
+                    h["zona_topo"] = None
+                    mudou = True
+            zf = h.get("zona_fundo")
+            if isinstance(zf, dict):
+                px_zf = float(zf.get("preco") or 0.0)
+                fora_do_fundo = faixa_valida and faixa_fundo is not None and px_zf > (faixa_fundo + 0.40 * amp_faixa)
+                if agora > float(zf.get("ate_ts") or 0.0) or last < px_zf - 2.0 * brick or fora_do_fundo:
+                    h["zona_fundo"] = None
+                    mudou = True
+
+        def _motivo_bloqueio_exaustao(lado_p: str, px_ref: float) -> Optional[str]:
+            if not filtro_exaustao_ativo:
+                return None
+            if lado_p == "COMPRA":
+                zt = h.get("zona_topo")
+                if isinstance(zt, dict) and agora <= float(zt.get("ate_ts") or 0.0):
+                    if px_ref >= float(zt.get("preco") or 0.0) - margem_ex - 1e-9:
+                        return f"EXAUSTAO_TOPO_{zt.get('origem', 'ABSORCAO')}"
+                if (
+                    esta_no_topo
+                    and renko.get("direcao") == "COMPRA"
+                    and int(renko.get("seq_dir") or 0) >= self.hedge_exaustao_seq_tijolos
+                    and delta_atual < 0
+                ):
+                    ttl_div = min(60.0, self.hedge_exaustao_ttl_s)
+                    h["zona_topo"] = {
+                        "preco": _no_ponto(px_ref, tick),
+                        "ate_ts": agora + ttl_div,
+                        "ate_em": _iso(agora + ttl_div),
+                        "delta": round(delta_atual, 1),
+                        "pos_pct": h["pos_faixa_pct"],
+                        "origem": "DELTA",
+                    }
+                    return "EXAUSTAO_TOPO_DELTA"
+            elif lado_p == "VENDA":
+                zf = h.get("zona_fundo")
+                if isinstance(zf, dict) and agora <= float(zf.get("ate_ts") or 0.0):
+                    if px_ref <= float(zf.get("preco") or 0.0) + margem_ex + 1e-9:
+                        return f"EXAUSTAO_FUNDO_{zf.get('origem', 'ABSORCAO')}"
+                if (
+                    esta_no_fundo
+                    and renko.get("direcao") == "VENDA"
+                    and int(renko.get("seq_dir") or 0) >= self.hedge_exaustao_seq_tijolos
+                    and delta_atual > 0
+                ):
+                    ttl_div = min(60.0, self.hedge_exaustao_ttl_s)
+                    h["zona_fundo"] = {
+                        "preco": _no_ponto(px_ref, tick),
+                        "ate_ts": agora + ttl_div,
+                        "ate_em": _iso(agora + ttl_div),
+                        "delta": round(delta_atual, 1),
+                        "pos_pct": h["pos_faixa_pct"],
+                        "origem": "DELTA",
+                    }
+                    return "EXAUSTAO_FUNDO_DELTA"
+            return None
+
+        def _checar_tps(px_compra_saida: float, px_venda_saida: float) -> None:
             nonlocal mudou
-            cont = sum(1 for x in h["abertas"] if x["lado"] == lado_p)
-            if cont >= max_lado:
+            if not h["abertas"]:
                 return
-            ent = (ask if lado_p == "COMPRA" else bid) or px_ref
-            ent = _no_ponto(ent, tick)
+            mantidas = []
+            for p in h["abertas"]:
+                px_saida = px_compra_saida if p["lado"] == "COMPRA" else px_venda_saida
+                bateu = (
+                    (px_saida >= float(p["preco_alvo"]) - 1e-9)
+                    if p["lado"] == "COMPRA"
+                    else (px_saida <= float(p["preco_alvo"]) + 1e-9)
+                )
+                if bateu:
+                    s = 1.0 if p["lado"] == "COMPRA" else -1.0
+                    pts = (float(p["preco_alvo"]) - float(p["preco_entrada"])) * s
+                    brl = pts * val_pt * float(p.get("lote") or lote)
+                    h["realizado_ciclo_pts"] = round(float(h.get("realizado_ciclo_pts") or 0.0) + pts, prec_pts)
+                    h["pnl_total_pts"] = round(float(h.get("pnl_total_pts") or 0.0) + pts, prec_pts)
+                    h["pnl_total_brl"] = round(float(h.get("pnl_total_brl") or 0.0) + brl, 2)
+                    h["tps"] = int(h.get("tps") or 0) + 1
+                    self.stats["acertos"] = int(self.stats.get("acertos") or 0) + 1
+                    self.stats["pnl_pontos_total"] = round(float(self.stats["pnl_pontos_total"]) + pts, prec_pts)
+                    self.stats["pnl_usd_total"] = round(float(self.stats["pnl_usd_total"]) + brl, 2)
+                    h["ultimo_evento"] = {
+                        "tipo": f"TP_{p['lado']}",
+                        "pts": round(pts, prec_pts),
+                        "brl": round(brl, 2),
+                        "em": _iso(agora),
+                    }
+                    self._ultimo_evento_ts[ativo] = agora
+                    mudou = True
+                else:
+                    mantidas.append(p)
+            h["abertas"] = mantidas
+            if not h["abertas"]:
+                h["realizado_ciclo_pts"] = 0.0
+                h["houve_hedge"] = False
+
+        def _rolar_perna_quitada(lado_p: str, px_ref: float) -> bool:
+            """Se ja existe perna presa nesse lado e o realizado do ciclo cobre sua perda, quita no 0x0."""
+            nonlocal mudou
+            mesmas = [x for x in h["abertas"] if x["lado"] == lado_p]
+            if len(mesmas) < max_lado:
+                return False
+            # Escolhe a perna mais antiga/distante do mesmo lado
+            p_old = mesmas[0]
+            px_saida = (bid if lado_p == "COMPRA" else ask) or px_ref
+            s = 1.0 if lado_p == "COMPRA" else -1.0
+            pnl_old = round((px_saida - float(p_old["preco_entrada"])) * s, prec_pts)
+            real_ciclo = float(h.get("realizado_ciclo_pts") or 0.0)
+            if pnl_old < 0 and (real_ciclo + pnl_old) >= -tol_zero - 1e-9:
+                brl_old = pnl_old * val_pt * float(p_old.get("lote") or lote)
+                h["realizado_ciclo_pts"] = round(real_ciclo + pnl_old, prec_pts)
+                h["pnl_total_pts"] = round(float(h.get("pnl_total_pts") or 0.0) + pnl_old, prec_pts)
+                h["pnl_total_brl"] = round(float(h.get("pnl_total_brl") or 0.0) + brl_old, 2)
+                self.stats["pnl_pontos_total"] = round(float(self.stats["pnl_pontos_total"]) + pnl_old, prec_pts)
+                self.stats["pnl_usd_total"] = round(float(self.stats["pnl_usd_total"]) + brl_old, 2)
+                h["zeragens_zero"] = int(h.get("zeragens_zero") or 0) + 1
+                self.stats["zeragens_zero"] = int(self.stats.get("zeragens_zero") or 0) + 1
+                h["abertas"].remove(p_old)
+                comandos.append(f"GIRO_FECHAR_LADO|{lado_p}")
+                tp_pm_pos = _unificar_tp_pm_lado(lado_p)
+                if tp_pm_pos is not None:
+                    comandos.append(f"GIRO_TP_PM|{lado_p}|{tp_pm_pos:.6f}")
+                h["ultimo_evento"] = {
+                    "tipo": f"ROLAGEM_{lado_p}",
+                    "preco": round(px_saida, prec_px),
+                    "pts": pnl_old,
+                    "brl": round(brl_old, 2),
+                    "em": _iso(agora),
+                }
+                self._ultimo_evento_ts[ativo] = agora
+                mudou = True
+                return True
+            return False
+
+        def _unificar_tp_pm_lado(lado_p: str) -> Optional[float]:
+            """Quando o lado tem >= 2 pernas abertas, unifica o TP de todas em PM +/- gain."""
+            mesmas_u = [x for x in h["abertas"] if x["lado"] == lado_p]
+            if len(mesmas_u) < 2:
+                return None
+            soma_lt = sum(float(x.get("lote") or lote) for x in mesmas_u)
+            if soma_lt <= 0:
+                return None
+            pm_u = sum(float(x["preco_entrada"]) * float(x.get("lote") or lote) for x in mesmas_u) / soma_lt
+            s_u = 1.0 if lado_p == "COMPRA" else -1.0
+            tp_pm = _no_ponto(pm_u + s_u * gain, tick)
+            for x in mesmas_u:
+                x["preco_alvo"] = tp_pm
+            return tp_pm
+
+        def _abrir_perna(lado_p: str, px_ref: float, origem: str) -> bool:
+            nonlocal mudou
+            mesmas = [x for x in h["abertas"] if x["lado"] == lado_p]
+            if len(mesmas) >= max_lado:
+                return False
+            ent = _no_ponto(px_ref, tick)
+            # Anti-empilhamento: so abre outro contrato do mesmo lado a partir de espaco_bricks * brick
+            espaco_ef = self.hedge_espaco_por_ativo.get(ativo) or self.hedge_espaco_bricks
+            dist_min = brick * max(1.0, float(espaco_ef))
+            for x in mesmas:
+                if abs(ent - float(x.get("preco_entrada") or 0.0)) < dist_min - 1e-9:
+                    return False
+            # Filtro de exaustao: bloqueia compra no topo e venda no fundo,
+            # EXCETO a 1a perna de protecao (hedge) quando o lado oposto ja esta preso no negativo.
+            lado_oposto = "VENDA" if lado_p == "COMPRA" else "COMPRA"
+            s_op = 1.0 if lado_oposto == "COMPRA" else -1.0
+            opostas_negativas = any(
+                x["lado"] == lado_oposto and ((ent - float(x.get("preco_entrada") or 0.0)) * s_op) < -brick * 0.5
+                for x in h["abertas"]
+            )
+            precisa_protecao_hedge = (len(mesmas) == 0) and opostas_negativas
+            motivo_bloq = None if precisa_protecao_hedge else _motivo_bloqueio_exaustao(lado_p, ent)
+            if motivo_bloq:
+                chave_bloq = "bloqueios_exaustao_compra" if lado_p == "COMPRA" else "bloqueios_exaustao_venda"
+                h[chave_bloq] = int(h.get(chave_bloq) or 0) + 1
+                self.stats["bloqueios_exaustao"] = int(self.stats.get("bloqueios_exaustao") or 0) + 1
+                h["ultimo_evento"] = {
+                    "tipo": f"BLOQ_{lado_p}",
+                    "motivo": motivo_bloq,
+                    "preco": ent,
+                    "delta": round(delta_atual, 1),
+                    "em": _iso(agora),
+                }
+                mudou = True
+                return False
             s = 1.0 if lado_p == "COMPRA" else -1.0
             alvo = _no_ponto(ent + s * gain, tick)
             h["seq"] = int(h.get("seq") or 0) + 1
@@ -611,128 +1131,367 @@ class GiroRenko:
             })
             if len({x["lado"] for x in h["abertas"]}) >= 2:
                 h["houve_hedge"] = True
+            ponto_mt5 = _float(estado.get("ponto")) or POINTS_POR_ATIVO.get(ativo, tick)
+            passo_mt5 = max(1, int(round(tick / ponto_mt5))) if ponto_mt5 > 0 else 1
+            gain_mt5 = max(passo_mt5, int(round((gain / ponto_mt5) / passo_mt5)) * passo_mt5) if ponto_mt5 > 0 else int(round(gain))
+            comandos.append(f"GIRO_MERCADO_{lado_p}|{lote:g}|{gain_mt5}")
+            tp_pm_novo = _unificar_tp_pm_lado(lado_p)
+            if tp_pm_novo is not None:
+                alvo = tp_pm_novo
+                comandos.append(f"GIRO_TP_PM|{lado_p}|{tp_pm_novo:.6f}")
             self.stats["blocos"] = int(self.stats.get("blocos") or 0) + 1
             self.stats["giros"] = int(self.stats.get("giros") or 0) + 1
-            h["ultimo_evento"] = {"tipo": f"ABRIU_{lado_p}", "origem": origem, "preco": ent, "alvo": alvo, "em": _iso(agora)}
+            h["ultimo_evento"] = {
+                "tipo": f"ABRIU_{lado_p}",
+                "origem": origem,
+                "preco": ent,
+                "alvo": alvo,
+                "em": _iso(agora),
+            }
+            self._ultimo_evento_ts[ativo] = agora
             mudou = True
+            return True
 
-        # 1) Verifica se ordem limite pendente no fechamento do bloco oposto foi acionada
-        pend = h.get("pendente")
-        if isinstance(pend, dict) and not pausado:
-            lado_pend = str(pend.get("lado") or "")
-            px_pend = float(pend.get("preco") or 0.0)
-            disparou = (last <= px_pend + 1e-9) if lado_pend == "VENDA" else (last >= px_pend - 1e-9)
-            if disparou:
-                _abrir_perna(lado_pend, px_pend, "LIMITE_HEDGE")
-                h["pendente"] = None
-                mudou = True
-
-        # 2) Verifica alvos (TP sem stop) de todas as pernas abertas
-        lados_tp_tick = set()
-        if h["abertas"]:
-            mantidas = []
+        def _recalcular_flutuante() -> float:
+            fl = 0.0
+            soma_c_px = 0.0
+            soma_c_lote = 0.0
+            pnl_c_brl = 0.0
+            qtd_c = 0
+            soma_v_px = 0.0
+            soma_v_lote = 0.0
+            pnl_v_brl = 0.0
+            qtd_v = 0
             for p in h["abertas"]:
-                px_saida = (bid if p["lado"] == "COMPRA" else ask) or last
-                bateu = (px_saida >= float(p["preco_alvo"]) - 1e-9) if p["lado"] == "COMPRA" else (px_saida <= float(p["preco_alvo"]) + 1e-9)
-                if bateu:
-                    lados_tp_tick.add(p["lado"])
-                    s = 1.0 if p["lado"] == "COMPRA" else -1.0
-                    pts = (float(p["preco_alvo"]) - float(p["preco_entrada"])) * s
-                    brl = pts * val_pt * float(p.get("lote") or lote)
-                    h["realizado_ciclo_pts"] = round(float(h.get("realizado_ciclo_pts") or 0.0) + pts, 2)
-                    h["pnl_total_pts"] = round(float(h.get("pnl_total_pts") or 0.0) + pts, 2)
-                    h["pnl_total_brl"] = round(float(h.get("pnl_total_brl") or 0.0) + brl, 2)
-                    h["tps"] = int(h.get("tps") or 0) + 1
-                    self.stats["acertos"] = int(self.stats.get("acertos") or 0) + 1
-                    self.stats["pnl_pontos_total"] = round(float(self.stats["pnl_pontos_total"]) + pts, 2)
-                    self.stats["pnl_usd_total"] = round(float(self.stats["pnl_usd_total"]) + brl, 2)
-                    h["ultimo_evento"] = {"tipo": f"TP_{p['lado']}", "pts": round(pts, 2), "brl": round(brl, 2), "em": _iso(agora)}
-                    mudou = True
+                px_mark = (bid if p["lado"] == "COMPRA" else ask) or last
+                s = 1.0 if p["lado"] == "COMPRA" else -1.0
+                lt = float(p.get("lote") or lote)
+                p["pnl_pts"] = round((px_mark - float(p["preco_entrada"])) * s, prec_pts)
+                p["pnl_brl"] = round(p["pnl_pts"] * val_pt * lt, 2)
+                fl += p["pnl_pts"]
+                if p["lado"] == "COMPRA":
+                    soma_c_px += float(p["preco_entrada"]) * lt
+                    soma_c_lote += lt
+                    pnl_c_brl += p["pnl_brl"]
+                    qtd_c += 1
                 else:
-                    mantidas.append(p)
-            h["abertas"] = mantidas
-            if not h["abertas"]:
-                h["realizado_ciclo_pts"] = 0.0
-                h["houve_hedge"] = False
+                    soma_v_px += float(p["preco_entrada"]) * lt
+                    soma_v_lote += lt
+                    pnl_v_brl += p["pnl_brl"]
+                    qtd_v += 1
+            h["qtd_compra"] = qtd_c
+            h["pm_compra"] = round(soma_c_px / soma_c_lote, prec_px) if soma_c_lote > 0 else None
+            h["pnl_compra_brl"] = round(pnl_c_brl, 2)
+            h["qtd_venda"] = qtd_v
+            h["pm_venda"] = round(soma_v_px / soma_v_lote, prec_px) if soma_v_lote > 0 else None
+            h["pnl_venda_brl"] = round(pnl_v_brl, 2)
+            pnl_c = round(float(h.get("realizado_ciclo_pts") or 0.0) + fl, prec_pts)
+            h["flutuante_pts"] = round(fl, prec_pts)
+            h["flutuante_brl"] = round(pnl_c_brl + pnl_v_brl, 2)
+            h["pnl_ciclo_pts"] = pnl_c
+            h["pnl_ciclo_brl"] = round(pnl_c * val_pt * lote, 2)
+            return fl
 
-        # 3) Calcula flutuante e aplica zeragem de ciclo quando perda chegar proximo de zero
-        fl_pts = 0.0
-        for p in h["abertas"]:
-            px_mark = (bid if p["lado"] == "COMPRA" else ask) or last
-            s = 1.0 if p["lado"] == "COMPRA" else -1.0
-            p["pnl_pts"] = round((px_mark - float(p["preco_entrada"])) * s, 2)
-            p["pnl_brl"] = round(p["pnl_pts"] * val_pt * float(p.get("lote") or lote), 2)
-            fl_pts += p["pnl_pts"]
-        pnl_ciclo_pts = round(float(h.get("realizado_ciclo_pts") or 0.0) + fl_pts, 2)
-        h["flutuante_pts"] = round(fl_pts, 2)
-        h["pnl_ciclo_pts"] = pnl_ciclo_pts
-        h["pnl_ciclo_brl"] = round(pnl_ciclo_pts * val_pt * lote, 2)
+        # 1) Verifica alvos (TP sem stop) com o preco atual
+        _checar_tps(bid or last, ask or last)
 
-        if h["abertas"] and h.get("houve_hedge") and pnl_ciclo_pts >= -tol_zero:
-            self._zerar_ciclo_hedge(ativo, estado, h, bid, ask, last, agora, "ZERO_CICLO")
-            comandos.append("GIRO_ZERAR")
-            mudou = True
-
-        # 4) Atualiza tijolos Renko: fechou bloco positivo -> compra + limite oposta no proximo bloco (e vice-versa)
+        # 2) Atualiza tijolos Renko: cada tijolo verde compra e cada tijolo vermelho vende (max N por lado)
+        em_cooldown_emerg = agora < float(h.get("cooldown_emerg_ate") or 0.0)
         for _ in range(30):
             if last >= base + brick - 1e-9:
                 base = _no_ponto(base + brick, tick)
+                renko["seq_dir"] = (int(renko.get("seq_dir") or 0) + 1) if renko.get("direcao") == "COMPRA" else 1
                 renko["direcao"] = "COMPRA"
                 renko["tijolos"] = int(renko.get("tijolos") or 0) + 1
                 self.stats["tijolos"] = int(self.stats.get("tijolos") or 0) + 1
                 self.stats["sinais"] = int(self.stats.get("sinais") or 0) + 1
                 estado["ultimo_sinal"] = {"lado": "COMPRA", "preco": base, "em": _iso(agora), "ts": agora}
-                if not pausado:
-                    # Se acabou de bater TP de COMPRA com VENDA presa (hedge), agenda limite no proximo bloco
-                    # para permitir zeragem no zero-a-zero caso o mercado recue 1 bloco.
-                    if "COMPRA" in lados_tp_tick and h["abertas"]:
-                        px_lim = _no_ponto(base + brick, tick)
-                        h["pendente"] = {
-                            "lado": "COMPRA",
-                            "preco": px_lim,
-                            "preco_alvo": _no_ponto(px_lim + gain, tick),
-                            "criado_em": _iso(agora),
-                        }
-                    else:
-                        _abrir_perna("COMPRA", base, "RENKO_ALTA")
-                        px_lim = _no_ponto(base - brick, tick)
-                        h["pendente"] = {
-                            "lado": "VENDA",
-                            "preco": px_lim,
-                            "preco_alvo": _no_ponto(px_lim - gain, tick),
-                            "criado_em": _iso(agora),
-                        }
+                if not pausado and not em_cooldown_emerg:
+                    # Garante que TP do tijolo anterior ja seja realizado antes de abrir o proximo
+                    _checar_tps(base, base)
+                    _rolar_perna_quitada("COMPRA", base)
+                    _abrir_perna("COMPRA", base, "RENKO_ALTA")
                 mudou = True
             elif last <= base - brick + 1e-9:
                 base = _no_ponto(base - brick, tick)
+                renko["seq_dir"] = (int(renko.get("seq_dir") or 0) + 1) if renko.get("direcao") == "VENDA" else 1
                 renko["direcao"] = "VENDA"
                 renko["tijolos"] = int(renko.get("tijolos") or 0) + 1
                 self.stats["tijolos"] = int(self.stats.get("tijolos") or 0) + 1
                 self.stats["sinais"] = int(self.stats.get("sinais") or 0) + 1
                 estado["ultimo_sinal"] = {"lado": "VENDA", "preco": base, "em": _iso(agora), "ts": agora}
-                if not pausado:
-                    if "VENDA" in lados_tp_tick and h["abertas"]:
-                        px_lim = _no_ponto(base - brick, tick)
-                        h["pendente"] = {
-                            "lado": "VENDA",
-                            "preco": px_lim,
-                            "preco_alvo": _no_ponto(px_lim - gain, tick),
-                            "criado_em": _iso(agora),
-                        }
-                    else:
-                        _abrir_perna("VENDA", base, "RENKO_BAIXA")
-                        px_lim = _no_ponto(base + brick, tick)
-                        h["pendente"] = {
-                            "lado": "COMPRA",
-                            "preco": px_lim,
-                            "preco_alvo": _no_ponto(px_lim + gain, tick),
-                            "criado_em": _iso(agora),
-                        }
+                if not pausado and not em_cooldown_emerg:
+                    _checar_tps(base, base)
+                    _rolar_perna_quitada("VENDA", base)
+                    _abrir_perna("VENDA", base, "RENKO_BAIXA")
                 mudou = True
             else:
                 break
         renko["preco_base"] = base
+
+        # 3) Recalcula flutuante, zera o ciclo no 0x0 ou aciona Stop de Ciclo de Emergencia (protecao de cauda)
+        fl_pts = _recalcular_flutuante()
+        fl_fin = float(h.get("flutuante_brl") or 0.0)
+        stop_emerg = float(h.get("stop_emerg") or 0.0)
+        if h["abertas"] and h.get("houve_hedge") and float(h["pnl_ciclo_pts"]) >= -tol_zero:
+            self._zerar_ciclo_hedge(ativo, estado, h, bid, ask, last, agora, "ZERO_CICLO")
+            comandos.append("GIRO_ZERAR")
+            mudou = True
+        elif h["abertas"] and stop_emerg > 0.0 and fl_fin <= -stop_emerg:
+            self._zerar_ciclo_hedge(ativo, estado, h, bid, ask, last, agora, "STOP_EMERGENCIA")
+            comandos.append("GIRO_ZERAR")
+            mudou = True
+        elif h["abertas"] and not mudou:
+            ult_fl, ult_ts = self._ultimo_publish_flut.get(ativo, (fl_pts, 0.0))
+            if (agora - ult_ts) >= 2.0 and abs(fl_pts - ult_fl) >= max(tick * 0.5, 1e-6):
+                mudou = True
+        if mudou:
+            self._ultimo_publish_flut[ativo] = (float(h.get("flutuante_pts") or 0.0), agora)
+
         return mudou, comandos
+
+    def reconciliar_mt5(
+        self,
+        posicoes_mt5: List[Dict[str, Any]],
+        agora: Optional[float] = None,
+        guarda_s: float = 5.0,
+    ) -> List[str]:
+        """Sincroniza o estado interno do Giro Hedge com as posicoes reais GiroHedge no MT5.
+
+        Evita drift quando um TP/fechamento real na corretora executa antes ou depois do
+        modelo interno, preservando a guarda de ``guarda_s`` apos eventos recentes para
+        nao brigar com ordens ainda em transito no arquivo de comando.
+        """
+        if not self.ativo or self.modo != "hedge_b3":
+            return []
+        if agora is None:
+            agora = time.time()
+
+        por_ativo: Dict[str, List[Dict[str, Any]]] = {}
+        for pos in posicoes_mt5 or []:
+            if not isinstance(pos, dict):
+                continue
+            coment = str(pos.get("comentario") or "").upper()
+            try:
+                magic = int(pos.get("magic") or 0)
+            except (TypeError, ValueError):
+                magic = 0
+            if "GIRO" not in coment and magic < 20500000:
+                continue
+            sym = str(pos.get("ativo") or pos.get("simbolo") or "").strip().upper()
+            if not sym:
+                continue
+            por_ativo.setdefault(sym, []).append(pos)
+
+        reconciliados: List[str] = []
+        for ativo, estado in self.ativos.items():
+            if self.ativos_permitidos and ativo not in self.ativos_permitidos:
+                continue
+            h = estado.get("hedge")
+            if not isinstance(h, dict):
+                continue
+            ultimo_ev = float(self._ultimo_evento_ts.get(ativo) or 0.0)
+            if ultimo_ev > 0.0 and (agora - ultimo_ev) < guarda_s:
+                continue
+
+            last = _float(estado.get("preco"))
+            spec_r = self._spec_hedge_b3(ativo, last)
+            tick = float(h.get("tick") or 0.0) or float(spec_r["tick"])
+            prec_pts = 5 if tick < 0.01 else 2
+            prec_px = 5 if tick < 0.01 else 4
+            gain = float(h.get("gain") or h.get("brick") or spec_r["gain"])
+            val_pt = float(h.get("val_ponto") or 0.0) or float(spec_r["val_ponto"])
+            lote_padrao = self.lote_por_ativo.get(ativo, self.lote)
+            bid = _float(estado.get("bid")) or last
+            ask = _float(estado.get("ask")) or last
+
+            mt5_lista = sorted(
+                por_ativo.get(ativo, []),
+                key=lambda x: (int(x.get("aberto_em") or 0), int(x.get("ticket") or 0)),
+            )
+            abertas = h.get("abertas") or []
+            c_int = [x for x in abertas if x.get("lado") == "COMPRA"]
+            v_int = [x for x in abertas if x.get("lado") == "VENDA"]
+            c_mt5 = [x for x in mt5_lista if str(x.get("lado") or "").upper() == "COMPRA"]
+            v_mt5 = [x for x in mt5_lista if str(x.get("lado") or "").upper() == "VENDA"]
+
+            def _pm(lista: List[Dict[str, Any]]) -> Optional[float]:
+                sl = sum(_float(x.get("lote")) or lote_padrao for x in lista)
+                if sl <= 0:
+                    return None
+                sp = sum(_float(x.get("preco_entrada")) * (_float(x.get("lote")) or lote_padrao) for x in lista)
+                return sp / sl
+
+            divergiu = (len(c_int) != len(c_mt5)) or (len(v_int) != len(v_mt5))
+            if not divergiu and c_mt5:
+                pm_ci, pm_cm = _pm(c_int), _pm(c_mt5)
+                if pm_ci is None or pm_cm is None or abs(pm_ci - pm_cm) > tick + 1e-6:
+                    divergiu = True
+            if not divergiu and v_mt5:
+                pm_vi, pm_vm = _pm(v_int), _pm(v_mt5)
+                if pm_vi is None or pm_vm is None or abs(pm_vi - pm_vm) > tick + 1e-6:
+                    divergiu = True
+            if not divergiu:
+                continue
+
+            novas_abertas: List[Dict[str, Any]] = []
+            fl_pts = 0.0
+            soma_c_px = 0.0
+            soma_c_lote = 0.0
+            pnl_c_brl = 0.0
+            qtd_c = 0
+            soma_v_px = 0.0
+            soma_v_lote = 0.0
+            pnl_v_brl = 0.0
+            qtd_v = 0
+
+            for p in mt5_lista:
+                lado_p = "COMPRA" if str(p.get("lado") or "").upper() == "COMPRA" else "VENDA"
+                s = 1.0 if lado_p == "COMPRA" else -1.0
+                ent = _no_ponto(_float(p.get("preco_entrada")), tick)
+                alvo_raw = _float(p.get("alvo"))
+                alvo = _no_ponto(alvo_raw, tick) if alvo_raw > 0 else _no_ponto(ent + s * gain, tick)
+                lt = _float(p.get("lote")) or lote_padrao
+                px_mark = _float(p.get("preco_atual")) or (bid if lado_p == "COMPRA" else ask) or ent
+                pnl_pts = round((px_mark - ent) * s, prec_pts)
+                if "lucro_usd" in p and p.get("lucro_usd") is not None:
+                    pnl_brl = round(_float(p.get("lucro_usd")), 2)
+                else:
+                    pnl_brl = round(pnl_pts * val_pt * lt, 2)
+                aberto_ts = int(p.get("aberto_em") or 0)
+                aberto_iso = _iso(float(aberto_ts)) if aberto_ts > 0 else _iso(agora)
+                ticket = int(p.get("ticket") or 0)
+                if ticket <= 0:
+                    h["seq"] = int(h.get("seq") or 0) + 1
+                    ticket = h["seq"]
+                novas_abertas.append({
+                    "id": ticket,
+                    "lado": lado_p,
+                    "origem": "MT5_SYNC",
+                    "lote": lt,
+                    "preco_entrada": ent,
+                    "preco_alvo": alvo,
+                    "preco_stop": None,
+                    "aberto_em": aberto_iso,
+                    "pnl_pts": pnl_pts,
+                    "pnl_brl": pnl_brl,
+                })
+                fl_pts += pnl_pts
+                if lado_p == "COMPRA":
+                    soma_c_px += ent * lt
+                    soma_c_lote += lt
+                    pnl_c_brl += pnl_brl
+                    qtd_c += 1
+                else:
+                    soma_v_px += ent * lt
+                    soma_v_lote += lt
+                    pnl_v_brl += pnl_brl
+                    qtd_v += 1
+
+            h["abertas"] = novas_abertas
+            h["qtd_compra"] = qtd_c
+            h["pm_compra"] = round(soma_c_px / soma_c_lote, prec_px) if soma_c_lote > 0 else None
+            h["pnl_compra_brl"] = round(pnl_c_brl, 2)
+            h["qtd_venda"] = qtd_v
+            h["pm_venda"] = round(soma_v_px / soma_v_lote, prec_px) if soma_v_lote > 0 else None
+            h["pnl_venda_brl"] = round(pnl_v_brl, 2)
+            # Mantem TP unificado no PM para lados com >= 2 pernas apos reconciliacao
+            if qtd_c >= 2 and h["pm_compra"] is not None:
+                tp_pm_c = _no_ponto(float(h["pm_compra"]) + gain, tick)
+                for x in novas_abertas:
+                    if x["lado"] == "COMPRA":
+                        x["preco_alvo"] = tp_pm_c
+            if qtd_v >= 2 and h["pm_venda"] is not None:
+                tp_pm_v = _no_ponto(float(h["pm_venda"]) - gain, tick)
+                for x in novas_abertas:
+                    if x["lado"] == "VENDA":
+                        x["preco_alvo"] = tp_pm_v
+            if not novas_abertas:
+                h["realizado_ciclo_pts"] = 0.0
+                h["flutuante_pts"] = 0.0
+                h["pnl_ciclo_pts"] = 0.0
+                h["pnl_ciclo_brl"] = 0.0
+                h["houve_hedge"] = False
+            else:
+                if qtd_c > 0 and qtd_v > 0:
+                    h["houve_hedge"] = True
+                elif qtd_c == 0 or qtd_v == 0:
+                    h["houve_hedge"] = False
+                pnl_c = round(float(h.get("realizado_ciclo_pts") or 0.0) + fl_pts, prec_pts)
+                h["flutuante_pts"] = round(fl_pts, prec_pts)
+                h["pnl_ciclo_pts"] = pnl_c
+                h["pnl_ciclo_brl"] = round(pnl_c * val_pt * lote_padrao, 2)
+            h["ultimo_evento"] = {
+                "tipo": "MT5_SYNC",
+                "antes": f"{len(c_int)}C/{len(v_int)}V",
+                "depois": f"{qtd_c}C/{qtd_v}V",
+                "em": _iso(agora),
+            }
+            self._ultimo_publish_flut[ativo] = (float(h.get("flutuante_pts") or 0.0), agora)
+            reconciliados.append(f"{ativo}({len(c_int)}C/{len(v_int)}V->{qtd_c}C/{qtd_v}V)")
+
+        return reconciliados
+
+    def alvos_pm_desalinhados(
+        self,
+        posicoes_mt5: List[Dict[str, Any]],
+        agora: Optional[float] = None,
+        guarda_s: float = 2.0,
+    ) -> List[Tuple[str, str, float]]:
+        """Devolve [(ativo, lado, tp_pm)] quando um lado GiroHedge tem >= 2 pernas no MT5 com TP fora do PM +/- gain."""
+        if not self.ativo or self.modo != "hedge_b3":
+            return []
+        if agora is None:
+            agora = time.time()
+
+        por_ativo_lado: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+        for pos in posicoes_mt5 or []:
+            if not isinstance(pos, dict):
+                continue
+            coment = str(pos.get("comentario") or "").upper()
+            try:
+                magic = int(pos.get("magic") or 0)
+            except (TypeError, ValueError):
+                magic = 0
+            if "GIRO" not in coment and magic < 20500000:
+                continue
+            sym = str(pos.get("ativo") or pos.get("simbolo") or "").strip().upper()
+            lado = str(pos.get("lado") or "").strip().upper()
+            if not sym or lado not in {"COMPRA", "VENDA"}:
+                continue
+            if self.ativos_permitidos and sym not in self.ativos_permitidos:
+                continue
+            por_ativo_lado.setdefault((sym, lado), []).append(pos)
+
+        pendentes: List[Tuple[str, str, float]] = []
+        for (sym, lado), lista in por_ativo_lado.items():
+            if len(lista) < 2:
+                continue
+            ultimo_ev = float(self._ultimo_evento_ts.get(sym) or 0.0)
+            if ultimo_ev > 0.0 and (agora - ultimo_ev) < guarda_s:
+                continue
+            estado = self.ativos.get(sym) or {}
+            h = estado.get("hedge") if isinstance(estado.get("hedge"), dict) else None
+            last = _float(estado.get("preco")) or _float(lista[0].get("preco_atual"))
+            spec = self._spec_hedge_b3(sym, last)
+            tick = float(h.get("tick") or 0.0) if h else float(spec["tick"])
+            gain = float(h.get("gain") or h.get("brick") or 0.0) if h else float(spec["gain"])
+            if tick <= 0 or gain <= 0:
+                continue
+            soma_lt = sum(_float(p.get("lote")) or 1.0 for p in lista)
+            if soma_lt <= 0:
+                continue
+            pm = sum(_float(p.get("preco_entrada")) * (_float(p.get("lote")) or 1.0) for p in lista) / soma_lt
+            s = 1.0 if lado == "COMPRA" else -1.0
+            tp_pm = _no_ponto(pm + s * gain, tick)
+            tol = max(tick * 0.5, 1e-6)
+            if any(abs(_float(p.get("alvo")) - tp_pm) > tol for p in lista):
+                pendentes.append((sym, lado, tp_pm))
+                if h and isinstance(h.get("abertas"), list):
+                    for x in h["abertas"]:
+                        if x.get("lado") == lado:
+                            x["preco_alvo"] = tp_pm
+        return pendentes
 
     def zerar(self, ativo: str, agora: Optional[float] = None) -> List[str]:
         """Zerar manual do ativo: fecha o giro em andamento e limpa no MT5."""
@@ -790,15 +1549,54 @@ class GiroRenko:
             mudou = True
         return mudou, eventos
 
+    def resetar_dia(self, nova_data: str) -> bool:
+        """Zera contadores diarios na virada do dia (00:00 BRT), preservando posicoes abertas."""
+        nova_data = str(nova_data or "").strip()
+        if not nova_data:
+            return False
+        if not self.data_pregao:
+            self.data_pregao = nova_data
+            return False
+        if self.data_pregao == nova_data:
+            return False
+        self.stats = self._novo_stats()
+        for estado in self.ativos.values():
+            if not isinstance(estado, dict):
+                continue
+            h = estado.get("hedge")
+            if isinstance(h, dict):
+                h["tps"] = 0
+                h["zeragens_zero"] = 0
+                h["stops_emergencia"] = 0
+                h["pnl_total_pts"] = 0.0
+                h["pnl_total_brl"] = 0.0
+                h["bloqueios_exaustao_compra"] = 0
+                h["bloqueios_exaustao_venda"] = 0
+        self.data_pregao = nova_data
+        return True
+
+    def _moeda_giro(self) -> str:
+        """Determina a moeda do perfil deste Giro (BRL para B3, USD para Forex/Ouro)."""
+        if _ENV_FILE and str(_ENV_FILE).lower().endswith(".env.b3"):
+            return "BRL"
+        ativos_ref = set(self.ativos_permitidos) | set(self.ativos.keys())
+        if ativos_ref and all(a.startswith(("WIN", "IND", "WDO", "DOL", "BIT")) for a in ativos_ref):
+            return "BRL"
+        return "USD"
+
     # ------------------------------------------------------------ persistencia
     def serializar(self) -> Dict[str, Any]:
         stats = dict(self.stats)
         stats["pnl_usd_total"] = round(float(stats.get("pnl_usd_total") or 0.0), 2)
         stats["pnl_pontos_total"] = round(float(stats.get("pnl_pontos_total") or 0.0), 2)
+        moeda_giro = self._moeda_giro()
         return {
             "atualizado_em": _iso(),
+            "data_pregao": self.data_pregao,
             "ativo": bool(self.ativo),
             "modo": self.modo,
+            "moeda": moeda_giro,
+            "mercado": "B3" if moeda_giro == "BRL" else "FOREX",
             "config": {
                 "modo": self.modo,
                 "brick_pontos": self.brick_pontos,
@@ -810,12 +1608,21 @@ class GiroRenko:
                 "cooldown_s": self.cooldown_s,
                 "lote": self.lote,
                 "hedge_max_por_lado": self.hedge_max_por_lado,
+                "hedge_espaco_bricks": self.hedge_espaco_bricks,
                 "hedge_brick_win": self.hedge_brick_win,
                 "hedge_gain_win": self.hedge_gain_win,
                 "hedge_tol_win": self.hedge_tol_win,
                 "hedge_brick_wdo": self.hedge_brick_wdo,
                 "hedge_gain_wdo": self.hedge_gain_wdo,
                 "hedge_tol_wdo": self.hedge_tol_wdo,
+                "hedge_stop_emerg_wdo": self.hedge_stop_emerg_wdo,
+                "hedge_stop_emerg_win": self.hedge_stop_emerg_win,
+                "hedge_stop_emerg_usd": self.hedge_stop_emerg_usd,
+                "hedge_stop_emerg_cooldown_s": self.hedge_stop_emerg_cooldown_s,
+                "hedge_filtro_exaustao": bool(self.hedge_filtro_exaustao),
+                "hedge_exaustao_ttl_s": self.hedge_exaustao_ttl_s,
+                "hedge_exaustao_seq_tijolos": self.hedge_exaustao_seq_tijolos,
+                "blocos_custom": dict(self.blocos_custom),
             },
             "stats": stats,
             "ativos": self.ativos,
@@ -824,6 +1631,8 @@ class GiroRenko:
     def carregar(self, dados: Dict[str, Any]) -> None:
         if not isinstance(dados, dict):
             return
+        if dados.get("data_pregao"):
+            self.data_pregao = str(dados.get("data_pregao")).strip()
         stats = dados.get("stats")
         if isinstance(stats, dict):
             for chave in self.stats:

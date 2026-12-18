@@ -149,6 +149,7 @@ class ComandoControle(BaseModel):
 
     acao: Literal[
         "ATUALIZAR_CONFIGURACAO",
+        "ATUALIZAR_RENKO",
         "ZERAR_E_BLOQUEAR",
         "CONTROLE_ATIVO",
         "ZERAR_ATIVO",
@@ -158,3 +159,4 @@ class ComandoControle(BaseModel):
     configuracao: Optional[ConfiguracaoRisco] = None
     ativo: Optional[str] = None
     controle: Optional[Literal["PLAY", "PAUSE"]] = None
+    brick_size: Optional[float] = None
