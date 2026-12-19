@@ -153,6 +153,15 @@ ATIVOS_IGNORADOS = {
 ABSORCAO_SEM_BOOK = os.getenv("PONTE_ABSORCAO_SEM_BOOK", "1").lower() not in {"0", "false", "nao"}
 ABSORCAO_SEM_BOOK_MODO = os.getenv("PONTE_ABSORCAO_SEM_BOOK_MODO", "reversao").strip().lower()
 LIMIAR_AGRESSAO_LIQUIDA = float(os.getenv("PONTE_LIMIAR_AGRESSAO_SEM_BOOK", "0.10"))
+# Trava opcional: bloqueia sinal quando o lado e oposto ao indicador de direcao (MACD).
+# Granular por ativo: PONTE_MACD_BLOQUEAR_ATIVOS="BTCUSD,WDOF27" (lista de ativos).
+# Compatibilidade: PONTE_MACD_BLOQUEAR_CONTRARIO=1 ativa para todos os ativos.
+_macd_bloq_todos = os.getenv("PONTE_MACD_BLOQUEAR_CONTRARIO", "0").strip().lower() not in {"0", "false", "nao", "off", ""}
+_macd_bloq_lista = os.getenv("PONTE_MACD_BLOQUEAR_ATIVOS", "").strip()
+if _macd_bloq_lista:
+    MACD_BLOQUEAR_ATIVOS = {a.strip().upper() for a in _macd_bloq_lista.split(",") if a.strip()}
+else:
+    MACD_BLOQUEAR_ATIVOS = set() if not _macd_bloq_todos else None  # None = todos
 
 # Nomes aceitos para o mesmo ativo (o MT5 manda o simbolo cru).
 ALIASES_ATIVOS = {
@@ -238,6 +247,8 @@ class PonteMacOS:
         self.simbolos: Dict[str, str] = {}
         # Historico de velas M1 completas por ativo ({ts_vela: (o, h, l, c, v)}) para EMA, ATR, VWAP e faixa 60m.
         self._velas_m1: Dict[str, Dict[int, tuple]] = {}
+        # EMA do indicador de direcao (estilo MACD) por ativo: fluxo liquido suavizado.
+        self._ema_macd: Dict[str, Dict[str, float]] = {}
         # Controle de volume cumulativo legado por ativo: ativo -> (ts_bar1m, vol_anterior)
         self._ultimo_vol_bar: Dict[str, tuple[int, float]] = {}
 
@@ -511,6 +522,63 @@ class PonteMacOS:
             res["status"] = "NEUTRO"
             res["ajuste_score"] = 0.0
         return res
+
+    def indicador_direcao(self, ativo: str, janela_recente: List[Dict[str, Any]]) -> Dict[str, float]:
+        """Indicador de direcao estilo MACD sobre preco + fluxo.
+
+        A serie de entrada combina fluxo de agressao (quando disponivel) e a
+        variacao de preco da janela recente, filtrando ruido via EMA dupla.
+        Positivo = pressao compradora, negativo = vendedora.
+        """
+        import math as _m
+        dados = self.metricas(janela_recente) if janela_recente else {}
+        ag_c = float(dados.get("agressao_compra") or 0.0)
+        ag_v = float(dados.get("agressao_venda") or 0.0)
+        total = ag_c + ag_v
+        if total > 0:
+            fluxo_ag = (ag_c - ag_v) / total
+        else:
+            # Sem flags de agressao: usa o delta (proxy) normalizado.
+            vol_med = float(dados.get("volume_medio") or 0.0)
+            ticks = float(dados.get("ticks") or 1.0)
+            escala = max(1.0, vol_med * ticks * 0.5)
+            fluxo_ag = _m.tanh(float(dados.get("delta") or 0.0) / escala)
+        # Variacao de preco em bps (inicio vs fim da janela recente).
+        precos = [float(s.get("last") or 0.0) for s in janela_recente if float(s.get("last") or 0.0) > 0]
+        var_bps = 0.0
+        if len(precos) >= 4:
+            n = max(1, len(precos) // 3)
+            p_ini = _media(precos[:n])
+            p_fim = _media(precos[-n:])
+            if p_ini > 0:
+                var_bps = (p_fim - p_ini) / p_ini * 10000.0
+        # Normaliza bps para [-1, 1] (10 bps ~ saturacao).
+        fluxo_preco = _m.tanh(var_bps / 5.0)
+        if total > 0:
+            fluxo = 0.6 * fluxo_ag + 0.4 * fluxo_preco
+        else:
+            fluxo = fluxo_preco
+
+        estado = self._ema_macd.setdefault(ativo, {"pc": 0.0, "pl": 0.0, "sc": 0.0, "init": 0.0})
+        alpha_c = 2.0 / (8.0 + 1.0)
+        alpha_l = 2.0 / (17.0 + 1.0)
+        alpha_s = 2.0 / (6.0 + 1.0)
+        preco_atual = precos[-1] if precos else 0.0
+        if estado["init"] == 0.0:
+            estado["pc"] = preco_atual
+            estado["pl"] = preco_atual
+            estado["sc"] = 0.0
+            estado["init"] = 1.0
+        else:
+            estado["pc"] = preco_atual * alpha_c + estado["pc"] * (1.0 - alpha_c)
+            estado["pl"] = preco_atual * alpha_l + estado["pl"] * (1.0 - alpha_l)
+        macd_bps = 0.0
+        if preco_atual > 0:
+            macd_bps = (estado["pc"] - estado["pl"]) / preco_atual * 10000.0
+        macd_comb = macd_bps + 3.0 * fluxo
+        estado["sc"] = macd_comb * alpha_s + estado["sc"] * (1.0 - alpha_s)
+        hist = macd_comb - estado["sc"]
+        return {"macd": round(macd_comb, 4), "sinal": round(estado["sc"], 4), "hist": round(hist, 4)}
 
     def janela_de(self, ativo: str) -> Deque[Dict[str, Any]]:
         """Janela circular do ativo, criada sob demanda."""
@@ -915,6 +983,17 @@ class PonteMacOS:
         else:
             return None
 
+        # Trava opcional: bloqueia sinal quando o lado e oposto ao MACD (histograma).
+        _bloquear_macd = (
+            MACD_BLOQUEAR_ATIVOS is None
+            or (isinstance(MACD_BLOQUEAR_ATIVOS, set) and ativo in MACD_BLOQUEAR_ATIVOS)
+        )
+        if _bloquear_macd:
+            _ind_macd = self.indicador_direcao(ativo, janela[-JANELA_AGRESSAO_TICKS:])
+            _macd = float(_ind_macd.get("macd") or 0.0)
+            if (lado == "COMPRA" and _macd < 0) or (lado == "VENDA" and _macd > 0):
+                return None
+
         tendencia = self.tendencia_m1(ativo) or (
             regime if regime in REGIMES_SEM_ABSORCAO else self.regime_local(janela)
         )
@@ -1084,6 +1163,11 @@ class PonteMacOS:
             "absorcao": self.detectar_absorcao(regime, ativo),
         }
         payload.update(self.metricas(list(janela)))
+        _recente = list(janela)[-JANELA_AGRESSAO_TICKS:]
+        _ind = self.indicador_direcao(ativo, _recente)
+        payload["macd"] = _ind["macd"]
+        payload["macd_sinal"] = _ind["sinal"]
+        payload["direcao_macd"] = _ind["hist"]
 
         # Carimbo do servidor: o painel usa isto como frescor do dado.
         payload["recebido_em"] = datetime.now(timezone.utc).isoformat()

@@ -214,8 +214,8 @@
         #page-topbar { padding: 4px 10px !important; gap: 6px !important; }
         #page-topbar [class~="py-2.5"] { padding-top: 4px !important; padding-bottom: 4px !important; }
         #page-topbar .w-8, #page-topbar [class~="h-8"] { width: 26px !important; height: 26px !important; }
-        #page-topbar h1 { font-size: 12px !important; line-height: 1.15 !important; }
-        #page-topbar-sub { font-size: 9.5px !important; line-height: 1.1 !important; }
+        #page-topbar h1 { font-size: 14px !important; line-height: 1.15 !important; }
+        #page-topbar-sub { font-size: 11px !important; line-height: 1.1 !important; }
         #page-topbar [class~="px-2.5"] { padding-left: 6px !important; padding-right: 6px !important; }
         #page-topbar [class~="py-1"] { padding-top: 2px !important; padding-bottom: 2px !important; }
 
@@ -261,18 +261,19 @@
         #view-paginas-wrap [class~="rounded-lg"] { border-radius: 5px !important; }
         #view-paginas-wrap [class~="rounded-xl"] { border-radius: 6px !important; }
         #view-paginas-wrap [class~="rounded-md"] { border-radius: 4px !important; }
-        #view-paginas-wrap [class~="text-base"] { font-size: 12px !important; line-height: 1.2 !important; }
-        #view-paginas-wrap [class~="text-sm"] { font-size: 11px !important; line-height: 1.2 !important; }
-        #view-paginas-wrap [class~="text-xs"] { font-size: 10px !important; line-height: 1.2 !important; }
-        #view-paginas-wrap [class~="text-xl"] { font-size: 13px !important; line-height: 1.15 !important; }
-        #view-paginas-wrap [class~="text-2xl"] { font-size: 15px !important; line-height: 1.15 !important; }
-        #view-paginas-wrap [class~="text-[11px]"] { font-size: 9.5px !important; line-height: 1.15 !important; }
-        #view-paginas-wrap [class~="text-[10px]"] { font-size: 9px !important; line-height: 1.1 !important; }
-        #view-paginas-wrap h2 { line-height: 1.15 !important; }
+        #view-paginas-wrap [class~="text-base"] { font-size: 13px !important; line-height: 1.2 !important; }
+        #view-paginas-wrap [class~="text-sm"] { font-size: 12px !important; line-height: 1.2 !important; }
+        #view-paginas-wrap [class~="text-xs"] { font-size: 11px !important; line-height: 1.2 !important; }
+        #view-paginas-wrap [class~="text-xl"] { font-size: 15px !important; line-height: 1.15 !important; }
+        #view-paginas-wrap [class~="text-2xl"] { font-size: 17px !important; line-height: 1.15 !important; }
+        #view-paginas-wrap [class~="text-[11px]"] { font-size: 11px !important; line-height: 1.15 !important; }
+        #view-paginas-wrap [class~="text-[10px]"] { font-size: 10px !important; line-height: 1.1 !important; }
+        #view-paginas-wrap h2 { font-size: 13px !important; line-height: 1.15 !important; }
         #view-paginas-wrap p { line-height: 1.3 !important; }
         #view-paginas-wrap [class~="min-h-[40px]"] { min-height: 24px !important; }
         #view-paginas-wrap .max-h-96 { max-height: 260px !important; }
         #console-logs { height: 8rem !important; padding: 5px 7px !important; }
+        #efi-equity-canvas { height: clamp(360px, 50vh, 560px) !important; }
         #view-paginas-wrap canvas[data-campo="spark"] { height: 26px !important; }
         #view-paginas-wrap [class~="h-3"] { height: 7px !important; }
         #view-paginas-wrap [class~="w-4"][class~="h-4"] { width: 13px !important; height: 13px !important; }
@@ -465,6 +466,7 @@
                             <select id="sel-tipo-grafico" onchange="selecionarTipoGrafico(this.value)" title="Tipo de gráfico selecionado (Linha / Candle / Renko)" class="bg-[#121212] text-white font-bold border border-[#333] rounded px-1.5 py-1 text-[11px] cursor-pointer focus:outline-none"></select>
 
                             <button id="btn-espelhar-ordens" type="button" onclick="alternarEspelharOrdens()" title="Mostrar/ocultar ordens MT5 e Giro Hedge no gráfico" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#00c805]/20 text-[#00c805] hover:opacity-90 cursor-pointer">Ordens: ON</button>
+                            <button id="btn-macd-grafico" type="button" onclick="alternarMacdGrafico()" title="Mostrar/ocultar indicador de direção (MACD) no gráfico" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer">MACD: OFF</button>
                             <button id="btn-multi-grafico" type="button" onclick="alternarMultiGrafico()" title="Mostrar ate 4 graficos ao mesmo tempo na tela principal (duplo clique num painel extra leva o ativo para o grafico principal)" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-slate-100 hover:bg-[#3a3a3a] cursor-pointer">⊞</button>
                             <span id="multi-controles" class="hidden items-center gap-1.5 bg-[#121212] border border-[#2a2a2a] rounded-lg px-2 py-1" title="Escala de tamanho do grafico: ajuste a largura da area dos graficos extras ou divida a tela em partes iguais">
                                 <span class="text-[11px] text-[#9aa0a6]">Extra</span>
@@ -540,6 +542,17 @@
                 </div>
             </section>
             </div>
+            <!-- Painel dedicado do MACD (janela separada, nao mistura com o grafico de preco) -->
+            <section id="macd-painel" class="hidden px-3 pb-2 shrink-0">
+                <div class="yf-card p-2.5 flex flex-col" style="height:150px;">
+                    <div class="flex items-center justify-between mb-1 shrink-0">
+                        <h2 class="text-xs font-bold uppercase tracking-wider text-white">Indicador de Direcao (MACD) - janela dedicada</h2>
+                        <span id="macd-valor2" class="text-sm font-mono font-bold text-slate-300">0.0000</span>
+                    </div>
+                    <canvas id="macd-grafico-canvas" class="w-full rounded bg-[#121212]/60 border border-[#2a2a2a] block" style="height:120px;"></canvas>
+                </div>
+            </section>
+
 
             <!-- ================= PAGINAS SECUNDARIAS (SCROLL APENAS SE NECESSARIO) ================= -->
             <div id="view-paginas-wrap" class="hidden flex-1 min-h-0 overflow-y-auto px-5 py-4">
@@ -589,6 +602,17 @@
                                 <div class="text-xs font-semibold text-white mt-1">Painel conectado ao WebSocket e atualizando em tempo real</div>
                             </div>
                         </div>
+                    </div>
+
+                    <div class="yf-card p-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                            <div>
+                                <h2 class="text-sm font-bold uppercase tracking-wider text-white">Indicador de Direção (MACD)</h2>
+                                <p class="text-[11px] text-[#9aa0a6]">Fluxo de agressão suavizado: acima de zero pressão compradora, abaixo vendedora.</p>
+                            </div>
+                            <span id="macd-valor" class="text-sm font-mono font-bold text-slate-300">0.0000</span>
+                        </div>
+                        <canvas id="macd-canvas" class="w-full h-40 rounded bg-[#121212]/60 border border-[#2a2a2a] block"></canvas>
                     </div>
 
                     <div>
@@ -821,7 +845,7 @@
                             <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Curva de Capital (MT5 Real)</h2>
                             <span id="efi-equity-info" class="text-[11px] font-mono text-[#9aa0a6]">--</span>
                         </div>
-                        <canvas id="efi-equity-canvas" class="w-full" style="height: 260px; display: block;"></canvas>
+                        <canvas id="efi-equity-canvas" class="w-full" style="height: 500px; display: block;"></canvas>
                     </div>
                     <div class="yf-card p-5">
                         <div class="overflow-x-auto">
@@ -1282,9 +1306,13 @@
             recebidoEm[ativo] = deSnapshot && !isNaN(carimbo) ? carimbo : agora;
             const tsEa = Date.parse(dados.ts || "");
             ultimoTsEa[ativo] = isNaN(tsEa) ? agora : tsEa;
-            const serie = historico[ativo] || (historico[ativo] = { precos: [], deltas: [], tempos: [], velas1m: [] });
+            const serie = historico[ativo] || (historico[ativo] = { precos: [], deltas: [], tempos: [], velas1m: [], macd: [], macdTempos: [], macdLinha: [], macdSinal: [] });
             if (!serie.tempos) serie.tempos = [];
             if (!serie.velas1m) serie.velas1m = [];
+            if (!serie.macd) serie.macd = [];
+            if (!serie.macdTempos) serie.macdTempos = [];
+            if (!serie.macdLinha) serie.macdLinha = [];
+            if (!serie.macdSinal) serie.macdSinal = [];
             const preco = Number(dados.last);
             if (isFinite(preco) && preco > 0) {
                 serie.precos.push(preco);
@@ -1321,6 +1349,11 @@
             }
             serie.deltas.push(Number(dados.delta) || 0);
             if (serie.deltas.length > HIST_MAX) serie.deltas.shift();
+            serie.macd.push(Number(dados.direcao_macd) || 0);
+            serie.macdTempos.push(Math.floor(agora / 1000));
+            serie.macdLinha.push(Number(dados.macd) || 0);
+            serie.macdSinal.push(Number(dados.macd_sinal) || 0);
+            if (serie.macd.length > HIST_MAX) { serie.macd.shift(); serie.macdTempos.shift(); serie.macdLinha.shift(); serie.macdSinal.shift(); }
             if (deSnapshot) return;
             const marcas = chegadas[ativo] || (chegadas[ativo] = []);
             marcas.push(agora);
@@ -1356,6 +1389,53 @@
             ctx.strokeStyle = subiu ? "#00c805" : "#ff3b30";
             ctx.lineWidth = 1.5;
             ctx.stroke();
+        }
+
+        function desenharMacd(canvas, serie) {
+            if (!canvas) return;
+            const dpr = window.devicePixelRatio || 1;
+            const largura = canvas.clientWidth || 300;
+            const altura = canvas.clientHeight || 160;
+            if (canvas.width !== Math.round(largura * dpr) || canvas.height !== Math.round(altura * dpr)) {
+                canvas.width = Math.round(largura * dpr);
+                canvas.height = Math.round(altura * dpr);
+            }
+            const ctx = canvas.getContext("2d");
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, largura, altura);
+            const dados = (serie && serie.length) ? serie : [];
+            if (dados.length < 2) {
+                ctx.fillStyle = "#9aa0a6";
+                ctx.font = "12px monospace";
+                ctx.fillText("Aguardando dados...", 10, altura / 2);
+                return;
+            }
+            const maxAbs = Math.max(0.001, ...dados.map((v) => Math.abs(v)));
+            const passo = largura / Math.max(1, dados.length - 1);
+            const yZero = altura / 2;
+            const escala = (altura / 2 - 6) / maxAbs;
+            // linha zero
+            ctx.strokeStyle = "#3a3a3a";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(0, yZero);
+            ctx.lineTo(largura, yZero);
+            ctx.stroke();
+            // histograma (barras)
+            const largBarra = Math.max(1, passo * 0.7);
+            dados.forEach((v, i) => {
+                const x = i * passo;
+                const h = v * escala;
+                ctx.fillStyle = v >= 0 ? "#00c805" : "#ff3b30";
+                if (v >= 0) ctx.fillRect(x - largBarra / 2, yZero - h, largBarra, h);
+                else ctx.fillRect(x - largBarra / 2, yZero, largBarra, -h);
+            });
+            const ultimo = dados[dados.length - 1];
+            const el = document.getElementById("macd-valor");
+            if (el) {
+                el.innerText = (ultimo >= 0 ? "+" : "") + ultimo.toFixed(4);
+                el.className = `text-sm font-mono font-bold ${ultimo >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
+            }
         }
 
         function atualizarFrescor() {
@@ -1434,6 +1514,7 @@
             atualizarFrescor();
             renderizarSidebar();
             desenharGraficoPrincipal(true);
+            atualizarMacdNoGrafico();
             if (multiGraficoAtivo) {
                 if (multiAtivos.every((a) => !a)) { preencherExtrasPadrao(); salvarMultiPrefs(); }
                 sincronizarMultiAposAtivos();
@@ -1456,8 +1537,11 @@
             if (agora - ultimaSidebar >= 500) { ultimaSidebar = agora; renderizarSidebar(); }
             if (ativo === ativoSelecionado) {
                 agendarAtualizacaoGrafico();
+                atualizarMacdNoGrafico();
                 atualizarHeaderYahoo();
                 atualizarMetricas();
+                const canvasMacd = document.getElementById("macd-canvas");
+                if (canvasMacd) desenharMacd(canvasMacd, (historico[ativo] || {}).macd || []);
                 atualizarPnlTopo();
             } else {
                 atualizarPnlCard(ativo);
@@ -2061,6 +2145,7 @@
             atualizarHeaderYahoo();
             atualizarControleRenkoGrafico();
             desenharGraficoPrincipal();
+            atualizarMacdNoGrafico();
             atualizarMetricas();
             atualizarPnlTopo();
             atualizarIndicadorPainel();
@@ -2222,6 +2307,17 @@
             if (prefOrd === "0") espelharOrdensAtivo = false;
         } catch (e) {}
 
+        let macdGraficoAtivo = true;
+        try {
+            const prefMacd = localStorage.getItem("b3_macd_grafico_v1");
+            if (prefMacd === "0") macdGraficoAtivo = false;
+            else if (prefMacd === "1") macdGraficoAtivo = true;
+        } catch (e) {}
+        let serieMacdGrafico = null;
+        let serieMacdLinhaGrafico = null;
+        let serieMacdSinalGrafico = null;
+        let chaveMacdGrafico = null;
+
         function atualizarBotaoEspelharOrdens() {
             const btn = document.getElementById("btn-espelhar-ordens");
             if (!btn) return;
@@ -2235,6 +2331,37 @@
             try { localStorage.setItem("b3_espelhar_ordens_v1", espelharOrdensAtivo ? "1" : "0"); } catch (e) {}
             atualizarBotaoEspelharOrdens();
             atualizarLinhasOrdensGrafico(true);
+        }
+
+        function atualizarMacdNoGrafico() {
+            const painel = document.getElementById("macd-painel");
+            if (painel) painel.classList.toggle("hidden", !macdGraficoAtivo);
+            if (!macdGraficoAtivo) return;
+            const canvas = document.getElementById("macd-grafico-canvas");
+            const serie = (historico[ativoSelecionado] || {}).macd || [];
+            if (canvas) desenharMacd(canvas, serie);
+            const ultimo = serie.length ? serie[serie.length - 1] : 0;
+            const el = document.getElementById("macd-valor2");
+            if (el) {
+                el.innerText = (ultimo >= 0 ? "+" : "") + Number(ultimo).toFixed(4);
+                el.className = `text-sm font-mono font-bold ${ultimo >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
+            }
+        }
+
+        function atualizarBotaoMacdGrafico() {
+            const btn = document.getElementById("btn-macd-grafico");
+            if (!btn) return;
+            btn.innerText = macdGraficoAtivo ? "MACD: ON" : "MACD: OFF";
+            btn.className = macdGraficoAtivo
+                ? "px-2 py-1 text-[11px] font-semibold rounded bg-[#00c805]/20 text-[#00c805] hover:opacity-90 cursor-pointer"
+                : "px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer";
+        }
+        function alternarMacdGrafico() {
+            macdGraficoAtivo = !macdGraficoAtivo;
+            try { localStorage.setItem("b3_macd_grafico_v1", macdGraficoAtivo ? "1" : "0"); } catch (e) {}
+            atualizarBotaoMacdGrafico();
+            desenharGraficoPrincipal(true);
+            atualizarMacdNoGrafico();
         }
 
         // ---------- Tela Cheia do Grafico & Sidebar Recolhivel ----------
@@ -3003,6 +3130,7 @@
             requestAnimationFrame(() => {
                 rafGraficoPendente = false;
                 desenharGraficoPrincipal(false);
+                atualizarMacdNoGrafico();
             });
         }
 
@@ -3718,6 +3846,8 @@
             set("m-pl", "--");
             set("m-cap", "--");
             set("m-beta", "--");
+            const canvasMacd = document.getElementById("macd-canvas");
+            if (canvasMacd) desenharMacd(canvasMacd, (historico[ativoSelecionado] || {}).macd || []);
         }
 
         // ---------- Navegacao por Paginas (Menu 3 tracos) ----------
@@ -3791,6 +3921,7 @@
                 requestAnimationFrame(() => {
                     notificarResizeGrafico();
                     desenharGraficoPrincipal();
+                    atualizarMacdNoGrafico();
                 });
             } else {
                 atualizarMetricas();
@@ -5237,6 +5368,7 @@
         // ---------- Init ----------
         atualizarSeletorMercado();
         atualizarBotaoEspelharOrdens();
+        atualizarBotaoMacdGrafico();
         renderizarTimeframes();
         renderizarTiposGrafico();
         mostrarPagina("grafico");
