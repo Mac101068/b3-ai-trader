@@ -153,10 +153,10 @@ ATIVOS_IGNORADOS = {
 ABSORCAO_SEM_BOOK = os.getenv("PONTE_ABSORCAO_SEM_BOOK", "1").lower() not in {"0", "false", "nao"}
 ABSORCAO_SEM_BOOK_MODO = os.getenv("PONTE_ABSORCAO_SEM_BOOK_MODO", "reversao").strip().lower()
 LIMIAR_AGRESSAO_LIQUIDA = float(os.getenv("PONTE_LIMIAR_AGRESSAO_SEM_BOOK", "0.10"))
-# Trava opcional: bloqueia sinal quando o lado e oposto ao indicador de direcao (MACD).
-# Granular por ativo: PONTE_MACD_BLOQUEAR_ATIVOS="BTCUSD,WDOF27" (lista de ativos).
-# Compatibilidade: PONTE_MACD_BLOQUEAR_CONTRARIO=1 ativa para todos os ativos.
-_macd_bloq_todos = os.getenv("PONTE_MACD_BLOQUEAR_CONTRARIO", "0").strip().lower() not in {"0", "false", "nao", "off", ""}
+# Filtro MACD (histograma direcao_macd): compra so acima de zero, venda so abaixo.
+# Por padrao vale para todos os ativos (B3 e Forex).
+# PONTE_MACD_BLOQUEAR_CONTRARIO=0 desliga; PONTE_MACD_BLOQUEAR_ATIVOS="X,Y" limita a lista.
+_macd_bloq_todos = os.getenv("PONTE_MACD_BLOQUEAR_CONTRARIO", "1").strip().lower() not in {"0", "false", "nao", "off", ""}
 _macd_bloq_lista = os.getenv("PONTE_MACD_BLOQUEAR_ATIVOS", "").strip()
 if _macd_bloq_lista:
     MACD_BLOQUEAR_ATIVOS = {a.strip().upper() for a in _macd_bloq_lista.split(",") if a.strip()}
@@ -939,7 +939,7 @@ class PonteMacOS:
         }
         return total, detalhe
 
-    def detectar_absorcao(self, regime: Optional[str], ativo: str) -> Optional[Dict[str, Any]]:
+    def detectar_absorcao(self, regime: Optional[str], ativo: str, ind_macd: Optional[Dict[str, float]] = None) -> Optional[Dict[str, Any]]:
         """Absorcao/exaustao: volume real por tick, book persistente, VWAP/ATR/M5 e Score 0-100."""
         if regime == "BLOQUEADO":
             return None
@@ -983,15 +983,21 @@ class PonteMacOS:
         else:
             return None
 
-        # Trava opcional: bloqueia sinal quando o lado e oposto ao MACD (histograma).
+        # Lado que sera executado (EXECUTOR_INVERTER_ATIVOS) para alinhar o filtro ao grafico.
+        lado_efetivo = (
+            ("VENDA" if lado == "COMPRA" else "COMPRA")
+            if ativo in ATIVOS_INVERTER_EXEC else lado
+        )
+        # Filtro MACD pelo histograma (direcao_macd): compra so na janela positiva,
+        # venda so na janela negativa. O mesmo campo usado no grafico.
         _bloquear_macd = (
             MACD_BLOQUEAR_ATIVOS is None
             or (isinstance(MACD_BLOQUEAR_ATIVOS, set) and ativo in MACD_BLOQUEAR_ATIVOS)
         )
         if _bloquear_macd:
-            _ind_macd = self.indicador_direcao(ativo, janela[-JANELA_AGRESSAO_TICKS:])
-            _macd = float(_ind_macd.get("macd") or 0.0)
-            if (lado == "COMPRA" and _macd < 0) or (lado == "VENDA" and _macd > 0):
+            _ind_macd = ind_macd if ind_macd is not None else self.indicador_direcao(ativo, janela[-JANELA_AGRESSAO_TICKS:])
+            _hist_macd = float(_ind_macd.get("hist") or 0.0)
+            if (lado_efetivo == "COMPRA" and _hist_macd <= 0.0) or (lado_efetivo == "VENDA" and _hist_macd >= 0.0):
                 return None
 
         tendencia = self.tendencia_m1(ativo) or (
@@ -1006,10 +1012,6 @@ class PonteMacOS:
         ctx = self.contexto_estrutural(ativo, preco_atual)
         spread_bps = float(dados.get("spread_bps") or 0.0)
         # Score deve medir o lado que sera executado (EXECUTOR_INVERTER_ATIVOS).
-        lado_efetivo = (
-            ("VENDA" if lado == "COMPRA" else "COMPRA")
-            if ativo in ATIVOS_INVERTER_EXEC else lado
-        )
         confirmacao = self._confirmacao_preco(janela, lado_efetivo)
         corr_b3 = self.correlacao_inversa_b3(ativo, lado)
         if corr_b3.get("bloquear"):
@@ -1122,6 +1124,8 @@ class PonteMacOS:
         # Cripto negocia 24h; os demais seguem a janela da B3.
         ignorar_horario = os.getenv("PONTE_IGNORAR_HORARIO", "").lower() in {"1", "true", "sim", "yes"}
         dentro = True if (mercado_24h(ativo) or ignorar_horario) else dentro_do_horario_b3()
+        _recente = list(janela)[-JANELA_AGRESSAO_TICKS:]
+        _ind = self.indicador_direcao(ativo, _recente)
 
         payload = {
             "ts": datetime.now(TZ_B3).isoformat(),
@@ -1160,11 +1164,9 @@ class PonteMacOS:
             ),
             "janela_ticks": len(janela),
             "estrutura": self.contexto_estrutural(ativo, snapshot["last"]),
-            "absorcao": self.detectar_absorcao(regime, ativo),
+            "absorcao": self.detectar_absorcao(regime, ativo, _ind),
         }
         payload.update(self.metricas(list(janela)))
-        _recente = list(janela)[-JANELA_AGRESSAO_TICKS:]
-        _ind = self.indicador_direcao(ativo, _recente)
         payload["macd"] = _ind["macd"]
         payload["macd_sinal"] = _ind["sinal"]
         payload["direcao_macd"] = _ind["hist"]

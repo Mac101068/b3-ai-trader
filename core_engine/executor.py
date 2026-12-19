@@ -238,6 +238,16 @@ INTERVALO_LOG_IGNORADO_S = 10.0
 
 COOLDOWN_S = float(os.getenv("EXECUTOR_COOLDOWN_S", "120"))
 
+MACD_STOP_ZERO = os.getenv("EXECUTOR_MACD_STOP_ZERO", "1").strip().lower() not in {"0", "false", "nao", "off"}
+
+# Entrada propria do MACD pela linha zero (histograma direcao_macd).
+# Lista separada por virgula; vazia desliga. BTCUSD por padrao.
+MACD_ZERO_ATIVOS = {
+    a.strip().upper()
+    for a in os.getenv("EXECUTOR_MACD_ZERO_ATIVOS", "BTCUSD").split(",")
+    if a.strip()
+}
+
 STOP_BPS = float(os.getenv("EXECUTOR_STOP_BPS", "20"))
 
 GAIN_BPS = float(os.getenv("EXECUTOR_GAIN_BPS", "30"))
@@ -1183,6 +1193,10 @@ class ExecutorSimulado:
         # Borda de subida: so decide quando a absorcao aparece, nao a cada tick.
 
         self._em_absorcao: "set[str]" = set()
+
+        # Fechamento M1 do histograma MACD para a entrada pela linha zero.
+        self._macd_zero_minuto: Dict[str, int] = {}
+        self._macd_zero_hist: Dict[str, float] = {}
 
         # Ultima recusa logada por ativo: (chave, instante), evita spam no log.
 
@@ -2265,6 +2279,114 @@ class ExecutorSimulado:
 
 
 
+    async def _processar_macd_zero(self, ativo: str, payload: Dict[str, Any]) -> None:
+        """Entrada a mercado pela linha zero do MACD (histograma direcao_macd).
+
+        Usa o histograma do fechamento da barra M1 anterior: positivo = COMPRA,
+        negativo = VENDA. O stop na linha zero fica em _avaliar_posicoes.
+        Ativos definidos por EXECUTOR_MACD_ZERO_ATIVOS (padrao BTCUSD).
+        """
+        if ativo not in MACD_ZERO_ATIVOS:
+            return
+        hist_raw = payload.get("direcao_macd")
+        if hist_raw is None:
+            return
+        try:
+            hist = float(hist_raw)
+        except (TypeError, ValueError):
+            return
+
+        barra = payload.get("bar1m")
+        minuto = None
+        if isinstance(barra, dict) and barra.get("t") is not None:
+            try:
+                minuto = int(barra["t"])
+            except (TypeError, ValueError):
+                minuto = None
+        if minuto is None:
+            try:
+                minuto = int(payload.get("ts_unix") or time.time()) // 60
+            except (TypeError, ValueError):
+                return
+
+        anterior = self._macd_zero_minuto.get(ativo)
+        hist_anterior = self._macd_zero_hist.get(ativo)
+        self._macd_zero_minuto[ativo] = minuto
+        self._macd_zero_hist[ativo] = hist
+        if anterior is None or hist_anterior is None or minuto == anterior:
+            return
+
+        if hist_anterior > 0.0:
+            lado = "COMPRA"
+        elif hist_anterior < 0.0:
+            lado = "VENDA"
+        else:
+            return
+
+        if ativo in self.abertas or ativo in self.pausados:
+            return
+        if not payload.get("pode_operar"):
+            if self._deve_logar(ativo, "macd_zero_sem_permissao"):
+                logger.info("IGNORADO ativo=%s estrategia=MACD_ZERO motivo=sem_permissao", ativo)
+            return
+
+        config = await self._ler_config()
+        try:
+            max_pos = int(config.get("max_posicoes_abertas") or 0)
+        except (TypeError, ValueError):
+            max_pos = 0
+        if max_pos > 0 and len(self.abertas) >= max_pos:
+            return
+
+        _, _, cooldown_s = await self._resolver_parametros(ativo)
+        agora_mono = asyncio.get_running_loop().time()
+        faltam_cd = 0.0
+        if ativo in self.ultima_entrada:
+            faltam_cd = max(faltam_cd, cooldown_s - (agora_mono - self.ultima_entrada[ativo]))
+        if ativo in self._cooldown_ate:
+            faltam_cd = max(faltam_cd, self._cooldown_ate[ativo] - agora_mono)
+        if faltam_cd > 0:
+            if self._deve_logar(ativo, f"macd_zero_cooldown|{lado}"):
+                logger.info(
+                    "IGNORADO ativo=%s estrategia=MACD_ZERO lado=%s motivo=cooldown (faltam %.0fs)",
+                    ativo, lado, faltam_cd,
+                )
+            return
+        if BLOQUEIO_MESMO_LADO_STOP_S > 0 and ativo in self._ultimo_stop_lado:
+            lado_stop, ts_stop = self._ultimo_stop_lado[ativo]
+            faltam_lado = BLOQUEIO_MESMO_LADO_STOP_S - (agora_mono - ts_stop)
+            if lado == lado_stop and faltam_lado > 0:
+                if self._deve_logar(ativo, f"macd_zero_mesmo_lado|{lado}"):
+                    logger.info(
+                        "IGNORADO ativo=%s estrategia=MACD_ZERO lado=%s motivo=mesmo_lado_pos_stop (faltam %.0fs)",
+                        ativo, lado, faltam_lado,
+                    )
+                return
+
+        logger.info(
+            "MACD_ZERO ativo=%s lado=%s hist_fechamento=%.4f barra=%s",
+            ativo, lado, hist_anterior, anterior,
+        )
+        contexto = {
+            "ativo": ativo,
+            "lado": lado,
+            "lado_original": lado,
+            "sinal_invertido": False,
+            "features": {
+                "origem": "MACD_ZERO",
+                "macd": payload.get("macd"),
+                "macd_sinal": payload.get("macd_sinal"),
+                "direcao_macd": hist_anterior,
+                "barra_t": anterior,
+            },
+            "delta": float(payload.get("delta") or 0.0),
+            "imbalance": float(payload.get("imbalance") or 0.0),
+            "volume_agredido": float(payload.get("volume_agredido") or 0.0),
+            "amplitude_bps": float(payload.get("amplitude_bps") or 0.0),
+            "regime": payload.get("regime"),
+        }
+        await self._abrir(ativo, lado, payload, contexto)
+
     async def processar(self, payload: Dict[str, Any]) -> None:
 
         ativo = str(payload.get("ativo") or "").strip().upper()
@@ -2298,6 +2420,9 @@ class ExecutorSimulado:
         # Atualiza posicoes abertas com qualquer preco que chegue, mesmo sem sinal.
 
         await self._avaliar_posicoes(ativo, payload)
+
+        # Entrada propria do MACD pela linha zero (BTCUSD por padrao).
+        await self._processar_macd_zero(ativo, payload)
 
         # Grava o caminho de todos os sinais em andamento deste ativo.
 
@@ -3138,7 +3263,14 @@ class ExecutorSimulado:
 
                 return
 
-
+        # Stop pela linha zero do MACD (histograma direcao_macd):
+        # compra fecha quando cruza para negativo; venda quando cruza para positivo.
+        hist_macd = None
+        try:
+            if payload.get("direcao_macd") is not None:
+                hist_macd = float(payload.get("direcao_macd"))
+        except (TypeError, ValueError):
+            hist_macd = None
 
         # Sai no nivel da ordem (como stop/limit de verdade), nao no preco do
 
@@ -3158,6 +3290,15 @@ class ExecutorSimulado:
 
             preco <= posicao.stop if posicao.lado == "COMPRA" else preco >= posicao.stop
 
+        )
+
+        cruzou_zero_macd = (
+            MACD_STOP_ZERO
+            and hist_macd is not None
+            and (
+                (posicao.lado == "COMPRA" and hist_macd < 0.0)
+                or (posicao.lado == "VENDA" and hist_macd > 0.0)
+            )
         )
 
         if alvo_atingido:
@@ -3195,6 +3336,12 @@ class ExecutorSimulado:
             else:
 
                 await self._fechar(posicao, "ERRO", posicao.stop, "stop")
+
+        elif cruzou_zero_macd:
+
+            pnl = posicao.pnl_bps(_com_slippage(posicao.lado, preco))
+            resultado = "ACERTO" if pnl > 0 else ("ERRO" if pnl < 0 else "EXPIRADO")
+            await self._fechar(posicao, resultado, preco, "macd_zero")
 
         else:
 
