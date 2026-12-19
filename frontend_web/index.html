@@ -1300,10 +1300,47 @@
         }
         function limparLogs() { document.getElementById("console-logs").innerHTML = ""; }
 
+        const MACD_HIST_STORAGE_PREFIX = "b3_macd_hist_v1_";
+        const macdSaveTimers = {};
+        function carregarMacdSalvo(ativo, serie) {
+            if (!serie || !serie.macd || serie.macd.length) return;
+            try {
+                const raw = localStorage.getItem(MACD_HIST_STORAGE_PREFIX + String(ativo).toUpperCase());
+                if (!raw) return;
+                const dados = JSON.parse(raw);
+                if (!dados || !Array.isArray(dados.t) || !Array.isArray(dados.h)) return;
+                const n = Math.min(dados.t.length, dados.h.length, Array.isArray(dados.l) ? dados.l.length : dados.t.length, Array.isArray(dados.s) ? dados.s.length : dados.t.length);
+                const ini = Math.max(0, n - HIST_MAX);
+                for (let i = ini; i < n; i++) {
+                    serie.macdTempos.push(Number(dados.t[i]) || 0);
+                    serie.macd.push(Number(dados.h[i]) || 0);
+                    serie.macdLinha.push(Number(dados.l && dados.l[i]) || 0);
+                    serie.macdSinal.push(Number(dados.s && dados.s[i]) || 0);
+                }
+            } catch (e) {}
+        }
+        function agendarSalvarMacd(ativo, serie) {
+            if (!serie) return;
+            const chave = String(ativo).toUpperCase();
+            if (macdSaveTimers[chave]) return;
+            macdSaveTimers[chave] = setTimeout(() => {
+                delete macdSaveTimers[chave];
+                try {
+                    localStorage.setItem(MACD_HIST_STORAGE_PREFIX + chave, JSON.stringify({
+                        t: serie.macdTempos.slice(-HIST_MAX),
+                        h: serie.macd.slice(-HIST_MAX),
+                        l: serie.macdLinha.slice(-HIST_MAX),
+                        s: serie.macdSinal.slice(-HIST_MAX),
+                    }));
+                } catch (e) {}
+            }, 3000);
+        }
+
         function registrarAmostra(ativo, dados, deSnapshot = false) {
             const agora = Date.now();
             const carimbo = Date.parse(dados.recebido_em || "");
-            recebidoEm[ativo] = deSnapshot && !isNaN(carimbo) ? carimbo : agora;
+            const tempoAmostra = deSnapshot && !isNaN(carimbo) ? carimbo : agora;
+            recebidoEm[ativo] = tempoAmostra;
             const tsEa = Date.parse(dados.ts || "");
             ultimoTsEa[ativo] = isNaN(tsEa) ? agora : tsEa;
             const serie = historico[ativo] || (historico[ativo] = { precos: [], deltas: [], tempos: [], velas1m: [], macd: [], macdTempos: [], macdLinha: [], macdSinal: [] });
@@ -1349,11 +1386,13 @@
             }
             serie.deltas.push(Number(dados.delta) || 0);
             if (serie.deltas.length > HIST_MAX) serie.deltas.shift();
+            carregarMacdSalvo(ativo, serie);
             serie.macd.push(Number(dados.direcao_macd) || 0);
-            serie.macdTempos.push(Math.floor(agora / 1000));
+            serie.macdTempos.push(Math.floor(tempoAmostra / 1000));
             serie.macdLinha.push(Number(dados.macd) || 0);
             serie.macdSinal.push(Number(dados.macd_sinal) || 0);
             if (serie.macd.length > HIST_MAX) { serie.macd.shift(); serie.macdTempos.shift(); serie.macdLinha.shift(); serie.macdSinal.shift(); }
+            agendarSalvarMacd(ativo, serie);
             if (deSnapshot) return;
             const marcas = chegadas[ativo] || (chegadas[ativo] = []);
             marcas.push(agora);
@@ -1404,14 +1443,15 @@
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             ctx.clearRect(0, 0, largura, altura);
             const dados = (serie && serie.length) ? serie : [];
-            if (dados.length < 2) {
+            if (!dados.length) {
                 ctx.fillStyle = "#9aa0a6";
                 ctx.font = "12px monospace";
                 ctx.fillText("Aguardando dados...", 10, altura / 2);
                 return;
             }
             const maxAbs = Math.max(0.001, ...dados.map((v) => Math.abs(v)));
-            const passo = largura / Math.max(1, dados.length - 1);
+            const nDados = dados.length;
+            const passo = nDados > 1 ? largura / Math.max(1, nDados - 1) : 0;
             const yZero = altura / 2;
             const escala = (altura / 2 - 6) / maxAbs;
             // linha zero
@@ -1422,9 +1462,9 @@
             ctx.lineTo(largura, yZero);
             ctx.stroke();
             // histograma (barras)
-            const largBarra = Math.max(1, passo * 0.7);
+            const largBarra = Math.max(1, Math.max(8, passo * 0.7));
             dados.forEach((v, i) => {
-                const x = i * passo;
+                const x = nDados > 1 ? i * passo : largura / 2;
                 const h = v * escala;
                 ctx.fillStyle = v >= 0 ? "#00c805" : "#ff3b30";
                 if (v >= 0) ctx.fillRect(x - largBarra / 2, yZero - h, largBarra, h);
@@ -1436,6 +1476,204 @@
                 el.innerText = (ultimo >= 0 ? "+" : "") + ultimo.toFixed(4);
                 el.className = `text-sm font-mono font-bold ${ultimo >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
             }
+        }
+
+        // Barras exibidas no grafico principal (mesmos tempos do eixo X do preco).
+        function barrasDoGraficoAtual(histAtivo) {
+            const tipo = tipoGraficoSelecionado;
+            if (tipo === "renko") {
+                const st = estadoRenko[ativoSelecionado];
+                if (st) {
+                    const tempos = st.fechados.map((b) => b.time);
+                    tempos.push(st.tempoAberto);
+                    return tempos;
+                }
+            }
+            const velas1m = histAtivo.velas1m || [];
+            if (velas1m.length >= 2) {
+                const segundos = TF_SEGUNDOS[timeframeSelecionado] || 60;
+                return agregarVelas(velas1m, segundos).map((v) => v.time);
+            }
+            const temposRaw = histAtivo.tempos || [];
+            if (temposRaw.length) {
+                let ultT = 0;
+                return temposRaw.map((t) => {
+                    let td = paraTempoGrafico(t);
+                    if (td <= ultT) td = ultT + 1;
+                    ultT = td;
+                    return td;
+                });
+            }
+            return [];
+        }
+
+        function fechamentosDasBarras(histAtivo, barTimes) {
+            const tipo = tipoGraficoSelecionado;
+            if (tipo === "renko") {
+                const st = estadoRenko[ativoSelecionado];
+                if (st) {
+                    const closes = st.fechados.map((b) => Number(b.close) || 0);
+                    const d = estado[ativoSelecionado] || {};
+                    const ultimo = Number(d.last) || Number((histAtivo.velas1m || []).slice(-1)[0]?.close) || 0;
+                    closes.push(ultimo);
+                    return closes;
+                }
+            }
+            const velas1m = histAtivo.velas1m || [];
+            if (velas1m.length >= 2) {
+                const segundos = TF_SEGUNDOS[timeframeSelecionado] || 60;
+                return agregarVelas(velas1m, segundos).map((v) => Number(v.close) || 0);
+            }
+            return (histAtivo.precos || []).slice(-barTimes.length);
+        }
+
+        // MACD aproximado por preco para preencher o historico de barras sem fluxo.
+        function macdAproximadoDasBarras(closes) {
+            const alphaC = 2.0 / 9.0;
+            const alphaL = 2.0 / 18.0;
+            const alphaS = 2.0 / 7.0;
+            let pc = 0, pl = 0, sc = 0;
+            const saida = [];
+            for (let i = 0; i < closes.length; i++) {
+                const p = Number(closes[i]) || 0;
+                if (!(p > 0)) { saida.push(0); continue; }
+                if (i === 0 || pc === 0 || pl === 0) {
+                    pc = p;
+                    pl = p;
+                    sc = 0;
+                } else {
+                    pc = p * alphaC + pc * (1 - alphaC);
+                    pl = p * alphaL + pl * (1 - alphaL);
+                }
+                const macdBps = (pc - pl) / p * 10000;
+                let fluxoPreco = 0;
+                const ini = Math.max(0, i - 29);
+                const janela = closes.slice(ini, i + 1);
+                if (janela.length >= 4) {
+                    const n = Math.max(1, Math.floor(janela.length / 3));
+                    let somaIni = 0, somaFim = 0;
+                    for (let k = 0; k < n; k++) {
+                        somaIni += Number(janela[k]) || 0;
+                        somaFim += Number(janela[janela.length - n + k]) || 0;
+                    }
+                    const pIni = somaIni / n;
+                    const pFim = somaFim / n;
+                    if (pIni > 0) fluxoPreco = Math.tanh(((pFim - pIni) / pIni * 10000) / 5.0);
+                }
+                const macdComb = macdBps + 3.0 * fluxoPreco;
+                sc = macdComb * alphaS + sc * (1 - alphaS);
+                saida.push(macdComb - sc);
+            }
+            return saida;
+        }
+
+        // MACD alinhado ao eixo de tempo do grafico de preco (mesmas coordenadas X das barras).
+        function desenharMacdGrafico(canvas) {
+            if (!canvas) return;
+            const chart = graficoPrincipal;
+            const yfChart = document.getElementById("yf-chart");
+            const dpr = window.devicePixelRatio || 1;
+            const largura = canvas.clientWidth || 300;
+            const altura = canvas.clientHeight || 120;
+            if (canvas.width !== Math.round(largura * dpr) || canvas.height !== Math.round(altura * dpr)) {
+                canvas.width = Math.round(largura * dpr);
+                canvas.height = Math.round(altura * dpr);
+            }
+            const ctx = canvas.getContext("2d");
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, largura, altura);
+            const esperando = () => {
+                ctx.fillStyle = "#9aa0a6";
+                ctx.font = "12px monospace";
+                ctx.fillText("Aguardando dados...", 10, altura / 2);
+            };
+            if (!chart || !yfChart) { esperando(); return; }
+            const histAtivo = historico[ativoSelecionado] || {};
+            const mt = histAtivo.macdTempos || [];
+            const mh = histAtivo.macd || [];
+            const n = Math.min(mt.length, mh.length);
+            if (n < 1) { esperando(); return; }
+            const samples = [];
+            for (let i = 0; i < n; i++) {
+                samples.push({ t: paraTempoGrafico(mt[i]), v: Number(mh[i]) || 0 });
+            }
+            samples.sort((a, b) => a.t - b.t);
+            const barTimes = barrasDoGraficoAtual(histAtivo);
+            if (!barTimes.length) { esperando(); return; }
+            // Associa cada amostra a barra que contem seu horario (ultimo valor da barra vence).
+            // O histograma do grafico usa o MACD por barra (estavel, sem piscar com ticks isolados).
+            const mapa = new Map();
+            const closes = fechamentosDasBarras(histAtivo, barTimes);
+            const aprox = macdAproximadoDasBarras(closes);
+            const barras = [];
+            for (let i = 0; i < barTimes.length; i++) {
+                const v = mapa.has(i) ? mapa.get(i) : (i < aprox.length ? aprox[i] : null);
+                if (v === null || !isFinite(v)) continue;
+                barras.push({ i, v });
+            }
+            if (!barras.length) { esperando(); return; }
+            const ts = chart.timeScale();
+            const range = ts.getVisibleLogicalRange();
+            const i0 = range ? Math.max(0, Math.floor(range.from) - 1) : 0;
+            const i1 = range ? Math.min(barTimes.length - 1, Math.ceil(range.to) + 1) : barTimes.length - 1;
+            const xs = [];
+            for (let i = i0; i <= i1; i++) {
+                let x = null;
+                try { x = ts.timeToCoordinate(barTimes[i]); } catch (e) {}
+                xs[i] = x;
+            }
+            const visiveis = barras.filter((b) => b.i >= i0 && b.i <= i1 && xs[b.i] !== null && xs[b.i] !== undefined);
+            if (!visiveis.length) { esperando(); return; }
+            const barrasAprox = barras.filter((b) => !mapa.has(b.i));
+            const maxAbs = Math.max(0.001, ...(barrasAprox.length ? barrasAprox : barras).map((b) => Math.abs(b.v)));
+            const rectChart = yfChart.getBoundingClientRect();
+            const rectCanvas = canvas.getBoundingClientRect();
+            const offX = rectChart.left - rectCanvas.left;
+            let paneW = rectChart.width;
+            try { paneW = ts.width() || paneW; } catch (e) {}
+            const yZero = altura / 2;
+            const alturaUtil = altura / 2 - 6;
+            const escala = alturaUtil / maxAbs;
+            const limitarH = (h) => Math.max(-alturaUtil, Math.min(alturaUtil, h));
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(offX, 0, paneW, altura);
+            ctx.clip();
+            ctx.strokeStyle = "#3a3a3a";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(offX, yZero);
+            ctx.lineTo(offX + paneW, yZero);
+            ctx.stroke();
+            const primeiro = visiveis[0];
+            const ultimoVis = visiveis[visiveis.length - 1];
+            const passoPx = (visiveis.length > 1 && ultimoVis.i > primeiro.i)
+                ? Math.abs(xs[ultimoVis.i] - xs[primeiro.i]) / (ultimoVis.i - primeiro.i)
+                : 4;
+            if (passoPx < 1.2) {
+                // Muitas barras (ex.: Renko): agrega por coluna de pixel para ocupar toda a largura.
+                const colunas = new Map();
+                visiveis.forEach((b) => {
+                    const x = Math.round(offX + xs[b.i]);
+                    colunas.set(x, b.v);
+                });
+                colunas.forEach((v, x) => {
+                    const h = limitarH(v * escala);
+                    ctx.fillStyle = v >= 0 ? "#00c805" : "#ff3b30";
+                    if (v >= 0) ctx.fillRect(x, yZero - h, 1, h);
+                    else ctx.fillRect(x, yZero, 1, -h);
+                });
+            } else {
+                visiveis.forEach((b) => {
+                    const x = offX + xs[b.i];
+                    const barW = Math.max(1, Math.min(8, passoPx * 0.7));
+                    const h = limitarH(b.v * escala);
+                    ctx.fillStyle = b.v >= 0 ? "#00c805" : "#ff3b30";
+                    if (b.v >= 0) ctx.fillRect(x - barW / 2, yZero - h, barW, h);
+                    else ctx.fillRect(x - barW / 2, yZero, barW, -h);
+                });
+            }
+            ctx.restore();
         }
 
         function atualizarFrescor() {
@@ -2299,6 +2537,7 @@
         let chaveSerieAtual = null;
         let ultimoTempoSeriePlotado = 0;
         let rafGraficoPendente = false;
+        let rafMacdPendente = false;
         let linhasOrdensGrafico = [];
         let assinaturaOrdensGrafico = "";
         let espelharOrdensAtivo = true;
@@ -2333,13 +2572,22 @@
             atualizarLinhasOrdensGrafico(true);
         }
 
+        function agendarAtualizacaoMacdGrafico() {
+            if (rafMacdPendente) return;
+            rafMacdPendente = true;
+            requestAnimationFrame(() => {
+                rafMacdPendente = false;
+                atualizarMacdNoGrafico();
+            });
+        }
+
         function atualizarMacdNoGrafico() {
             const painel = document.getElementById("macd-painel");
             if (painel) painel.classList.toggle("hidden", !macdGraficoAtivo);
             if (!macdGraficoAtivo) return;
             const canvas = document.getElementById("macd-grafico-canvas");
             const serie = (historico[ativoSelecionado] || {}).macd || [];
-            if (canvas) desenharMacd(canvas, serie);
+            if (canvas) desenharMacdGrafico(canvas);
             const ultimo = serie.length ? serie[serie.length - 1] : 0;
             const el = document.getElementById("macd-valor2");
             if (el) {
@@ -3120,6 +3368,14 @@
                         }
                     );
                 }
+                try {
+                    graficoPrincipal.timeScale().subscribeVisibleLogicalRangeChange(() => {
+                        if (macdGraficoAtivo) agendarAtualizacaoMacdGrafico();
+                    });
+                    graficoPrincipal.timeScale().subscribeSizeChange(() => {
+                        if (macdGraficoAtivo) agendarAtualizacaoMacdGrafico();
+                    });
+                } catch (e) {}
             }
             return graficoPrincipal;
         }
@@ -3661,6 +3917,7 @@
         function desenharGraficoPrincipal(forcarRecriar = false) {
             const chart = garantirGrafico();
             if (!chart) return;
+            if (macdGraficoAtivo) agendarAtualizacaoMacdGrafico();
             atualizarMarcaDagua();
             const historicoAtivo = historico[ativoSelecionado] || {};
             const velas1m = historicoAtivo.velas1m || [];

@@ -1489,6 +1489,8 @@ if os.path.isdir(_FRONTEND_DIR):
 
     @app.get("/forex", include_in_schema=False)
     @app.get("/b3", include_in_schema=False)
+    @app.get("/", include_in_schema=False)
+    @app.get("/index.html", include_in_schema=False)
     async def painel_mercado():
         # Sem cache: o navegador externo precisa receber sempre a versao atual do painel.
         return FileResponse(
