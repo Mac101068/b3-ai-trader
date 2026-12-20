@@ -1300,7 +1300,7 @@
         }
         function limparLogs() { document.getElementById("console-logs").innerHTML = ""; }
 
-        const MACD_HIST_STORAGE_PREFIX = "b3_macd_hist_v1_";
+        const MACD_HIST_STORAGE_PREFIX = "b3_macd_hist_v2_";
         const macdSaveTimers = {};
         function carregarMacdSalvo(ativo, serie) {
             if (!serie || !serie.macd || serie.macd.length) return;
@@ -1527,11 +1527,11 @@
             return (histAtivo.precos || []).slice(-barTimes.length);
         }
 
-        // MACD aproximado por preco para preencher o historico de barras sem fluxo.
+        // MACD classico (12/26/9) apenas do preco, em bps; sem fluxo de agressao.
         function macdAproximadoDasBarras(closes) {
-            const alphaC = 2.0 / 9.0;
-            const alphaL = 2.0 / 18.0;
-            const alphaS = 2.0 / 7.0;
+            const alphaC = 2.0 / 13.0;
+            const alphaL = 2.0 / 27.0;
+            const alphaS = 2.0 / 10.0;
             let pc = 0, pl = 0, sc = 0;
             const saida = [];
             for (let i = 0; i < closes.length; i++) {
@@ -1546,23 +1546,8 @@
                     pl = p * alphaL + pl * (1 - alphaL);
                 }
                 const macdBps = (pc - pl) / p * 10000;
-                let fluxoPreco = 0;
-                const ini = Math.max(0, i - 29);
-                const janela = closes.slice(ini, i + 1);
-                if (janela.length >= 4) {
-                    const n = Math.max(1, Math.floor(janela.length / 3));
-                    let somaIni = 0, somaFim = 0;
-                    for (let k = 0; k < n; k++) {
-                        somaIni += Number(janela[k]) || 0;
-                        somaFim += Number(janela[janela.length - n + k]) || 0;
-                    }
-                    const pIni = somaIni / n;
-                    const pFim = somaFim / n;
-                    if (pIni > 0) fluxoPreco = Math.tanh(((pFim - pIni) / pIni * 10000) / 5.0);
-                }
-                const macdComb = macdBps + 3.0 * fluxoPreco;
-                sc = macdComb * alphaS + sc * (1 - alphaS);
-                saida.push(macdComb - sc);
+                sc = macdBps * alphaS + sc * (1 - alphaS);
+                saida.push(macdBps - sc);
             }
             return saida;
         }
@@ -1846,7 +1831,7 @@
                 }
                 if (el("exec-atualizacao")) el("exec-atualizacao").innerText = horaDe(mt5Dados.atualizado_em);
                 const po = diaMt5.por_origem || {};
-                const txtOrig = ["TELEMETRIA", "GIRO", "MANUAL"]
+                const txtOrig = ["MACD", "TELEMETRIA", "GIRO", "MANUAL"]
                     .filter((k) => po[k] && (po[k].fechados > 0 || Math.abs(po[k].realizado || 0) > 0))
                     .map((k) => `${k}: ${po[k].fechados} (${formatarMoeda(po[k].realizado || 0, 2, moedaMt5)})`)
                     .join(" · ");
@@ -2046,6 +2031,7 @@
                 const resposta = await fetch(`${API_URL}/api/operacoes?limit=500`);
                 if (!resposta.ok) return;
                 const dados = await resposta.json();
+                ultimasOperacoes = dados;
                 if (dados.mt5_posicoes) mt5Dados = dados.mt5_posicoes;
                 const diaMt5 = (mt5Dados && mt5Dados.dia && mt5Dados.dia.por_ativo) ? mt5Dados.dia : null;
                 const porAtivo = {};
@@ -2725,7 +2711,7 @@
             const ehPosManualMt5 = (p) => {
                 const orig = String(p.origem || "").toUpperCase();
                 if (orig === "MANUAL") return true;
-                if (orig === "GIRO" || orig === "TELEMETRIA") return false;
+                if (orig === "GIRO" || orig === "TELEMETRIA" || orig === "MACD") return false;
                 const cm = String(p.comentario || p.comment || "").toUpperCase();
                 return Number(p.magic || 0) === 0 && !cm.includes("GIRO") && !cm.includes("PONTEMACB3");
             };
@@ -2778,7 +2764,7 @@
                         lineWidth: 1,
                         lineStyle: LS.Solid,
                         axisLabelVisible: true,
-                        title: `MT5 ${compra ? "C" : "V"} ${loteTxt} (${pnlTxt})`,
+                        title: `${sym === "BTCUSD" ? "MACD" : "MT5"} ${compra ? "C" : "V"} ${loteTxt} (${pnlTxt})`,
                         meta: baseMeta ? { ...baseMeta, tipo: "ENTRADA", chave: `ENT-${ticketNum}` } : null,
                     });
                 }
@@ -3053,9 +3039,35 @@
                 }
             }
 
+            // 3b) Ultima ordem MACD executada: mantem a etiqueta no grafico mesmo depois do fechamento no zero
+            if (!posReais.length) {
+                const decisoesHist = (typeof ultimasOperacoes !== "undefined" && ultimasOperacoes && ultimasOperacoes.decisoes) || [];
+                const macdRecente = [...decisoesHist].reverse().find((d) =>
+                    String(d.ativo || "").toUpperCase() === sym &&
+                    String(d.origem || "").toUpperCase() === "MACD_ZERO" &&
+                    Number(d.preco_entrada) > 0
+                );
+                if (macdRecente) {
+                    const compraHist = String(macdRecente.lado || "").toUpperCase() === "COMPRA";
+                    const tsHist = Date.parse(macdRecente.ts || "");
+                    const horaHist = isFinite(tsHist)
+                        ? new Date(tsHist).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+                        : "";
+                    linhas.push({
+                        price: Number(macdRecente.preco_entrada),
+                        color: compraHist ? COR_COMPRA : COR_VENDA,
+                        lineWidth: 1,
+                        lineStyle: LS.Dotted,
+                        axisLabelVisible: true,
+                        title: `MACD ${compraHist ? "C" : "V"}${horaHist ? " " + horaHist : ""}`,
+                    });
+                }
+            }
+
             // 4) Ordem da Telemetria / Absorcao no executor (exibida SEMPRE junto com o Giro quando nao ha ordem MT5 espelhada)
             if (!posReais.length && posicoesSimuladas && posicoesSimuladas[sym]) {
                 const ps = posicoesSimuladas[sym];
+                const ehMacdZero = String(ps.origem || "").toUpperCase() === "MACD_ZERO";
                 const ent = Number(ps.preco_entrada);
                 const sl = Number(ps.stop);
                 const tp = Number(ps.alvo);
@@ -3072,7 +3084,7 @@
                         lineWidth: 1,
                         lineStyle: LS.Solid,
                         axisLabelVisible: true,
-                        title: `TEL ${compra ? "C" : "V"}${pnlTxt}`,
+                        title: `${ehMacdZero ? "MACD" : "TEL"} ${compra ? "C" : "V"}${pnlTxt}`,
                         meta: {
                             simulada: true,
                             tickets: [],
@@ -4445,6 +4457,7 @@
         function badgeOrigemOperacao(orig) {
             const u = String(orig || "").toUpperCase();
             if (u === "GIRO") return `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-500/20 text-sky-300">GIRO</span>`;
+            if (u === "MACD" || u === "MACD_ZERO") return `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300">MACD</span>`;
             if (u === "MANUAL") return `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-fuchsia-500/20 text-fuchsia-300">MANUAL</span>`;
             return `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300">TELE</span>`;
         }
@@ -4596,7 +4609,11 @@
                 tbody.innerHTML = decisoes.map((d) => {
                     const hora = horaDe(d.ts);
                     const lado = d.lado || "--";
-                    const decisao = d.decisao || "--";
+                    const origemDec = String(d.origem || "").toUpperCase();
+                    const ehMacdDec = origemDec === "MACD_ZERO" || origemDec === "MACD" || d.motivo === "macd_zero";
+                    const decisao = ehMacdDec
+                        ? `${badgeOrigemOperacao("MACD")} ${d.motivo || "ENTRADA"}`
+                        : (d.decisao || "--");
                     const resultado = d.resultado || "--";
                     const pnl = pnlUsdDaDecisao(d);
                     const pnlTxt = pnl === null ? "--" : formatarMoeda(pnl, 2, moedaDoAtivo(d.ativo));
@@ -5168,6 +5185,7 @@
                 if (cxOrig) {
                     const po = diaMt5.por_origem || {};
                     const itensOrig = [
+                        { chave: "MACD", nome: "MACD (ordem mae)", cor: "border-amber-500/40 text-amber-300" },
                         { chave: "TELEMETRIA", nome: "Telemetria", cor: "border-emerald-500/40 text-emerald-300" },
                         { chave: "GIRO", nome: "Giro Hedge", cor: "border-sky-500/40 text-sky-300" },
                         { chave: "MANUAL", nome: "Manual (MT5)", cor: "border-fuchsia-500/40 text-fuchsia-300" },

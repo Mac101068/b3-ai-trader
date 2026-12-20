@@ -290,20 +290,16 @@ void LiberarLockSimbolo()
   }
 
 //+------------------------------------------------------------------+
-//| Le comandos deixados pelo Python em ponte_cmd_<ativo>.txt       |
+//| Consome um arquivo de comandos do Python (prefixo + ativo).      |
 //+------------------------------------------------------------------+
-void LerArquivo()
+void ProcessarArquivoComandos(const string syms, const string prefixo)
   {
-   if(!g_possuiLock)
-      return;
-
-   const string syms = SimboloArquivo();
-   const string nome = "ponte_cmd_" + syms + ".txt";
+   const string nome = prefixo + syms + ".txt";
    if(!FileIsExist(nome))
       return;
 
    // Reivindicacao atomica via FileMove: mesmo em transicao, apenas 1 instancia consome o arquivo.
-   const string nomeProc = "ponte_cmd_" + syms + ".proc_" + IntegerToString(g_meuTokenId) + ".txt";
+   const string nomeProc = prefixo + syms + ".proc_" + IntegerToString(g_meuTokenId) + ".txt";
    ResetLastError();
    if(!FileMove(nome, 0, nomeProc, FILE_REWRITE))
       return;
@@ -329,6 +325,19 @@ void LerArquivo()
       ProcessarComando(linha);
       pos = StringFind(conteudo, "\n");
      }
+  }
+
+//+------------------------------------------------------------------+
+//| Le comandos do Giro (ponte_cmd_) e da ordem mae (ponte_cmd_mae_) |
+//+------------------------------------------------------------------+
+void LerArquivo()
+  {
+   if(!g_possuiLock)
+      return;
+
+   const string syms = SimboloArquivo();
+   ProcessarArquivoComandos(syms, "ponte_cmd_");
+   ProcessarArquivoComandos(syms, "ponte_cmd_mae_");
   }
 
 //+------------------------------------------------------------------+

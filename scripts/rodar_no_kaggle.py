@@ -60,6 +60,13 @@ def main() -> int:
         )
 
         print(f"[2/4] Enviando dataset privado: {dataset_slug} ...")
+        ver_antes = None
+        try:
+            meta_ant = api.dataset_view(dataset_slug)
+            ver_antes = getattr(meta_ant, "currentVersionNumber", None) or getattr(meta_ant, "current_version_number", None)
+        except Exception:
+            pass
+
         try:
             # Tenta atualizar versao se ja existir
             api.dataset_create_version(
@@ -78,16 +85,25 @@ def main() -> int:
             )
             print("      Dataset privado criado.")
 
-        # Aguarda dataset ficar pronto
-        for _ in range(20):
+        # Aguarda a NOVA versao do dataset ser indexada (evita montar versao anterior em cache)
+        print(f"      Aguardando indexacao da nova versao (anterior={ver_antes})...", flush=True)
+        time.sleep(10)
+        for tentativa_ds in range(30):
             try:
-                st = api.dataset_status(dataset_slug)
-                if str(st).lower() == "ready":
-                    print("      Dataset status: ready")
+                st = str(api.dataset_status(dataset_slug)).lower()
+                ver_agora = None
+                try:
+                    meta_now = api.dataset_view(dataset_slug)
+                    ver_agora = getattr(meta_now, "currentVersionNumber", None) or getattr(meta_now, "current_version_number", None)
+                except Exception:
+                    pass
+                nova_pronta = (ver_antes is None or ver_agora is None or ver_agora != ver_antes)
+                if st == "ready" and nova_pronta and tentativa_ds >= 2:
+                    print(f"      Dataset status: ready (versao={ver_agora})", flush=True)
                     break
             except Exception:
                 pass
-            time.sleep(3)
+            time.sleep(4)
 
         # 3. Envia e executa notebook nos servidores do Kaggle
         kn_dir = PROJETO / "logs" / "_kaggle_kn_stage"

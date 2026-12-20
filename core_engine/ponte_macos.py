@@ -524,61 +524,33 @@ class PonteMacOS:
         return res
 
     def indicador_direcao(self, ativo: str, janela_recente: List[Dict[str, Any]]) -> Dict[str, float]:
-        """Indicador de direcao estilo MACD sobre preco + fluxo.
+        """MACD classico (12/26/9) sobre os fechamentos das velas M1.
 
-        A serie de entrada combina fluxo de agressao (quando disponivel) e a
-        variacao de preco da janela recente, filtrando ruido via EMA dupla.
-        Positivo = pressao compradora, negativo = vendedora.
+        Usa a mesma serie de fechamentos do grafico, sem fluxo de agressao.
+        Positivo = histograma comprador; negativo = histograma vendedor.
         """
-        import math as _m
-        dados = self.metricas(janela_recente) if janela_recente else {}
-        ag_c = float(dados.get("agressao_compra") or 0.0)
-        ag_v = float(dados.get("agressao_venda") or 0.0)
-        total = ag_c + ag_v
-        if total > 0:
-            fluxo_ag = (ag_c - ag_v) / total
-        else:
-            # Sem flags de agressao: usa o delta (proxy) normalizado.
-            vol_med = float(dados.get("volume_medio") or 0.0)
-            ticks = float(dados.get("ticks") or 1.0)
-            escala = max(1.0, vol_med * ticks * 0.5)
-            fluxo_ag = _m.tanh(float(dados.get("delta") or 0.0) / escala)
-        # Variacao de preco em bps (inicio vs fim da janela recente).
-        precos = [float(s.get("last") or 0.0) for s in janela_recente if float(s.get("last") or 0.0) > 0]
-        var_bps = 0.0
-        if len(precos) >= 4:
-            n = max(1, len(precos) // 3)
-            p_ini = _media(precos[:n])
-            p_fim = _media(precos[-n:])
-            if p_ini > 0:
-                var_bps = (p_fim - p_ini) / p_ini * 10000.0
-        # Normaliza bps para [-1, 1] (10 bps ~ saturacao).
-        fluxo_preco = _m.tanh(var_bps / 5.0)
-        if total > 0:
-            fluxo = 0.6 * fluxo_ag + 0.4 * fluxo_preco
-        else:
-            fluxo = fluxo_preco
-
-        estado = self._ema_macd.setdefault(ativo, {"pc": 0.0, "pl": 0.0, "sc": 0.0, "init": 0.0})
-        alpha_c = 2.0 / (8.0 + 1.0)
-        alpha_l = 2.0 / (17.0 + 1.0)
-        alpha_s = 2.0 / (6.0 + 1.0)
-        preco_atual = precos[-1] if precos else 0.0
-        if estado["init"] == 0.0:
-            estado["pc"] = preco_atual
-            estado["pl"] = preco_atual
-            estado["sc"] = 0.0
-            estado["init"] = 1.0
-        else:
-            estado["pc"] = preco_atual * alpha_c + estado["pc"] * (1.0 - alpha_c)
-            estado["pl"] = preco_atual * alpha_l + estado["pl"] * (1.0 - alpha_l)
+        mapa = self._velas_m1.get(ativo) or {}
+        closes = [
+            float(v[3])
+            for _, v in sorted(mapa.items())
+            if isinstance(v, (tuple, list)) and len(v) >= 4 and float(v[3]) > 0.0
+        ]
+        if not closes:
+            return {"macd": 0.0, "sinal": 0.0, "hist": 0.0}
+        alpha_fast = 2.0 / (12.0 + 1.0)
+        alpha_slow = 2.0 / (26.0 + 1.0)
+        alpha_sig = 2.0 / (9.0 + 1.0)
+        pc = pl = closes[0]
+        sc = 0.0
         macd_bps = 0.0
-        if preco_atual > 0:
-            macd_bps = (estado["pc"] - estado["pl"]) / preco_atual * 10000.0
-        macd_comb = macd_bps + 3.0 * fluxo
-        estado["sc"] = macd_comb * alpha_s + estado["sc"] * (1.0 - alpha_s)
-        hist = macd_comb - estado["sc"]
-        return {"macd": round(macd_comb, 4), "sinal": round(estado["sc"], 4), "hist": round(hist, 4)}
+        hist = 0.0
+        for px in closes:
+            pc = px * alpha_fast + pc * (1.0 - alpha_fast)
+            pl = px * alpha_slow + pl * (1.0 - alpha_slow)
+            macd_bps = (pc - pl) / px * 10000.0
+            sc = macd_bps * alpha_sig + sc * (1.0 - alpha_sig)
+            hist = macd_bps - sc
+        return {"macd": round(macd_bps, 4), "sinal": round(sc, 4), "hist": round(hist, 4)}
 
     def janela_de(self, ativo: str) -> Deque[Dict[str, Any]]:
         """Janela circular do ativo, criada sob demanda."""

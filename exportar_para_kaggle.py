@@ -248,26 +248,35 @@ def main() -> int:
                 )
                 print(f"{len(lista_deals)} deals MT5 (conta {login_atual}, offset {offset_srv_s}s) exportados -> {nome_arq}")
 
-                # Exporta ticks reais do pregao de hoje para simulacao de Giro/cauda no Kaggle v3
+                # Exporta ticks reais do ultimo pregao valido para simulacao de Giro/cauda no Kaggle v3
                 if exportar_ticks_simbolos:
                     tz_brt = ZoneInfo("America/Sao_Paulo")
                     agora_brt = _dt.datetime.now(tz_brt)
                     (h_i, m_i), (h_f, m_f) = janela_ticks_brt
-                    ini_dia_brt = agora_brt.replace(hour=h_i, minute=m_i, second=0, microsecond=0)
-                    fim_dia_brt = agora_brt.replace(hour=h_f, minute=m_f, second=59, microsecond=0)
-                    ini_srv_dt = _dt.datetime.fromtimestamp(
-                        ini_dia_brt.astimezone(_dt.timezone.utc).timestamp() + offset_srv_s,
-                        _dt.timezone.utc,
-                    ).replace(tzinfo=None)
-                    fim_srv_dt = _dt.datetime.fromtimestamp(
-                        fim_dia_brt.astimezone(_dt.timezone.utc).timestamp() + offset_srv_s,
-                        _dt.timezone.utc,
-                    ).replace(tzinfo=None)
                     for sym in exportar_ticks_simbolos:
                         mt5.symbol_select(sym, True)
-                        ticks = mt5.copy_ticks_range(sym, ini_srv_dt, fim_srv_dt, mt5.COPY_TICKS_ALL)
+                        ticks = None
+                        dia_usado = None
+                        # Tenta hoje e, em fim de semana/madrugada sem pregao, recua ate 4 dias atras
+                        for recuo_dias in range(0, 5):
+                            dia_ref = agora_brt - _dt.timedelta(days=recuo_dias)
+                            ini_dia_brt = dia_ref.replace(hour=h_i, minute=m_i, second=0, microsecond=0)
+                            fim_dia_brt = dia_ref.replace(hour=h_f, minute=m_f, second=59, microsecond=0)
+                            ini_srv_dt = _dt.datetime.fromtimestamp(
+                                ini_dia_brt.astimezone(_dt.timezone.utc).timestamp() + offset_srv_s,
+                                _dt.timezone.utc,
+                            ).replace(tzinfo=None)
+                            fim_srv_dt = _dt.datetime.fromtimestamp(
+                                fim_dia_brt.astimezone(_dt.timezone.utc).timestamp() + offset_srv_s,
+                                _dt.timezone.utc,
+                            ).replace(tzinfo=None)
+                            cand_ticks = mt5.copy_ticks_range(sym, ini_srv_dt, fim_srv_dt, mt5.COPY_TICKS_ALL)
+                            if cand_ticks is not None and len(cand_ticks) >= 200:
+                                ticks = cand_ticks
+                                dia_usado = dia_ref.strftime("%Y-%m-%d")
+                                break
                         if ticks is None or len(ticks) == 0:
-                            print(f"aviso: sem ticks de {sym} no intervalo de hoje")
+                            print(f"aviso: sem ticks de {sym} nos ultimos 5 dias")
                             continue
                         arq_ticks = tmp / f"{prefixo_ticks}_{sym}.csv"
                         n_gravados = 0
@@ -296,7 +305,7 @@ def main() -> int:
                                 t_brt_s = t_utc_s - 3 * 3600
                                 w.writerow([t_brt_s, bid, ask, last])
                                 n_gravados += 1
-                        print(f"{n_gravados} ticks (de {len(ticks)} brutos) exportados -> {arq_ticks.name}")
+                        print(f"{n_gravados} ticks ({dia_usado}, de {len(ticks)} brutos) exportados -> {arq_ticks.name}")
             finally:
                 mt5.shutdown()
         except Exception as exc:

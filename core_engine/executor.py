@@ -248,6 +248,23 @@ MACD_ZERO_ATIVOS = {
     if a.strip()
 }
 
+# Buffer do stop de seguranca do MACD em ticks (2 por padrao).
+MACD_STOP_TICKS = max(0.0, float(os.getenv("EXECUTOR_MACD_STOP_TICKS", "2")))
+
+# Contrato (lote MT5) fixo da ordem mae do MACD, independente do Giro.
+MACD_ZERO_LOTE = max(0.0, float(os.getenv("EXECUTOR_MACD_ZERO_LOTE", "0.5")))
+
+# Tempo de bloqueio de reentrada no mesmo lado apos fechamento manual (X).
+MACD_BLOQUEIO_MANUAL_S = max(0.0, float(os.getenv("EXECUTOR_MACD_BLOQUEIO_MANUAL_S", "300")))
+
+# Filtro minimo de forca do histograma MACD (bps) para entrada.
+MACD_HIST_MIN_BPS = max(0.0, float(os.getenv("EXECUTOR_MACD_HIST_MIN_BPS", "0.5")))
+
+# Saida da linha zero somente com histograma da barra M1 fechada (evita whipsaw de tick).
+MACD_SAIDA_BARRA_FECHADA = os.getenv("EXECUTOR_MACD_SAIDA_BARRA_FECHADA", "1").strip().lower() not in {
+    "0", "false", "nao", "off"
+}
+
 STOP_BPS = float(os.getenv("EXECUTOR_STOP_BPS", "20"))
 
 GAIN_BPS = float(os.getenv("EXECUTOR_GAIN_BPS", "30"))
@@ -611,7 +628,7 @@ def _pct_para_bps(valor: Any) -> Optional[float]:
 
 def _enviar_zerar_mt5(simbodo: str) -> bool:
 
-    """Fecha no MT5 a posicao do simbolo (usado quando o trailing sai)."""
+    """Fecha no MT5 somente a ordem mae do simbolo, sem apagar comandos do Giro."""
 
     simbolo_norm = (simbodo or "").strip().upper()
 
@@ -629,9 +646,19 @@ def _enviar_zerar_mt5(simbodo: str) -> bool:
 
         os.makedirs(DIR_MT5_ARQUIVOS, exist_ok=True)
 
+        existentes = ""
+        if os.path.isfile(caminho):
+            try:
+                with open(caminho, "r", encoding="utf-8") as arq_ant:
+                    existentes = arq_ant.read().strip()
+            except OSError:
+                existentes = ""
+        # Prioriza o ZERAR da ordem mae antes de comandos pendentes do Giro.
+        conteudo = "ZERAR\n" + (existentes + "\n" if existentes else "")
+
         with open(temporario, "w", encoding="utf-8") as arquivo:
 
-            arquivo.write("ZERAR\n")
+            arquivo.write(conteudo)
 
         os.replace(temporario, caminho)
 
@@ -777,7 +804,10 @@ def _enviar_ordem_mt5(
 
 ) -> bool:
 
-    """Escreve ponte_cmd_<ativo>.txt no formato COMPRA|lotes|stop|gain."""
+    """Escreve ponte_cmd_<ativo>.txt no formato COMPRA|lotes|stop|gain.
+
+    A linha e anexada as comandos pendentes para nunca sobrescrever o Giro.
+    """
 
     simbolo_norm = (simbodo or "").strip().upper()
 
@@ -809,7 +839,7 @@ def _enviar_ordem_mt5(
 
     stop_points = max(1, int(round(stop_bps * preco / 10000.0 / point)))
 
-    gain_points = max(1, int(round(gain_bps * preco / 10000.0 / point)))
+    gain_points = max(0, int(round(gain_bps * preco / 10000.0 / point)))
 
     # Na B3 (WIN=5.0, WDO=0.5), SL/TP precisam ser multiplos exatos do tick_size para a XP aceitar.
     tick_b3 = _tick_size_b3(simbolo_norm)
@@ -820,7 +850,8 @@ def _enviar_ordem_mt5(
 
         stop_points = max(passo_pts, int(round(stop_points / passo_pts)) * passo_pts)
 
-        gain_points = max(passo_pts, int(round(gain_points / passo_pts)) * passo_pts)
+        if gain_points > 0:
+            gain_points = max(passo_pts, int(round(gain_points / passo_pts)) * passo_pts)
 
     acao = "COMPRA" if lado == "COMPRA" else "VENDA"
 
@@ -838,9 +869,19 @@ def _enviar_ordem_mt5(
 
         os.makedirs(DIR_MT5_ARQUIVOS, exist_ok=True)
 
+        existentes = ""
+        if os.path.isfile(caminho):
+            try:
+                with open(caminho, "r", encoding="utf-8") as arq_ant:
+                    existentes = arq_ant.read().strip()
+            except OSError:
+                existentes = ""
+        # Prioriza a ordem mae antes de comandos pendentes do Giro.
+        conteudo = comando + "\n" + (existentes + "\n" if existentes else "")
+
         with open(temporario, "w", encoding="utf-8") as arquivo:
 
-            arquivo.write(comando + "\n")
+            arquivo.write(conteudo)
 
         os.replace(temporario, caminho)
 
@@ -944,7 +985,11 @@ class PosicaoSimulada:
 
     rastreador_id: Optional[str] = None
 
+    # Estrategia que abriu a posicao: ABSORCAO ou MACD_ZERO.
+    origem: str = "ABSORCAO"
 
+    # Contrato usado na ordem (ordem mae MACD usa lote proprio).
+    lote: Optional[float] = None
 
     def pnl_bps(self, preco: float) -> float:
 
@@ -1197,6 +1242,8 @@ class ExecutorSimulado:
         # Fechamento M1 do histograma MACD para a entrada pela linha zero.
         self._macd_zero_minuto: Dict[str, int] = {}
         self._macd_zero_hist: Dict[str, float] = {}
+        self._bloqueio_manual_lado: Dict[str, tuple[str, float]] = {}
+        self._macd_hist_fechado: Dict[str, float] = {}
 
         # Ultima recusa logada por ativo: (chave, instante), evita spam no log.
 
@@ -1336,6 +1383,10 @@ class ExecutorSimulado:
                     breakeven_ativo=bool(dados.get("breakeven_ativo")),
 
                     rastreador_id=dados.get("rastreador_id"),
+
+                    origem=str(dados.get("origem") or "ABSORCAO"),
+
+                    lote=float(dados["lote"]) if dados.get("lote") else None,
 
                 )
 
@@ -2279,6 +2330,74 @@ class ExecutorSimulado:
 
 
 
+    def _stop_macd_zero(self, ativo: str, lado: str, payload: Dict[str, Any]) -> Optional[float]:
+        """Stop de seguranca: MACD_STOP_TICKS blocos Renko alem do candle do sinal."""
+        barra = payload.get("bar1m_prev")
+        if not isinstance(barra, dict):
+            barra = payload.get("bar1m")
+        if not isinstance(barra, dict):
+            return None
+        try:
+            point = float(payload.get("point") or 0.0)
+        except (TypeError, ValueError):
+            return None
+        if point <= 0.0:
+            return None
+        brick = 0.0
+        try:
+            brick = float(self.giro.blocos_custom.get(str(ativo).upper()) or 0.0)
+        except (TypeError, ValueError):
+            brick = 0.0
+        unidade = brick if brick > 0.0 else point
+        ticks = MACD_STOP_TICKS * unidade
+        try:
+            if lado == "COMPRA":
+                base = float(barra.get("l"))
+                return (base - ticks) if base > 0.0 else None
+            base = float(barra.get("h"))
+            return (base + ticks) if base > 0.0 else None
+        except (TypeError, ValueError):
+            return None
+
+    async def _abrir_macd_zero(
+        self,
+        ativo: str,
+        lado: str,
+        payload: Dict[str, Any],
+        hist_ref: float,
+        barra_t: Optional[int],
+    ) -> None:
+        """Abre posicao MACD sem TP, com stop de seguranca no candle do sinal."""
+        stop_preco = self._stop_macd_zero(ativo, lado, payload)
+        logger.info(
+            "MACD_ZERO ativo=%s lado=%s hist=%.4f barra=%s stop_seguranca=%s",
+            ativo, lado, hist_ref, barra_t,
+            f"{stop_preco:.2f}" if stop_preco is not None else "-",
+        )
+        contexto = {
+            "ativo": ativo,
+            "lado": lado,
+            "lado_original": lado,
+            "sinal_invertido": False,
+            "origem": "MACD_ZERO",
+            "sem_alvo": True,
+            "lote": MACD_ZERO_LOTE if MACD_ZERO_LOTE > 0 else None,
+            "stop_preco": stop_preco,
+            "features": {
+                "origem": "MACD_ZERO",
+                "macd": payload.get("macd"),
+                "macd_sinal": payload.get("macd_sinal"),
+                "direcao_macd": hist_ref,
+                "barra_t": barra_t,
+            },
+            "delta": float(payload.get("delta") or 0.0),
+            "imbalance": float(payload.get("imbalance") or 0.0),
+            "volume_agredido": float(payload.get("volume_agredido") or 0.0),
+            "amplitude_bps": float(payload.get("amplitude_bps") or 0.0),
+            "regime": payload.get("regime"),
+        }
+        await self._abrir(ativo, lado, payload, contexto)
+
     async def _processar_macd_zero(self, ativo: str, payload: Dict[str, Any]) -> None:
         """Entrada a mercado pela linha zero do MACD (histograma direcao_macd).
 
@@ -2316,6 +2435,9 @@ class ExecutorSimulado:
         if anterior is None or hist_anterior is None or minuto == anterior:
             return
 
+        # Guarda o histograma do fechamento da barra M1 anterior para a saida confirmada.
+        self._macd_hist_fechado[ativo] = hist_anterior
+
         if hist_anterior > 0.0:
             lado = "COMPRA"
         elif hist_anterior < 0.0:
@@ -2323,6 +2445,32 @@ class ExecutorSimulado:
         else:
             return
 
+        agora_mono = asyncio.get_running_loop().time()
+        bloq = self._bloqueio_manual_lado.get(ativo)
+        if bloq:
+            lado_bloq, ate_bloq = bloq
+            if agora_mono >= ate_bloq:
+                self._bloqueio_manual_lado.pop(ativo, None)
+            elif lado == lado_bloq:
+                if self._deve_logar(ativo, "macd_zero_bloqueio_manual"):
+                    logger.info(
+                        "IGNORADO ativo=%s estrategia=MACD_ZERO motivo=bloqueio_manual lado=%s",
+                        ativo, lado,
+                    )
+                return
+        if lado == "COMPRA" and hist <= 0.0:
+            return
+        if lado == "VENDA" and hist >= 0.0:
+            return
+        if MACD_HIST_MIN_BPS > 0.0 and (
+            abs(hist_anterior) < MACD_HIST_MIN_BPS or abs(hist) < MACD_HIST_MIN_BPS
+        ):
+            if self._deve_logar(ativo, "macd_zero_hist_fraco"):
+                logger.info(
+                    "IGNORADO ativo=%s estrategia=MACD_ZERO motivo=hist_fraco hist_ant=%.4f hist=%.4f min=%.4f",
+                    ativo, hist_anterior, hist, MACD_HIST_MIN_BPS,
+                )
+            return
         if ativo in self.abertas or ativo in self.pausados:
             return
         if not payload.get("pode_operar"):
@@ -2330,62 +2478,8 @@ class ExecutorSimulado:
                 logger.info("IGNORADO ativo=%s estrategia=MACD_ZERO motivo=sem_permissao", ativo)
             return
 
-        config = await self._ler_config()
-        try:
-            max_pos = int(config.get("max_posicoes_abertas") or 0)
-        except (TypeError, ValueError):
-            max_pos = 0
-        if max_pos > 0 and len(self.abertas) >= max_pos:
-            return
-
-        _, _, cooldown_s = await self._resolver_parametros(ativo)
-        agora_mono = asyncio.get_running_loop().time()
-        faltam_cd = 0.0
-        if ativo in self.ultima_entrada:
-            faltam_cd = max(faltam_cd, cooldown_s - (agora_mono - self.ultima_entrada[ativo]))
-        if ativo in self._cooldown_ate:
-            faltam_cd = max(faltam_cd, self._cooldown_ate[ativo] - agora_mono)
-        if faltam_cd > 0:
-            if self._deve_logar(ativo, f"macd_zero_cooldown|{lado}"):
-                logger.info(
-                    "IGNORADO ativo=%s estrategia=MACD_ZERO lado=%s motivo=cooldown (faltam %.0fs)",
-                    ativo, lado, faltam_cd,
-                )
-            return
-        if BLOQUEIO_MESMO_LADO_STOP_S > 0 and ativo in self._ultimo_stop_lado:
-            lado_stop, ts_stop = self._ultimo_stop_lado[ativo]
-            faltam_lado = BLOQUEIO_MESMO_LADO_STOP_S - (agora_mono - ts_stop)
-            if lado == lado_stop and faltam_lado > 0:
-                if self._deve_logar(ativo, f"macd_zero_mesmo_lado|{lado}"):
-                    logger.info(
-                        "IGNORADO ativo=%s estrategia=MACD_ZERO lado=%s motivo=mesmo_lado_pos_stop (faltam %.0fs)",
-                        ativo, lado, faltam_lado,
-                    )
-                return
-
-        logger.info(
-            "MACD_ZERO ativo=%s lado=%s hist_fechamento=%.4f barra=%s",
-            ativo, lado, hist_anterior, anterior,
-        )
-        contexto = {
-            "ativo": ativo,
-            "lado": lado,
-            "lado_original": lado,
-            "sinal_invertido": False,
-            "features": {
-                "origem": "MACD_ZERO",
-                "macd": payload.get("macd"),
-                "macd_sinal": payload.get("macd_sinal"),
-                "direcao_macd": hist_anterior,
-                "barra_t": anterior,
-            },
-            "delta": float(payload.get("delta") or 0.0),
-            "imbalance": float(payload.get("imbalance") or 0.0),
-            "volume_agredido": float(payload.get("volume_agredido") or 0.0),
-            "amplitude_bps": float(payload.get("amplitude_bps") or 0.0),
-            "regime": payload.get("regime"),
-        }
-        await self._abrir(ativo, lado, payload, contexto)
+        # Ordem mae: nao depende do limite de contratos nem do estado do Giro.
+        await self._abrir_macd_zero(ativo, lado, payload, hist_anterior, anterior)
 
     async def processar(self, payload: Dict[str, Any]) -> None:
 
@@ -2759,11 +2853,34 @@ class ExecutorSimulado:
                     )
                 return
 
-        distancia_stop = _bps(preco, stop_bps)
-
-        distancia_alvo = _bps(preco, alvo_bps)
-
         sinal = 1.0 if lado == "COMPRA" else -1.0
+        sem_alvo = bool(contexto.get("sem_alvo"))
+        stop_custom = contexto.get("stop_preco")
+        stop_preco_custom = None
+        if stop_custom is not None:
+            try:
+                stop_preco_custom = float(stop_custom)
+            except (TypeError, ValueError):
+                stop_preco_custom = None
+        if stop_preco_custom is not None and stop_preco_custom > 0.0 and (
+            (lado == "COMPRA" and stop_preco_custom < preco)
+            or (lado == "VENDA" and stop_preco_custom > preco)
+        ):
+            stop_inicial = _arredondar_tick_b3(ativo, stop_preco_custom)
+            distancia_stop = abs(preco - stop_inicial)
+            stop_bps_ordem = distancia_stop / preco * 10000.0 if preco > 0 else stop_bps
+        else:
+            distancia_stop = _bps(preco, stop_bps)
+            stop_inicial = _arredondar_tick_b3(ativo, preco - sinal * distancia_stop)
+            stop_bps_ordem = stop_bps
+
+        if sem_alvo:
+            alvo_inicial = 0.0
+            alvo_bps_ordem = 0.0
+        else:
+            distancia_alvo = _bps(preco, alvo_bps)
+            alvo_inicial = _arredondar_tick_b3(ativo, preco + sinal * distancia_alvo)
+            alvo_bps_ordem = alvo_bps
 
         # Referencia para mfe/mae e caminho: o preco que a posicao receberia
 
@@ -2771,9 +2888,12 @@ class ExecutorSimulado:
 
         preco_referencia = _preco_de_saida(payload, lado) or preco
 
-        stop_inicial = _arredondar_tick_b3(ativo, preco - sinal * distancia_stop)
-
-        alvo_inicial = _arredondar_tick_b3(ativo, preco + sinal * distancia_alvo)
+        lote_custom = None
+        try:
+            if contexto.get("lote") is not None:
+                lote_custom = float(contexto.get("lote"))
+        except (TypeError, ValueError):
+            lote_custom = None
 
         posicao = PosicaoSimulada(
 
@@ -2802,6 +2922,10 @@ class ExecutorSimulado:
             melhor_preco=preco_referencia,
 
             pior_preco=preco_referencia,
+
+            origem=str(contexto.get("origem") or "ABSORCAO"),
+
+            lote=lote_custom if lote_custom and lote_custom > 0 else None,
 
         )
 
@@ -2863,7 +2987,7 @@ class ExecutorSimulado:
 
                 point = float(payload.get("point") or 0.0)
 
-                lote_mt5 = await self._lote_para_ativo(simbodo)
+                lote_mt5 = lote_custom if lote_custom and lote_custom > 0 else await self._lote_para_ativo(simbodo)
 
                 enviado_mt5 = _enviar_ordem_mt5(
 
@@ -2873,9 +2997,9 @@ class ExecutorSimulado:
 
                     posicao.preco_entrada,
 
-                    stop_bps,
+                    stop_bps_ordem,
 
-                    alvo_bps,
+                    alvo_bps_ordem,
 
                     point,
 
@@ -2927,9 +3051,9 @@ class ExecutorSimulado:
 
                 "alvo": round(posicao.alvo, 5),
 
-                "stop_bps": stop_bps,
+                "stop_bps": stop_bps_ordem,
 
-                "alvo_bps": alvo_bps,
+                "alvo_bps": alvo_bps_ordem,
 
                 "cooldown_s": cooldown_s,
 
@@ -3247,7 +3371,7 @@ class ExecutorSimulado:
 
         if stop_usd > 0:
 
-            lote_pnl = await self._lote_para_ativo(posicao.ativo)
+            lote_pnl = posicao.lote or await self._lote_para_ativo(posicao.ativo)
 
             pnl_usd = self._pnl_usd(posicao, preco, lote=lote_pnl)
 
@@ -3280,7 +3404,7 @@ class ExecutorSimulado:
 
         # fecha no preco do tick, que e o que o ZERAR faz no MT5.
 
-        alvo_atingido = (
+        alvo_atingido = posicao.alvo > 0.0 and (
 
             preco >= posicao.alvo if posicao.lado == "COMPRA" else preco <= posicao.alvo
 
@@ -3292,12 +3416,13 @@ class ExecutorSimulado:
 
         )
 
+        hist_saida = self._macd_hist_fechado.get(ativo) if MACD_SAIDA_BARRA_FECHADA else hist_macd
         cruzou_zero_macd = (
             MACD_STOP_ZERO
-            and hist_macd is not None
+            and hist_saida is not None
             and (
-                (posicao.lado == "COMPRA" and hist_macd < 0.0)
-                or (posicao.lado == "VENDA" and hist_macd > 0.0)
+                (posicao.lado == "COMPRA" and hist_saida < 0.0)
+                or (posicao.lado == "VENDA" and hist_saida > 0.0)
             )
         )
 
@@ -3632,6 +3757,10 @@ class ExecutorSimulado:
 
         """Aplica Break Even por pontos (B3: WIN 100->50 pts, WDO 4->2 pts) e Trailing Stop."""
 
+        if posicao.origem == "MACD_ZERO":
+
+            return False
+
         if posicao.melhor_preco is None:
 
             return False
@@ -3774,6 +3903,15 @@ class ExecutorSimulado:
     ) -> None:
 
         self.abertas.pop(posicao.ativo, None)
+        if (
+            motivo == "zerar_operador"
+            and str(getattr(posicao, "origem", "")).upper() == "MACD_ZERO"
+            and MACD_BLOQUEIO_MANUAL_S > 0
+        ):
+            self._bloqueio_manual_lado[posicao.ativo] = (
+                posicao.lado,
+                asyncio.get_running_loop().time() + MACD_BLOQUEIO_MANUAL_S,
+            )
 
         agora_mono = asyncio.get_running_loop().time()
 
@@ -3783,7 +3921,7 @@ class ExecutorSimulado:
 
         _, _, cooldown_s = await self._resolver_parametros(posicao.ativo)
 
-        if resultado == "ERRO":
+        if resultado == "ERRO" and motivo != "macd_zero":
 
             self._cooldown_ate[posicao.ativo] = agora_mono + cooldown_s * max(1.0, COOLDOWN_POS_STOP_MULT)
 
@@ -3906,6 +4044,8 @@ class ExecutorSimulado:
                 "ativo": posicao.ativo,
 
                 "lado": posicao.lado,
+
+                "origem": posicao.origem,
 
                 "decisao": "saida",
 
@@ -4098,7 +4238,11 @@ class ExecutorSimulado:
                     "origem": (
                         "GIRO"
                         if (int(getattr(p, "magic", 0)) >= 20500000 or "giro" in str(getattr(p, "comment", "") or "").lower())
-                        else ("TELEMETRIA" if int(getattr(p, "magic", 0)) > 0 else "MANUAL")
+                        else (
+                            "MACD"
+                            if (int(getattr(p, "magic", 0)) > 0 and str(p.symbol).strip().upper() in MACD_ZERO_ATIVOS)
+                            else ("TELEMETRIA" if int(getattr(p, "magic", 0)) > 0 else "MANUAL")
+                        )
                     ),
 
                 })
@@ -4201,7 +4345,10 @@ class ExecutorSimulado:
                 cm_a = str(ab.get("comment") or "").lower()
                 if mg_d >= 20500000 or mg_a >= 20500000 or "giro" in cm_d or "giro" in cm_a:
                     return "GIRO"
+                sym_d = str(getattr(d_obj, "symbol", "") or "").strip().upper()
                 if mg_d > 0 or mg_a > 0 or "pontemacb3" in cm_a:
+                    if sym_d in MACD_ZERO_ATIVOS:
+                        return "MACD"
                     return "TELEMETRIA"
                 return "MANUAL"
 
@@ -4212,6 +4359,7 @@ class ExecutorSimulado:
             losses_dia = 0
             por_ativo_dia: Dict[str, Dict[str, Any]] = {}
             por_origem_dia: Dict[str, Dict[str, Any]] = {
+                "MACD": {"realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0},
                 "TELEMETRIA": {"realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0},
                 "GIRO": {"realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0},
                 "MANUAL": {"realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0},
@@ -4235,7 +4383,7 @@ class ExecutorSimulado:
                     sym_d,
                     {
                         "realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0,
-                        "telemetria": 0, "giro": 0, "manual": 0,
+                        "macd": 0, "telemetria": 0, "giro": 0, "manual": 0,
                         "ultimo_preco": None, "ultima_origem": None, "ultimo_ts": None,
                     },
                 )
@@ -4504,12 +4652,27 @@ class ExecutorSimulado:
                     cm_p = str(getattr(p, "comment", "") or "").upper()
                     eh_giro_p = (mg_p >= 20500000) or ("GIRO" in cm_p)
                     eh_tele_p = (not eh_giro_p) and (mg_p > 0 or "PONTEMACB3" in cm_p)
-                    logger.info("MT5 posicao #%d %s fechada pelo grafico @ %.5f", int(p.ticket), sym_up, preco)
+                    preco_deal = preco
+                    try:
+                        deals_pos = mt5.history_deals_get(position=int(p.ticket)) or []
+                        saidas = [
+                            d for d in deals_pos
+                            if int(getattr(d, "entry", -1)) in (1, 2, 3)
+                        ]
+                        if saidas:
+                            saidas.sort(key=lambda d: int(getattr(d, "time_msc", getattr(d, "time", 0)) or 0))
+                            preco_deal = float(getattr(saidas[-1], "price", preco) or preco)
+                    except Exception:
+                        preco_deal = preco
+                    logger.info(
+                        "MT5 posicao #%d %s fechada pelo grafico @ deal=%.5f (enviado=%.5f)",
+                        int(p.ticket), sym_up, preco_deal, preco,
+                    )
                     return {
                         "ok": True,
                         "ticket": int(p.ticket),
                         "ativo": sym_up,
-                        "preco": preco,
+                        "preco": preco_deal,
                         "eh_giro": eh_giro_p,
                         "eh_telemetria": eh_tele_p,
                     }
@@ -4618,7 +4781,7 @@ class ExecutorSimulado:
                                 str(p.get("lado") or "").strip().upper(),
                             )
                             for p in (dados.get("posicoes") or [])
-                            if str(p.get("origem") or "").strip().upper() == "TELEMETRIA"
+                            if str(p.get("origem") or "").strip().upper() in {"TELEMETRIA", "MACD"}
                         }
                         for sym_ab, pos_ab in list(self.abertas.items()):
                             if sym_ab in ATIVOS_SEM_MT5:
@@ -4766,10 +4929,10 @@ class ExecutorSimulado:
                     if sym_fech and bool(res_fech.get("eh_telemetria")) and sym_fech in self.abertas:
                         pos_tel = self.abertas.get(sym_fech)
                         if pos_tel is not None:
-                            px_tel = pos_tel.preco_ultimo or pos_tel.preco_entrada
+                            px_tel = float(res_fech.get("preco") or pos_tel.preco_ultimo or pos_tel.preco_entrada)
                             pnl_tel = pos_tel.pnl_bps(px_tel)
                             res_tel = "ACERTO" if pnl_tel > 0 else ("ERRO" if pnl_tel < 0 else "EXPIRADO")
-                            await self._fechar(pos_tel, res_tel, px_tel, "zerar_operador")
+                            await self._fechar(pos_tel, res_tel, px_tel, "zerar_operador", aplicar_slippage=False)
                     dados_now = await asyncio.to_thread(self._ler_mt5)
                     if dados_now is not None:
                         await self.redis.set(CHAVE_MT5_POSICOES, json.dumps(dados_now))

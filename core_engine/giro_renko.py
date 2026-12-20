@@ -386,6 +386,22 @@ class GiroRenko:
         return estado
 
     # ------------------------------------------------------------- execucao
+    @staticmethod
+    def _macd_permite(lado: str, payload: Dict[str, Any]) -> bool:
+        """Filtro MACD do histograma: compra so > 0; venda so < 0."""
+        hist = payload.get("direcao_macd")
+        if hist is None:
+            return True
+        try:
+            v = float(hist)
+        except (TypeError, ValueError):
+            return True
+        if lado == "COMPRA":
+            return v > 0.0
+        if lado == "VENDA":
+            return v < 0.0
+        return True
+
     def _abrir_giro(
         self,
         ativo: str,
@@ -633,6 +649,7 @@ class GiroRenko:
             and giro is None
             and not pausado
             and agora >= float(estado.get("cooldown_ate") or 0.0)
+            and self._macd_permite(sinais[-1][0], payload)
         ):
             lado, _ = sinais[-1]
             novo = self._abrir_giro(ativo, estado, lado, ponto, bid, ask, last, agora)
@@ -1150,6 +1167,20 @@ class GiroRenko:
 
         def _abrir_perna(lado_p: str, px_ref: float, origem: str) -> bool:
             nonlocal mudou
+            if not self._macd_permite(lado_p, payload):
+                hist_macd = _float(payload.get("direcao_macd"))
+                chave_bloq = "bloqueios_macd_compra" if lado_p == "COMPRA" else "bloqueios_macd_venda"
+                h[chave_bloq] = int(h.get(chave_bloq) or 0) + 1
+                self.stats["bloqueios_macd"] = int(self.stats.get("bloqueios_macd") or 0) + 1
+                h["ultimo_evento"] = {
+                    "tipo": f"BLOQ_MACD_{lado_p}",
+                    "motivo": "macd_contrario",
+                    "direcao_macd": round(hist_macd, 4),
+                    "preco": _no_ponto(px_ref, tick),
+                    "em": _iso(agora),
+                }
+                mudou = True
+                return False
             mesmas = [x for x in h["abertas"] if x["lado"] == lado_p]
             if len(mesmas) >= max_lado:
                 return False
@@ -1349,7 +1380,7 @@ class GiroRenko:
         orig = str(pos.get("origem") or "").strip().upper()
         if orig == "MANUAL":
             return True
-        if orig in {"GIRO", "TELEMETRIA"}:
+        if orig in {"GIRO", "TELEMETRIA", "MACD"}:
             return False
         coment = str(pos.get("comentario") or pos.get("comment") or "").upper()
         try:
