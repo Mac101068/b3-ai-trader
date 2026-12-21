@@ -53,6 +53,17 @@ python -u core_engine/executor.py
 python -u core_engine/injetor_cripto.py
 ```
 
+## Testes e lint
+
+```powershell
+pip install -r backend_api/requirements-dev.txt
+python -m pytest
+ruff check .
+```
+
+Os testes ficam em `tests/` e nao precisam de Redis nem de MT5. O workflow
+`.github/workflows/ci.yml` roda lint, `py_compile` e pytest a cada push/PR.
+
 ## Rodar no Mac
 
 1. Redis rodando em 127.0.0.1:6379.

@@ -2,13 +2,9 @@
 
 """Camada de execucao SIMULADA - abre e resolve ordens sem tocar no MT5.
 
-
-
 Consome ``b3:canal:telemetria`` (publicado por ``ponte_macos.py``) e, na
 
 borda de subida de uma absorcao/exaustao, decide se entra:
-
-
 
   * somente com ``pode_operar = true`` (horario B3 + ``robo_ativo`` +
 
@@ -17,8 +13,6 @@ borda de subida de uma absorcao/exaustao, decide se entra:
   * no maximo uma posicao simulada aberta por ativo;
 
   * respeitando um cooldown por ativo desde a ultima entrada.
-
-
 
 Nenhuma ordem sai daqui: este processo NAO escreve arquivo de comando do
 
@@ -32,23 +26,17 @@ em USDBRL. Assim o pnl por operacao e sempre +GAIN_BPS ou -STOP_BPS e a
 
 taxa de acerto mede o sinal, nao o tamanho do candle.
 
-
-
 Cada decisao (entrada ou recusa) vai para o log, para o Redis
 
 (``b3:executor:decisoes``) e cada resultado atualiza
 
 ``b3:executor:simulado``, de onde sai a taxa de acerto.
 
-
-
 Uso:
 
     .venv/bin/python core_engine/executor.py
 
     .venv/bin/python core_engine/executor.py --resumo
-
-
 
 Variaveis de ambiente:
 
@@ -96,59 +84,36 @@ Variaveis de ambiente:
 
 """
 
-
-
 from __future__ import annotations
 
-
-
 import argparse
-
 import asyncio
-
 import json
-
 import logging
-
 import os
-
 import sys
-
-from dataclasses import dataclass, field
-
-from datetime import datetime, timedelta, timezone
-
 import time
-
-from typing import Any, Dict, Optional
-
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
-
-
 import redis.asyncio as aioredis
-
 from dotenv import load_dotenv
-
-
 
 try:
 
+    from ativos_comum import CONTRATO_UNIDADES, POINTS_POR_ATIVO
     from caminhos_mt5 import dir_mt5_files
-
     from giro_renko import GiroRenko
-
     from seguranca_usd import calcular_seguranca_usd, normalizar_parametros
 
 except ImportError:  # executado como modulo (python -m core_engine.executor)
 
+    from core_engine.ativos_comum import CONTRATO_UNIDADES, POINTS_POR_ATIVO
     from core_engine.caminhos_mt5 import dir_mt5_files
-
     from core_engine.giro_renko import GiroRenko
-
     from core_engine.seguranca_usd import calcular_seguranca_usd, normalizar_parametros
-
-
 
 def _resolver_env_file() -> Optional[str]:
     for i, arg in enumerate(sys.argv[1:], start=1):
@@ -158,17 +123,12 @@ def _resolver_env_file() -> Optional[str]:
             return arg.split("=", 1)[1]
     return os.getenv("B3_ENV_FILE") or None
 
-
 _ENV_FILE = _resolver_env_file()
 load_dotenv(_ENV_FILE, override=bool(_ENV_FILE)) if _ENV_FILE else load_dotenv()
-
-
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [executor] %(message)s")
 
 logger = logging.getLogger("executor_simulado")
-
-
 
 CANAL_TELEMETRIA = os.getenv("REDIS_CANAL_TELEMETRIA", "b3:canal:telemetria")
 
@@ -210,28 +170,6 @@ CANAL_COMANDOS = os.getenv("REDIS_CANAL_COMANDOS", "b3:canal:comandos")
 
 # Unidades do contrato por lote, para converter bps em USD aproximado.
 
-CONTRATO_UNIDADES = {
-    "USTEC": 1.0,
-    "US500": 1.0,
-    "HK50": 1.0,
-    "BTCUSD": 1.0,
-    "USDJPY": 100000.0,
-    "AUDJPY": 100000.0,
-    "CADJPY": 100000.0,
-    "NZDJPY": 100000.0,
-    "SGDJPY": 100000.0,
-    "EURUSD": 100000.0,
-    "GBPUSD": 100000.0,
-    "XAUUSD": 100.0,
-    "USDBRL": 1.0,
-    "AUDUSD": 100000.0,
-    "USDCHF": 100000.0,
-    "AUDCAD": 100000.0,
-    "USDCAD": 100000.0,
-}
-
-
-
 MAX_DECISOES = 500
 
 INTERVALO_VARREDURA_S = 1.0
@@ -239,8 +177,6 @@ INTERVALO_VARREDURA_S = 1.0
 # Recusa por cooldown/posicao aberta pode se repetir a cada tick: loga no maximo 1x.
 
 INTERVALO_LOG_IGNORADO_S = 10.0
-
-
 
 COOLDOWN_S = float(os.getenv("EXECUTOR_COOLDOWN_S", "120"))
 
@@ -278,8 +214,6 @@ STOP_BPS = float(os.getenv("EXECUTOR_STOP_BPS", "20"))
 
 GAIN_BPS = float(os.getenv("EXECUTOR_GAIN_BPS", "30"))
 
-
-
 # Cambio anda pouco: 20/30 bps quase nunca sao tocados e toda posicao expirava
 
 # pelo tempo. Nestes ativos o stop e o alvo sao menores e proporcionais ao
@@ -305,8 +239,6 @@ ATIVOS_CAMBIO = {
 STOP_BPS_CAMBIO = float(os.getenv("EXECUTOR_STOP_BPS_CAMBIO", "4"))
 
 GAIN_BPS_CAMBIO = float(os.getenv("EXECUTOR_GAIN_BPS_CAMBIO", "6"))
-
-
 
 # Trailing stop: quando o lucro chega a 50% do alvo, o stop sobe para 50% do
 
@@ -365,8 +297,6 @@ BLOQUEIO_MESMO_LADO_STOP_S = float(os.getenv("EXECUTOR_BLOQUEIO_MESMO_LADO_STOP_
 
 TIMEOUT_S = float(os.getenv("EXECUTOR_TIMEOUT_S", "600"))
 
-
-
 # Custo que a simulacao antes ignorava: a entrada paga o ask (compra) ou recebe
 
 # o bid (venda), entao a saida tem de ser no lado oposto. Alem disso toda saida
@@ -376,8 +306,6 @@ TIMEOUT_S = float(os.getenv("EXECUTOR_TIMEOUT_S", "600"))
 # limitada e fecha no proprio nivel (sem slippage).
 
 SLIPPAGE_BPS = float(os.getenv("EXECUTOR_SLIPPAGE_BPS", "0.3"))
-
-
 
 # Caminho de preco: um ponto por mudanca relevante (ou por segundo, no maximo),
 
@@ -406,7 +334,6 @@ ARQUIVO_HISTORICO_DIARIO = os.getenv(
     "EXECUTOR_ARQUIVO_HISTORICO_DIARIO",
     os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dados", _ARQ_HIST_PADRAO),
 )
-
 
 def _data_hoje_brt() -> str:
     return datetime.now(TZ_BRT).strftime("%Y-%m-%d")
@@ -446,15 +373,11 @@ ATIVOS_INVERTER_SINAL = {
     if a.strip()
 }
 
-
-
 # Envio real para o MT5 (arquivo de comando do EA).
 
 ENVIAR_MT5 = os.getenv("EXECUTOR_ENVIAR_MT5", "0").lower() not in {"0", "false", "nao", "no"}
 
 LOTE_MT5 = float(os.getenv("EXECUTOR_LOTE_MT5", "1.0"))
-
-
 
 # Lote por ativo: ajusta o tamanho do lote para igualar exposição financeira
 
@@ -522,37 +445,7 @@ ATIVOS_SEM_MT5 = {
 
 }
 
-
-
 # Tamanho do point por ativo (fallback quando o EA nao publicar "point").
-
-POINTS_POR_ATIVO = {
-
-    "USTEC": 0.1,
-
-    "US500": 0.01,
-
-    "USDBRL": 0.0001,
-
-    "BTCUSD": 0.01,
-
-    # Pares com iene: 3 digitos, point 0.001.
-
-    "USDJPY": 0.001,
-
-    "AUDJPY": 0.001,
-
-    "CADJPY": 0.001,
-
-    "NZDJPY": 0.001,
-
-    "SGDJPY": 0.001,
-
-}
-
-
-
-
 
 def _resolver_lado_execucao(ativo: str, lado_sinal: str) -> tuple[str, bool]:
 
@@ -565,7 +458,6 @@ def _resolver_lado_execucao(ativo: str, lado_sinal: str) -> tuple[str, bool]:
         return ("VENDA" if lado_orig == "COMPRA" else "COMPRA"), True
 
     return lado_orig, False
-
 
 def _parametros_do_ativo(ativo: str) -> tuple[float, float]:
 
@@ -609,10 +501,6 @@ def _parametros_do_ativo(ativo: str) -> tuple[float, float]:
 
     return stop_base, alvo_base
 
-
-
-
-
 def _pct_para_bps(valor: Any) -> Optional[float]:
 
     """Converte percentual (0,20 = 20 bps) em bps; None se ausente ou invalido."""
@@ -630,10 +518,6 @@ def _pct_para_bps(valor: Any) -> Optional[float]:
         return None
 
     return pct * 100.0
-
-
-
-
 
 def _enviar_zerar_mt5(simbodo: str) -> bool:
 
@@ -679,10 +563,6 @@ def _enviar_zerar_mt5(simbodo: str) -> bool:
 
         return False
 
-
-
-
-
 def _nome_arquivo_ativo(simbodo: str) -> str:
 
     """Replica SimbodoArquivo() do EA para montar ponte_cmd_<ativo>.txt."""
@@ -694,10 +574,6 @@ def _nome_arquivo_ativo(simbodo: str) -> str:
         s = s.replace(caractere, "_")
 
     return s
-
-
-
-
 
 def _tick_size_b3(ativo: str) -> float:
 
@@ -715,7 +591,6 @@ def _tick_size_b3(ativo: str) -> float:
 
     return 0.0
 
-
 def _arredondar_tick_b3(ativo: str, preco: float) -> float:
 
     tick = _tick_size_b3(ativo)
@@ -725,7 +600,6 @@ def _arredondar_tick_b3(ativo: str, preco: float) -> float:
         return preco
 
     return round(round(preco / tick) * tick, 4)
-
 
 def _parametros_be_b3(ativo: str) -> tuple[float, float]:
 
@@ -743,7 +617,6 @@ def _parametros_be_b3(ativo: str) -> tuple[float, float]:
 
     return 0.0, 0.0
 
-
 def _parametros_ts_b3(ativo: str) -> tuple[float, float]:
 
     """Devolve (gatilho_pts, distancia_pts) de Trailing Stop por pontos na B3; (0, 0) nos demais."""
@@ -759,7 +632,6 @@ def _parametros_ts_b3(ativo: str) -> tuple[float, float]:
         return max(0.0, TS_GATILHO_WDO), max(0.0, TS_DISTANCIA_WDO)
 
     return 0.0, 0.0
-
 
 def _parametros_be_fx(ativo: str) -> tuple[float, float]:
 
@@ -777,7 +649,6 @@ def _parametros_be_fx(ativo: str) -> tuple[float, float]:
 
     return max(0.0, BE_GATILHO_BPS_FX), max(0.0, BE_PROTECAO_BPS_FX)
 
-
 def _parametros_ts_fx(ativo: str) -> tuple[float, float]:
 
     """Devolve (gatilho_bps, distancia_bps) de Trailing Stop para Forex/Ouro; (0, 0) na B3."""
@@ -793,7 +664,6 @@ def _parametros_ts_fx(ativo: str) -> tuple[float, float]:
         return max(0.0, TS_GATILHO_BPS_XAU), max(0.0, TS_DISTANCIA_BPS_XAU)
 
     return max(0.0, TS_GATILHO_BPS_FX), max(0.0, TS_DISTANCIA_BPS_FX)
-
 
 def _enviar_ordem_mt5(
 
@@ -920,10 +790,6 @@ def _enviar_ordem_mt5(
 
     return True
 
-
-
-
-
 def url_redis() -> str:
 
     """URL do Redis; o nome ``redis`` do compose vira loopback fora do Docker."""
@@ -936,25 +802,15 @@ def url_redis() -> str:
 
     return url
 
-
-
-
-
 def _agora() -> datetime:
 
     return datetime.now(timezone.utc)
-
-
-
-
 
 @dataclass
 
 class PosicaoSimulada:
 
     """Ordem simulada aberta, com os precos de saida ja calculados."""
-
-
 
     ativo: str
 
@@ -1016,17 +872,11 @@ class PosicaoSimulada:
 
         return bruto if self.lado == "COMPRA" else -bruto
 
-
-
-
-
 @dataclass
 
 class Rastreador:
 
     """Caminho de preco de um sinal, gravado por uma janela fixa.
-
-
 
     Existe com posicao aberta ou sem ela (sinal recusado) e continua depois da
 
@@ -1035,8 +885,6 @@ class Rastreador:
     testar stop largo, alvo distante ou saida mais tarde.
 
     """
-
-
 
     id: str
 
@@ -1068,17 +916,9 @@ class Rastreador:
 
     pontos: list = field(default_factory=list)
 
-
-
-
-
 def _bps(preco: float, bps: float) -> float:
 
     return preco * bps / 10000.0
-
-
-
-
 
 def _preco_de_entrada(payload: Dict[str, Any], lado: str) -> float:
 
@@ -1092,10 +932,6 @@ def _preco_de_entrada(payload: Dict[str, Any], lado: str) -> float:
 
     return (ask or last) if lado == "COMPRA" else (bid or last)
 
-
-
-
-
 def _preco_de_saida(payload: Dict[str, Any], lado: str) -> float:
 
     """Preco que a posicao recebe ao fechar: bid na compra, ask na venda."""
@@ -1108,10 +944,6 @@ def _preco_de_saida(payload: Dict[str, Any], lado: str) -> float:
 
     return (bid or last) if lado == "COMPRA" else (ask or last)
 
-
-
-
-
 def _com_slippage(lado: str, preco: float) -> float:
 
     """Slippage fixo contra a posicao em saida a mercado."""
@@ -1123,10 +955,6 @@ def _com_slippage(lado: str, preco: float) -> float:
     sinal = 1.0 if lado == "COMPRA" else -1.0
 
     return preco - sinal * _bps(preco, SLIPPAGE_BPS)
-
-
-
-
 
 def _gravar_caminho(rastreador: Rastreador) -> Optional[str]:
 
@@ -1212,15 +1040,9 @@ def _gravar_caminho(rastreador: Rastreador) -> Optional[str]:
 
         return None
 
-
-
-
-
 class ExecutorSimulado:
 
     """Decide, registra e resolve ordens simuladas a partir da telemetria."""
-
-
 
     def __init__(self, redis: aioredis.Redis) -> None:
 
@@ -1307,8 +1129,6 @@ class ExecutorSimulado:
         # Tickets cujo SL/TP foi ajustado manualmente pelo operador no grafico (protege contra sobrescrita do TP PM)
         self._tickets_sltp_manual: "set[int]" = set()
 
-
-
     # ------------------------------------------------------------------ estado
 
     async def carregar(self) -> None:
@@ -1344,8 +1164,6 @@ class ExecutorSimulado:
         else:
 
             self.data_pregao = _data_hoje_brt()
-
-
 
         try:
 
@@ -1413,8 +1231,6 @@ class ExecutorSimulado:
 
                 logger.warning("posicao simulada invalida em %s: %s", ativo, serializado)
 
-
-
         try:
 
             brutos = await self.redis.hgetall(CHAVE_RASTREADORES)
@@ -1475,8 +1291,6 @@ class ExecutorSimulado:
 
                 logger.warning("rastreador invalido em %s: %s", identificador, serializado)
 
-
-
         try:
 
             controles = await self.redis.hgetall(CHAVE_CONTROLE_ATIVOS)
@@ -1490,8 +1304,6 @@ class ExecutorSimulado:
         except Exception as exc:
 
             logger.warning("nao consegui ler controles de ativo: %s", exc)
-
-
 
         try:
 
@@ -1558,8 +1370,6 @@ class ExecutorSimulado:
 
             logger.warning("nao consegui semear faixa topo/fundo: %s", exc)
 
-
-
         if not self.giro.data_pregao:
 
             self.giro.data_pregao = self.data_pregao
@@ -1598,8 +1408,6 @@ class ExecutorSimulado:
 
         )
 
-
-
     @staticmethod
 
     def _decodificar(valor: Any) -> Any:
@@ -1619,8 +1427,6 @@ class ExecutorSimulado:
         except json.JSONDecodeError:
 
             return None
-
-
 
     async def _verificar_virada_dia(self) -> bool:
 
@@ -1755,8 +1561,6 @@ class ExecutorSimulado:
 
             logger.warning("nao consegui salvar posicoes abertas: %s", exc)
 
-
-
     async def _salvar_rastreadores(self) -> None:
 
         """Persiste os caminhos em andamento, para um restart nao perde-los."""
@@ -1785,8 +1589,6 @@ class ExecutorSimulado:
 
             logger.warning("nao consegui salvar rastreadores: %s", exc)
 
-
-
     async def _salvar_estatisticas(self, pnl_bps: Optional[float] = None) -> None:
 
         encerradas = self.estatisticas["acertos"] + self.estatisticas["erros"] + self.estatisticas["expirados"]
@@ -1812,8 +1614,6 @@ class ExecutorSimulado:
         except Exception as exc:
 
             logger.warning("nao consegui salvar estatisticas: %s", exc)
-
-
 
     async def _ler_config(self) -> Dict[str, Any]:
 
@@ -1852,7 +1652,6 @@ class ExecutorSimulado:
             self._config = dados
 
         return self._config
-
 
     async def _lote_para_ativo(self, ativo: str) -> float:
 
@@ -1904,13 +1703,9 @@ class ExecutorSimulado:
 
         return padrao
 
-
-
     async def _resolver_parametros(self, ativo: str) -> tuple[float, float, float]:
 
         """Resolve (stop_bps, alvo_bps, cooldown_s) pela configuracao de risco.
-
-
 
         Prioridade: parametros_ativos[ativo] > percentuais globais
 
@@ -1986,8 +1781,6 @@ class ExecutorSimulado:
 
         return stop_bps, alvo_bps, cooldown_s
 
-
-
     @staticmethod
 
     def _pnl_usd(posicao: PosicaoSimulada, preco: float, lote: Optional[float] = None) -> float:
@@ -2032,8 +1825,6 @@ class ExecutorSimulado:
 
         return notional * posicao.pnl_bps(preco) / 10000.0
 
-
-
     async def _processar_giro(self, ativo: str, payload: Dict[str, Any]) -> None:
 
         """Scalper Renko: roda a cada tick, em paralelo a entrada principal."""
@@ -2059,8 +1850,6 @@ class ExecutorSimulado:
         if mudou:
 
             await self._salvar_giro()
-
-
 
     def _conta_giro_ok(self) -> bool:
 
@@ -2093,8 +1882,6 @@ class ExecutorSimulado:
             return False
 
         return True
-
-
 
     def _enviar_comandos_giro_mt5(self, simbodo: str, comandos: list[str]) -> bool:
 
@@ -2202,8 +1989,6 @@ class ExecutorSimulado:
 
         await asyncio.to_thread(self._atualizar_tp_giro_mt5_sync, ativo, lado, novo_tp, self._tickets_sltp_manual)
 
-
-
     async def _salvar_giro(self) -> None:
 
         try:
@@ -2213,8 +1998,6 @@ class ExecutorSimulado:
         except Exception as exc:
 
             logger.warning("nao consegui salvar estado do giro: %s", exc)
-
-
 
     async def _zerar_ativo(self, ativo: str) -> None:
 
@@ -2289,8 +2072,6 @@ class ExecutorSimulado:
         logger.warning("FECHAR_TELEMETRIA manual ativo=%s sim=%s mt5=%s", ativo, fechou_sim, enviou_mt5)
         return {"ok": True, "ativo": ativo, "fechou_sim": fechou_sim, "enviou_mt5": enviou_mt5}
 
-
-
     # ----------------------------------------------------------------- decisoes
 
     async def _registrar_decisao(self, registro: Dict[str, Any]) -> None:
@@ -2323,8 +2104,6 @@ class ExecutorSimulado:
 
             logger.warning("nao consegui publicar decisao: %s", exc)
 
-
-
     @staticmethod
 
     def _motivo_de_recusa(payload: Dict[str, Any]) -> str:
@@ -2348,8 +2127,6 @@ class ExecutorSimulado:
             return "pausado_operador"
 
         return "ativo_nao_autorizado"
-
-
 
     def _stop_macd_zero(self, ativo: str, lado: str, payload: Dict[str, Any]) -> Optional[float]:
         """Stop de seguranca: MACD_STOP_TICKS blocos Renko alem do candle do sinal."""
@@ -2523,8 +2300,6 @@ class ExecutorSimulado:
 
             return
 
-
-
         if payload.get("conta") is not None:
 
             self._conta_login = payload.get("conta")
@@ -2533,13 +2308,9 @@ class ExecutorSimulado:
 
             self._conta_modo = payload.get("conta_modo")
 
-
-
         # Scalper Renko (giro) roda a cada tick e nao interfere na entrada.
 
         await self._processar_giro(ativo, payload)
-
-
 
         # Atualiza posicoes abertas com qualquer preco que chegue, mesmo sem sinal.
 
@@ -2552,8 +2323,6 @@ class ExecutorSimulado:
 
         self._amostrar_rastreadores(ativo, payload)
 
-
-
         absorcao = payload.get("absorcao")
 
         if not isinstance(absorcao, dict) or not absorcao.get("lado"):
@@ -2562,13 +2331,9 @@ class ExecutorSimulado:
 
             return
 
-
-
         if ativo in self._em_absorcao:
 
             return  # ja decidimos nesta absorcao; espera ela sumir e voltar
-
-
 
         if ativo in self.pausados:
 
@@ -2577,8 +2342,6 @@ class ExecutorSimulado:
                 logger.info("IGNORADO ativo=%s motivo=pausado_operador", ativo)
 
             return
-
-
 
         lado_original = str(absorcao["lado"]).upper()
 
@@ -2631,8 +2394,6 @@ class ExecutorSimulado:
 
         }
 
-
-
         if not payload.get("pode_operar"):
 
             self._em_absorcao.add(ativo)
@@ -2671,8 +2432,6 @@ class ExecutorSimulado:
             # Ignorados nao sao persistidos no historico de operacoes (ruido).
 
             return
-
-
 
         # Recusas por estado temporario NAO consomem o episodio: se o cooldown
 
@@ -2818,13 +2577,9 @@ class ExecutorSimulado:
 
                 return
 
-
-
         self._em_absorcao.add(ativo)
 
         await self._abrir(ativo, lado, payload, contexto)
-
-
 
     def _deve_logar(self, ativo: str, chave: str) -> bool:
 
@@ -2841,8 +2596,6 @@ class ExecutorSimulado:
         self._ultima_recusa[ativo] = (chave, agora)
 
         return True
-
-
 
     async def _abrir(
 
@@ -2863,8 +2616,6 @@ class ExecutorSimulado:
             logger.info("IGNORADO ativo=%s lado=%s motivo=preco_invalido", ativo, lado)
 
             return
-
-
 
         stop_bps, alvo_bps, cooldown_s = await self._resolver_parametros(ativo)
 
@@ -2975,8 +2726,6 @@ class ExecutorSimulado:
             features=contexto.get("features"),
         )
 
-
-
         enviado_mt5 = False
 
         if ENVIAR_MT5:
@@ -3036,8 +2785,6 @@ class ExecutorSimulado:
                     lote=lote_mt5,
 
                 )
-
-
 
         logger.info(
 
@@ -3100,8 +2847,6 @@ class ExecutorSimulado:
         await self._salvar_rastreadores()
 
         await self._salvar_estatisticas()
-
-
 
     # --------------------------------------------------------------- caminhos
 
@@ -3207,8 +2952,6 @@ class ExecutorSimulado:
 
         return identificador
 
-
-
     def _descartar_recusado_mais_antigo(self, ativo: str) -> bool:
 
         """Libera espaco no limite do ativo: sai o recusado mais antigo."""
@@ -3247,8 +2990,6 @@ class ExecutorSimulado:
 
         return True
 
-
-
     def _amostrar_rastreadores(self, ativo: str, payload: Dict[str, Any]) -> None:
 
         """Guarda um ponto do caminho de cada sinal deste ativo."""
@@ -3268,8 +3009,6 @@ class ExecutorSimulado:
                 continue
 
             self._amostrar_ponto(rastreador, preco, agora)
-
-
 
     @staticmethod
 
@@ -3305,8 +3044,6 @@ class ExecutorSimulado:
 
         rastreador.pontos.append([decorrido_ms, round(preco, 5)])
 
-
-
     def _finalizar_rastreador(self, identificador: Optional[str], motivo: str, preco: float) -> None:
 
         """Marca a saida no caminho; o arquivo so sai no fim da janela."""
@@ -3327,8 +3064,6 @@ class ExecutorSimulado:
 
         self._amostrar_ponto(rastreador, preco, asyncio.get_running_loop().time(), forcar=True)
 
-
-
     def _gravar_rastreadores_vencidos(self, agora: float) -> int:
 
         """Grava e descarta os caminhos cuja janela terminou."""
@@ -3348,8 +3083,6 @@ class ExecutorSimulado:
             self.rastreadores.pop(identificador, None)
 
         return gravados
-
-
 
     # ----------------------------------------------------------------- resultado
 
@@ -3384,8 +3117,6 @@ class ExecutorSimulado:
             posicao.melhor_preco = min(posicao.melhor_preco or preco, preco)
 
             posicao.pior_preco = max(posicao.pior_preco or preco, preco)
-
-
 
         # Stop financeiro (operador): fecha quando o ganho em USD atinge o valor.
 
@@ -3517,8 +3248,6 @@ class ExecutorSimulado:
                             posicao.stop,
                         )
                     )
-
-
 
     @staticmethod
 
@@ -3782,8 +3511,6 @@ class ExecutorSimulado:
 
             mt5.shutdown()
 
-
-
     @staticmethod
 
     def _atualizar_trailing_legado(posicao: PosicaoSimulada) -> bool:
@@ -3916,8 +3643,6 @@ class ExecutorSimulado:
                     alterou = True
 
         return alterou
-
-
 
     async def _ler_seguranca_usd(self) -> Dict[str, Any]:
         """Le b3:config:seguranca com cache de 1 s (hash ativo -> JSON)."""
@@ -4120,15 +3845,11 @@ class ExecutorSimulado:
 
             self.estatisticas["expirados"] += 1
 
-
-
         await self._salvar_estatisticas(pnl)
 
         await self._salvar_abertas()
 
         await self._salvar_rastreadores()
-
-
 
         acertos = self.estatisticas["acertos"]
 
@@ -4218,8 +3939,6 @@ class ExecutorSimulado:
 
         )
 
-
-
     async def varrer_timeouts(self) -> None:
 
         """Fecha por tempo as posicoes que o mercado deixou paradas."""
@@ -4255,8 +3974,6 @@ class ExecutorSimulado:
                 if mudou_giro:
 
                     await self._salvar_giro()
-
-
 
     # ------------------------------------------------------------- MT5 real
 
@@ -4305,8 +4022,6 @@ class ExecutorSimulado:
             pass
 
         return mt5_path
-
-
 
     @staticmethod
 
@@ -4623,8 +4338,6 @@ class ExecutorSimulado:
         finally:
 
             mt5.shutdown()
-
-
 
     @staticmethod
     def _modificar_sltp_ticket_mt5_sync(
@@ -4952,8 +4665,6 @@ class ExecutorSimulado:
 
             await asyncio.sleep(INTERVALO_MT5_S)
 
-
-
     # -------------------------------------------------------------------- canal
 
     async def escutar_comandos(self) -> None:
@@ -5087,8 +4798,6 @@ class ExecutorSimulado:
                 if req_id:
                     await self.redis.set(f"b3:cmd:resp:{req_id}", json.dumps(res_tel), ex=20)
 
-
-
     async def escutar(self) -> None:
 
         pubsub = self.redis.pubsub()
@@ -5119,10 +4828,6 @@ class ExecutorSimulado:
 
                 await self.processar(payload)
 
-
-
-
-
 async def resumo(redis: aioredis.Redis) -> None:
 
     """Imprime os contadores e as ultimas decisoes (para medir a taxa de acerto)."""
@@ -5143,8 +4848,6 @@ async def resumo(redis: aioredis.Redis) -> None:
 
     taxa = acertos / (acertos + erros) * 100.0 if (acertos + erros) else 0.0
 
-
-
     print(f"entradas={numeros.get('entradas', 0.0):.0f} abertas={len(abertas)}")
 
     print(f"acertos={acertos:.0f} erros={erros:.0f} expirados={expirados:.0f} encerradas={encerradas:.0f}")
@@ -5158,8 +4861,6 @@ async def resumo(redis: aioredis.Redis) -> None:
         f"pnl_medio={numeros.get('pnl_bps_medio', 0.0):.1f}bps"
 
     )
-
-
 
     ultimas = await redis.lrange(CHAVE_DECISOES, -10, -1)
 
@@ -5205,10 +4906,6 @@ async def resumo(redis: aioredis.Redis) -> None:
 
             )
 
-
-
-
-
 def _e_numero(valor: Any) -> bool:
 
     try:
@@ -5221,10 +4918,6 @@ def _e_numero(valor: Any) -> bool:
 
     return True
 
-
-
-
-
 async def main() -> None:
 
     parser = argparse.ArgumentParser(description="Executor simulado do B3 AI Trader")
@@ -5235,8 +4928,6 @@ async def main() -> None:
 
     argumentos = parser.parse_args()
 
-
-
     redis = aioredis.from_url(url_redis(), decode_responses=True)
 
     await redis.ping()
@@ -5245,8 +4936,6 @@ async def main() -> None:
     _u_seg = f"{_u.split('://', 1)[0]}://***@{_u.split('@', 1)[1]}" if "://" in _u and "@" in _u else _u
     logger.info("Redis conectado em %s", _u_seg)
 
-
-
     if argumentos.resumo:
 
         await resumo(redis)
@@ -5254,8 +4943,6 @@ async def main() -> None:
         await redis.aclose()
 
         return
-
-
 
     executor = ExecutorSimulado(redis)
 
@@ -5278,10 +4965,6 @@ async def main() -> None:
     finally:
 
         await redis.aclose()
-
-
-
-
 
 if __name__ == "__main__":
 

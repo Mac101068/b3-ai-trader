@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
+
 from dotenv import load_dotenv
 
 PROJETO = pathlib.Path(__file__).resolve().parent.parent

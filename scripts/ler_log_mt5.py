@@ -9,5 +9,5 @@ except UnicodeDecodeError:
     text = raw.decode("utf-8", "ignore")
 lines = text.splitlines()
 print("total", len(lines), "arquivo", os.path.getsize(p), flush=True)
-for l in lines[-80:]:
-    print(l, flush=True)
+for linha in lines[-80:]:
+    print(linha, flush=True)

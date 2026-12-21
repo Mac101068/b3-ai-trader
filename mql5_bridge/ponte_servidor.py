@@ -44,7 +44,7 @@ def main() -> None:
         print(f"[ponte] EA conectado de {addr}", flush=True)
 
         # thread de envio: le comandos digitados no stdin
-        def enviar() -> None:
+        def enviar(conn=conn) -> None:
             while True:
                 try:
                     linha = input()

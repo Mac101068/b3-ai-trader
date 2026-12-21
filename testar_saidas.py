@@ -277,7 +277,7 @@ def main() -> int:
                 # entao a regra pode funcionar em uma ponta e nao na outra.
                 por_lado = {
                     lado: _resumir(
-                        [r for t, r in zip(trades, resultados) if t["lado"] == lado]
+                        [r for t, r in zip(trades, resultados, strict=False) if t["lado"] == lado]
                     )
                     for lado in ("COMPRA", "VENDA")
                 }

@@ -5,18 +5,18 @@ import glob
 import json
 import logging
 import os
+import secrets
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from redis import asyncio as aioredis
-
 from models import ComandoControle, ConfiguracaoRenkoAtivo, ConfiguracaoRisco, ControleAtivo, SegurancaUSDAtivo
+from redis import asyncio as aioredis
 
 try:
     from otimizador_renko import otimizar_renko
@@ -552,14 +552,37 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="B3 AI Trader - Backend API", version="0.1.0", lifespan=lifespan)
 
-# CORS liberado: o dashboard pode rodar em qualquer origem durante o desenvolvimento.
+# Origens autorizadas: por padrao so o proprio painel (mesma origem nao precisa
+# de CORS). Para liberar outra origem, defina CORS_ORIGINS separado por virgula;
+# "*" volta ao comportamento antigo e NAO deve ser usado fora de desenvolvimento.
+_CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_CORS_ORIGINS,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Token opcional: quando API_TOKEN esta definido, toda chamada de ESCRITA em
+# /api (POST/PUT/PATCH/DELETE) precisa enviar "Authorization: Bearer <token>".
+# Sem a variavel, a API continua aberta como antes (uso local).
+API_TOKEN = os.getenv("API_TOKEN", "").strip()
+
+
+@app.middleware("http")
+async def _exigir_token(request: Request, call_next):
+    if (
+        API_TOKEN
+        and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+        and request.url.path.startswith("/api/")
+    ):
+        enviado = request.headers.get("authorization", "")
+        esperado = f"Bearer {API_TOKEN}"
+        # compare_digest evita vazar o token pelo tempo de resposta.
+        if not secrets.compare_digest(enviado, esperado):
+            return JSONResponse(status_code=401, content={"detail": "Token ausente ou invalido"})
+    return await call_next(request)
 
 
 @app.get("/api/status")

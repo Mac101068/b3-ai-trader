@@ -1,0 +1,22 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+# Estilo do codigo existente: sem exigir anotacoes e sem autofix de import.
+lint.select = ["E", "F", "W", "I", "B"]
+lint.ignore = ["E501"]  # linhas longas ja existem no codigo; ver line-length
+exclude = ["venv", ".venv", "dados", "logs", "__pycache__"]
+
+[tool.ruff.lint.per-file-ignores]
+# Testes usam nomes privados dos modulos de proposito.
+"tests/*" = ["B011"]
+# FastAPI depende de Body(...) como default de parametro (padrao oficial da lib).
+"backend_api/main.py" = ["B008"]
+# Scripts operacionais: import tardio de MT5 de proposito, raises curtos.
+"scripts/*" = ["B904", "E402"]
+# Notebooks do Kaggle: estilo de celula (ponto e virgula, `l`, zip).
+"kaggle/*" = ["E702", "E741", "B905"]

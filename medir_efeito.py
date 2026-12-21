@@ -72,7 +72,9 @@ def _extremos(periodo: str, saidas: list[dict], entradas: dict[tuple, dict]) -> 
     passaram_metade = [
         s for s in com_extremos if alvo_de(s) > 0 and float(s["mfe_bps"]) >= 0.5 * alvo_de(s)
     ]
-    media = lambda v: sum(v) / len(v) if v else 0.0
+    def media(v) -> float:
+        return sum(v) / len(v) if v else 0.0
+
     print(
         f"  {periodo} extremos: mfe medio {media(mfe):5.2f} bps | "
         f"mae medio {media(mae):5.2f} bps | "

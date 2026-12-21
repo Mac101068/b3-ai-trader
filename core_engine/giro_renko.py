@@ -33,9 +33,11 @@ from typing import Any, Dict, List, Optional, Tuple
 from dotenv import load_dotenv
 
 try:
-    from seguranca_usd import calcular_seguranca_usd, normalizar_parametros
+    from ativos_comum import CONTRATO_UNIDADES, POINTS_POR_ATIVO
+    from seguranca_usd import calcular_seguranca_usd
 except ImportError:  # executado como modulo (python -m core_engine...)
-    from core_engine.seguranca_usd import calcular_seguranca_usd, normalizar_parametros
+    from core_engine.ativos_comum import CONTRATO_UNIDADES, POINTS_POR_ATIVO
+    from core_engine.seguranca_usd import calcular_seguranca_usd
 
 
 def _resolver_env_file() -> Optional[str]:
@@ -50,45 +52,6 @@ def _resolver_env_file() -> Optional[str]:
 _ENV_FILE = _resolver_env_file()
 load_dotenv(_ENV_FILE, override=bool(_ENV_FILE)) if _ENV_FILE else load_dotenv()
 
-POINTS_POR_ATIVO = {
-    "USTEC": 0.01,
-    "US500": 0.01,
-    "HK50": 0.01,
-    "USDBRL": 0.0001,
-    "BTCUSD": 0.01,
-    "XAUUSD": 0.01,
-    "USDJPY": 0.001,
-    "AUDJPY": 0.001,
-    "CADJPY": 0.001,
-    "NZDJPY": 0.001,
-    "SGDJPY": 0.001,
-    "EURUSD": 0.00001,
-    "GBPUSD": 0.00001,
-    "AUDUSD": 0.00001,
-    "AUDCAD": 0.00001,
-    "USDCAD": 0.00001,
-    "USDCHF": 0.00001,
-}
-
-CONTRATO_UNIDADES = {
-    "USTEC": 1.0,
-    "US500": 1.0,
-    "HK50": 1.0,
-    "BTCUSD": 1.0,
-    "USDJPY": 100000.0,
-    "AUDJPY": 100000.0,
-    "CADJPY": 100000.0,
-    "NZDJPY": 100000.0,
-    "SGDJPY": 100000.0,
-    "EURUSD": 100000.0,
-    "GBPUSD": 100000.0,
-    "XAUUSD": 100.0,
-    "USDBRL": 1.0,
-    "AUDUSD": 100000.0,
-    "USDCHF": 100000.0,
-    "AUDCAD": 100000.0,
-    "USDCAD": 100000.0,
-}
 
 
 def _env_float(nome: str, padrao: float, minimo: float = 0.0) -> float:
@@ -1520,7 +1483,9 @@ class GiroRenko:
             c_mt5 = [x for x in mt5_lista if str(x.get("lado") or "").upper() == "COMPRA"]
             v_mt5 = [x for x in mt5_lista if str(x.get("lado") or "").upper() == "VENDA"]
 
-            def _pm_lote(lista: List[Dict[str, Any]]) -> Tuple[Optional[float], float]:
+            def _pm_lote(
+                lista: List[Dict[str, Any]], lote_padrao: float = lote_padrao
+            ) -> Tuple[Optional[float], float]:
                 sl = sum(_float(x.get("lote")) or lote_padrao for x in lista)
                 if sl <= 0:
                     return None, 0.0

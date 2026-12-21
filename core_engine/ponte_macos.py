@@ -403,7 +403,7 @@ class PonteMacOS:
                 soma_pv += tp * w
             if soma_v > 0:
                 vwap = soma_pv / soma_v
-                var_v = sum(w * ((tp - vwap) ** 2) for tp, w in zip(tps, vols)) / soma_v
+                var_v = sum(w * ((tp - vwap) ** 2) for tp, w in zip(tps, vols, strict=False)) / soma_v
                 dp = math.sqrt(max(0.0, var_v))
                 out["vwap"] = round(vwap, 5)
                 out["dist_vwap_bps"] = round((preco_atual - vwap) / vwap * 10000.0, 2) if vwap > 0 else 0.0

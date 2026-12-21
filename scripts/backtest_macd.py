@@ -14,7 +14,6 @@ import json
 import os
 import sys
 
-
 PASTA = os.path.join("dados", "caminhos_b3")
 
 

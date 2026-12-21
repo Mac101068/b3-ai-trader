@@ -1,4 +1,7 @@
-import redis, json
+import json
+
+import redis
+
 r = redis.Redis.from_url('redis://127.0.0.1:6379/0')
 d = json.loads(r.get('b3:executor:giro'))
 d['config']['alvo_pontos'] = 20.0

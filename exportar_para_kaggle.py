@@ -159,6 +159,7 @@ def main() -> int:
             import datetime as _dt
             import time as _time
             from zoneinfo import ZoneInfo
+
             import MetaTrader5 as mt5
 
             ok = mt5.initialize(path=mt5_path) if mt5_path else mt5.initialize()
