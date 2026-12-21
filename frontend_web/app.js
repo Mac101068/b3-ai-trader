@@ -712,6 +712,21 @@
             const prefAlt = localStorage.getItem("b3_macd_alt_preset_v1");
             if (prefAlt === "curta" || prefAlt === "longa") macdAltPreset = prefAlt;
         } catch (e) {}
+        // Linhas MACD e de sinal no painel Direcao (preferencia lembrada).
+        let macdLinhasAtivas = true;
+        try { macdLinhasAtivas = localStorage.getItem("b3_macd_linhas_v1") !== "0"; } catch (e) {}
+        function alternarLinhasMacd() {
+            macdLinhasAtivas = !macdLinhasAtivas;
+            try { localStorage.setItem("b3_macd_linhas_v1", macdLinhasAtivas ? "1" : "0"); } catch (e) {}
+            const btn = document.getElementById("macd-linhas-btn");
+            if (btn) {
+                btn.innerText = "LINHAS: " + (macdLinhasAtivas ? "ON" : "OFF");
+                btn.className = macdLinhasAtivas
+                    ? "px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#38bdf8]/15 text-[#38bdf8] cursor-pointer"
+                    : "px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer";
+            }
+            atualizarMacdNoGrafico();
+        }
         function definirPresetMacdAlt(preset) {
             if (!MACD_PRESETS_JANELA[preset]) return;
             macdAltPreset = preset;
@@ -833,6 +848,7 @@
             const visiveis = barras.filter((b) => b.i >= i0 && b.i <= i1 && xs[b.i] !== null && xs[b.i] !== undefined);
             if (!visiveis.length) { esperando(); return; }
             const maxAbs = Math.max(0.001, ...visiveis.map((b) => Math.abs(b.v)));
+            macdEscalaCompartilhada = maxAbs;
             const rectChart = yfChart.getBoundingClientRect();
             const rectCanvas = canvas.getBoundingClientRect();
             const offX = rectChart.left - rectCanvas.left;
@@ -842,6 +858,7 @@
             const alturaUtil = altura / 2 - 6;
             const escala = alturaUtil / maxAbs;
             const limitarH = (h) => Math.max(-alturaUtil, Math.min(alturaUtil, h));
+            desenharEixosMacd(ctx, largura, altura, yZero, escala, maxAbs);
             ctx.save();
             ctx.beginPath();
             ctx.rect(offX, 0, paneW, altura);
@@ -902,6 +919,29 @@
                     if (b.v >= 0) ctx.fillRect(x - barW / 2, yZero - h, barW, h);
                     else ctx.fillRect(x - barW / 2, yZero, barW, -h);
                 });
+            }
+            // Linhas MACD e de sinal por cima do histograma (leitura classica do indicador).
+            const serie = (v) => (isFinite(v) ? limitarH(Number(v) * escala) : null);
+            const linhaMacd = histAtivo.macdLinha || [];
+            const linhaSinal = histAtivo.macdSinal || [];
+            const temLinha = macdLinhasAtivas && linhaMacd.length && linhaSinal.length;
+            if (temLinha) {
+                const desenharLinha = (valores, cor, grossura) => {
+                    ctx.strokeStyle = cor;
+                    ctx.lineWidth = grossura;
+                    ctx.beginPath();
+                    let ativa = false;
+                    visiveis.forEach((b) => {
+                        const y = serie(valores[b.i]);
+                        if (y === null) { ativa = false; return; }
+                        const x = offX + xs[b.i];
+                        if (!ativa) { ctx.moveTo(x, yZero - y); ativa = true; }
+                        else ctx.lineTo(x, yZero - y);
+                    });
+                    ctx.stroke();
+                };
+                desenharLinha(linhaSinal, MACD_CORES.sinal, 1.0);
+                desenharLinha(linhaMacd, MACD_CORES.linha, 1.4);
             }
             ctx.restore();
             const ultimaBarraJanela = barras[barras.length - 1];
@@ -970,7 +1010,10 @@
             }
             const visiveis = barras.filter((b) => b.i >= i0 && b.i <= i1 && xs[b.i] !== null && xs[b.i] !== undefined);
             if (!visiveis.length) { esperando(); return; }
-            const maxAbs = Math.max(0.001, ...visiveis.map((b) => Math.max(Math.abs(b.v), Math.abs(b.linha || 0))));
+            // Mesma escala do painel Direcao quando ele tem mais magnitude:
+            // os dois paineis ficam comparaveis lado a lado.
+            const maxAbsProprio = Math.max(0.001, ...visiveis.map((b) => Math.max(Math.abs(b.v), Math.abs(b.linha || 0))));
+            const maxAbs = Math.max(maxAbsProprio, macdEscalaCompartilhada);
             const rectChart = yfChart.getBoundingClientRect();
             const rectCanvas = canvas.getBoundingClientRect();
             const offX = rectChart.left - rectCanvas.left;
@@ -980,6 +1023,7 @@
             const alturaUtil = altura / 2 - 5;
             const escala = alturaUtil / maxAbs;
             const limitarH = (h) => Math.max(-alturaUtil, Math.min(alturaUtil, h));
+            desenharEixosMacd(ctx, largura, altura, yZero, escala, maxAbs);
             ctx.save();
             ctx.beginPath();
             ctx.rect(offX, 0, paneW, altura);
@@ -1995,6 +2039,59 @@
                 el.innerText = (ultimo >= 0 ? "+" : "") + Number(ultimo).toFixed(4);
                 el.className = `text-sm font-mono font-bold ${ultimo >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
             }
+        }
+
+        // Escala compartilhada pelos dois paineis: a mesma altura representa o
+        // mesmo valor no Direcao e no Alternativo, facilitando a comparacao.
+        let macdEscalaCompartilhada = 0.001;
+        const MACD_CORES = {
+            fundo: "#121212",
+            grade: "#1f1f1f",
+            zero: "#4a4a4a",
+            texto: "#6b7280",
+            compra: "#00c805",
+            venda: "#ff3b30",
+            sinal: "#fbbf24",
+            linha: "#38bdf8",
+        };
+
+        function prepararMacdCanvas(canvas) {
+            const dpr = window.devicePixelRatio || 1;
+            const largura = canvas.clientWidth || 300;
+            const altura = canvas.clientHeight || 120;
+            if (canvas.width !== Math.round(largura * dpr) || canvas.height !== Math.round(altura * dpr)) {
+                canvas.width = Math.round(largura * dpr);
+                canvas.height = Math.round(altura * dpr);
+            }
+            const ctx = canvas.getContext("2d");
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, largura, altura);
+            return { ctx, largura, altura };
+        }
+
+        // Rotulos de valor na borda direita e linha zero com "0" identificado.
+        function desenharEixosMacd(ctx, largura, altura, yZero, escala, maxAbs) {
+            ctx.fillStyle = MACD_CORES.grade;
+            [0.25, 0.75].forEach((fracao) => {
+                const y = yZero - (altura / 2 - 6) * fracao;
+                ctx.fillRect(0, Math.round(y) + 0.5, largura, 1);
+                ctx.fillRect(0, Math.round(2 * yZero - y) + 0.5, largura, 1);
+            });
+            ctx.fillStyle = MACD_CORES.zero;
+            ctx.fillRect(0, Math.round(yZero) + 0.5, largura, 1);
+            ctx.fillStyle = MACD_CORES.texto;
+            ctx.font = "9px monospace";
+            ctx.textAlign = "right";
+            ctx.textBaseline = "middle";
+            const valor = (fracao) => {
+                const v = maxAbs * fracao;
+                return (v >= 100 ? v.toFixed(0) : v.toFixed(2));
+            };
+            ctx.fillText("0", largura - 4, yZero - 7);
+            ctx.fillText("+" + valor(1), largura - 4, 10);
+            ctx.fillText("-" + valor(1), largura - 4, altura - 10);
+            ctx.textAlign = "left";
+            ctx.textBaseline = "alphabetic";
         }
 
         function atualizarBotaoMacdGrafico() {

@@ -289,22 +289,33 @@
             <!-- Painel dedicado do MACD (janela separada, nao mistura com o grafico de preco) -->
             <section id="macd-painel" class="hidden px-3 pb-2 shrink-0">
                 <div class="yf-card macd-card p-2 flex flex-col gap-1">
-                    <div class="flex items-center justify-between gap-2 shrink-0">
+                    <div class="flex items-center justify-between gap-2 shrink-0 flex-wrap">
                         <div class="flex items-center gap-2 min-w-0">
                             <h2 class="text-[11px] font-bold uppercase tracking-wider text-white truncate">Direcao <span id="macd-janela-badge" class="ml-1 px-1 py-0.5 rounded text-[9px] font-mono font-bold bg-[#2a2a2a] text-[#9aa0a6]">JANELA --</span></h2>
                             <span class="text-[#3a3a3a]">|</span>
                             <h2 class="text-[11px] font-bold uppercase tracking-wider text-white truncate">Alternativo <span id="macd-alt-badge" class="ml-1 px-1 py-0.5 rounded text-[9px] font-mono font-bold bg-[#2a2a2a] text-[#9aa0a6]">JANELA --</span></h2>
                         </div>
-                        <div class="flex items-center gap-1 shrink-0">
+                        <div class="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                            <span class="flex items-center gap-1 text-[10px] font-mono" title="Histograma MACD (bps): ultimo valor do painel Direcao">
+                                <span class="text-[#6b7280]">HIST</span>
+                                <span id="macd-valor2" class="font-bold text-slate-300">0.0000</span>
+                            </span>
+                            <span class="flex items-center gap-1 text-[10px] font-mono" title="Histograma do painel Alternativo (preset selecionado)">
+                                <span class="text-[#6b7280]">ALT</span>
+                                <span id="macd-alt-valor" class="font-bold text-slate-300">0.0000</span>
+                            </span>
+                            <span class="w-px h-3 bg-[#2a2a2a]"></span>
+                            <button id="macd-linhas-btn" type="button" onclick="alternarLinhasMacd()" title="Mostrar/ocultar as linhas MACD e de sinal no painel Direcao" class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer">LINHAS: ON</button>
                             <button id="macd-alt-btn-curta" type="button" onclick="definirPresetMacdAlt('curta')" title="Venda confirma com 1 barra negativa (janela curta)" class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] cursor-pointer">CURTA 1</button>
                             <button id="macd-alt-btn-longa" type="button" onclick="definirPresetMacdAlt('longa')" title="Venda confirma com 5 barras negativas (janela longa)" class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] cursor-pointer">LONGA 5</button>
-                            <span id="macd-valor2" class="text-xs font-mono font-bold text-slate-300">0.0000</span>
-                            <span id="macd-alt-valor" class="text-xs font-mono font-bold text-slate-300">0.0000</span>
                         </div>
                     </div>
                     <div class="ind-resize-handle" data-ind-resize="principal" title="Arraste para ajustar a altura do indicador"></div>
                     <canvas id="macd-grafico-canvas" class="w-full shrink-0 rounded bg-[#121212]/60 border border-[#2a2a2a] block"></canvas>
-                    <div class="h-px bg-[#2a2a2a] shrink-0"></div>
+                    <div class="flex items-center gap-2 shrink-0 mt-1 mb-0.5">
+                        <span class="text-[9px] font-mono uppercase tracking-wider text-[#6b7280]">Alternativo · espelhado</span>
+                        <span class="flex-1 h-px bg-[#2a2a2a]"></span>
+                    </div>
                     <div class="ind-resize-handle" data-ind-resize="alternativo" title="Arraste para ajustar a altura do indicador"></div>
                     <canvas id="macd-alt-canvas" class="w-full shrink-0 rounded bg-[#121212]/60 border border-[#2a2a2a] block"></canvas>
                 </div>
