@@ -54,6 +54,7 @@
         etiquetasOrdens: [],
         caixasEtiquetas: [],
         arrasteOrdem: null,       // { ordem, yIni, yAtual, precoAtual, alvoTipo }
+        arrasteEstudo: null,      // { id, modo, pontoIdx, ... } ajuste de vline/estudos com o mouse
         confirmarFecharKey: null, // chave da etiqueta armada para fechar no 2o clique
         confirmarFecharTimer: null,
         handlersOrdem: { onAlterarOrdem: null, onFecharOrdem: null },
@@ -74,10 +75,17 @@
         }
     }
 
+    function dispararAtualizacao() {
+        try {
+            window.dispatchEvent(new CustomEvent("b3-estudos-atualizados"));
+        } catch (e) {}
+    }
+
     function salvarStorage() {
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(state.estudosPorChave));
         } catch (e) {}
+        dispararAtualizacao();
     }
 
     function chaveAtual() {
@@ -905,6 +913,177 @@
         return null;
     }
 
+    // ---------- Ajuste interativo de estudos (arrastar vline, hline, pontos e linhas) ----------
+    function ehTipoRenko() {
+        const ctx = state.getContext() || {};
+        return ctx.tipo === "renko";
+    }
+
+    function capturarXChart(mx) {
+        const ts = state.chart && state.chart.timeScale();
+        if (!ts) return { logical: null, time: null };
+        let logical = null, time = null;
+        try {
+            const l = ts.coordinateToLogical(mx);
+            if (typeof l === "number" && isFinite(l)) logical = l;
+        } catch (e) {}
+        if (!ehTipoRenko()) {
+            try {
+                const t = ts.coordinateToTime(mx);
+                if (typeof t === "number" && isFinite(t)) time = t;
+            } catch (e) {}
+        }
+        return { logical, time };
+    }
+
+    function capturarYChart(my) {
+        const s = state.getSeries();
+        if (!s) return null;
+        try {
+            const p = s.coordinateToPrice(my);
+            return (p !== null && isFinite(p)) ? Number(p) : null;
+        } catch (e) { return null; }
+    }
+
+    function alvoArrasteEstudo(mx, my) {
+        if (state.oculto || !state.chart || !state.getSeries()) return null;
+        const area = areaPlotagem();
+        if (mx < 0 || mx > area.plotW || my < 0 || my > area.plotH) return null;
+        const lista = listaEstudos();
+        const series = state.getSeries();
+        const limiar = 11;
+        for (let i = lista.length - 1; i >= 0; i--) {
+            const e = lista[i];
+            const pts = Array.isArray(e.pontos) ? e.pontos : [];
+            if (!pts.length) continue;
+            if (e.tipo === "vline") {
+                const p = pontoParaTela(pts[0]);
+                if (p && Math.abs(mx - p.x) <= 9) return { estudo: e, modo: "x", pontoIdx: 0 };
+                continue;
+            }
+            if (e.tipo === "hline") {
+                const y = series.priceToCoordinate(pts[0].price);
+                if (y !== null && isFinite(y) && Math.abs(my - y) <= 9) return { estudo: e, modo: "y", pontoIdx: 0 };
+                continue;
+            }
+            for (let j = 0; j < pts.length; j++) {
+                const p = pontoParaTela(pts[j]);
+                if (p && Math.hypot(mx - p.x, my - p.y) <= limiar + 1) {
+                    return { estudo: e, modo: "xy", pontoIdx: j };
+                }
+            }
+            if ((e.tipo === "trend" || e.tipo === "ray" || e.tipo === "channel") && pts.length >= 2) {
+                const a = pontoParaTela(pts[0]), b = pontoParaTela(pts[1]);
+                if (a && b && distPontoSegmento(mx, my, a.x, a.y, b.x, b.y) <= limiar) {
+                    return { estudo: e, modo: "mover", pontoIdx: -1 };
+                }
+                if (e.tipo === "channel" && pts.length >= 3) {
+                    const c = pontoParaTela(pts[2]);
+                    if (c && Math.hypot(mx - c.x, my - c.y) <= limiar + 4) return { estudo: e, modo: "xy", pontoIdx: 2 };
+                }
+            }
+            if ((e.tipo === "rect" || e.tipo === "fib") && pts.length >= 2) {
+                const a = pontoParaTela(pts[0]), b = pontoParaTela(pts[1]);
+                if (a && b) {
+                    const x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x);
+                    const y1 = Math.min(a.y, b.y), y2 = Math.max(a.y, b.y);
+                    if (mx >= x1 && mx <= x2 && my >= y1 && my <= y2) return { estudo: e, modo: "mover", pontoIdx: -1 };
+                }
+            }
+        }
+        return null;
+    }
+
+    function cursorParaAlvoEstudo(alvo) {
+        if (!alvo) return "";
+        if (alvo.modo === "x") return "ew-resize";
+        if (alvo.modo === "y") return "ns-resize";
+        if (alvo.modo === "mover") return "move";
+        return "grab";
+    }
+
+    function iniciarArrasteEstudo(alvo, mx, my, ev) {
+        const e = alvo.estudo;
+        const area = areaPlotagem();
+        const xc = Math.max(0, Math.min(area.plotW, mx));
+        const yc = Math.max(0, Math.min(area.plotH, my));
+        const px = capturarXChart(xc);
+        const pr = capturarYChart(yc);
+        state.selecionadoId = e.id;
+        state.arrasteEstudo = {
+            id: e.id,
+            modo: alvo.modo,
+            pontoIdx: alvo.pontoIdx,
+            mxIni: mx,
+            myIni: my,
+            logicalIni: px.logical,
+            timeIni: px.time,
+            priceIni: pr,
+            pontosOriginais: JSON.parse(JSON.stringify(e.pontos || [])),
+        };
+        if (ev) { ev.stopPropagation(); ev.preventDefault(); }
+        if (state.chart) {
+            state.chart.applyOptions({
+                handleScroll: { mouseWheel: true, pressedMouseMove: false, horzTouchDrag: false, vertTouchDrag: false },
+            });
+        }
+        if (state.container) state.container.style.cursor = cursorParaAlvoEstudo(alvo);
+        atualizarToolbarUI();
+        agendarRedesenho();
+    }
+
+    function cancelarArrasteEstudo() {
+        const arr = state.arrasteEstudo;
+        if (!arr) return false;
+        const est = listaEstudos().find((e) => e.id === arr.id);
+        if (est) est.pontos = JSON.parse(JSON.stringify(arr.pontosOriginais || []));
+        state.arrasteEstudo = null;
+        aplicarModoInteracaoChart();
+        agendarRedesenho();
+        return true;
+    }
+
+    function atualizarArrasteEstudo(mx, my) {
+        const arr = state.arrasteEstudo;
+        if (!arr) return;
+        const est = listaEstudos().find((e) => e.id === arr.id);
+        if (!est) return;
+        const area = areaPlotagem();
+        const xc = Math.max(0, Math.min(area.plotW, mx));
+        const yc = Math.max(0, Math.min(area.plotH, my));
+        const px = capturarXChart(xc);
+        const pr = capturarYChart(yc);
+        const orig = arr.pontosOriginais || [];
+        if (!orig.length) return;
+        if (arr.modo === "mover") {
+            const dl = (px.logical !== null && arr.logicalIni !== null) ? (px.logical - arr.logicalIni) : null;
+            const dt = (px.time !== null && arr.timeIni !== null) ? (px.time - arr.timeIni) : null;
+            const dp = (pr !== null && arr.priceIni !== null) ? (pr - arr.priceIni) : null;
+            est.pontos = orig.map((pt) => {
+                const novo = { ...pt };
+                if (novo.time !== null && novo.time !== undefined && dt !== null) novo.time += dt;
+                if (novo.logical !== null && novo.logical !== undefined && dl !== null) novo.logical += dl;
+                if (novo.price !== null && novo.price !== undefined && dp !== null) novo.price = Number(novo.price) + dp;
+                return novo;
+            });
+        } else {
+            const idx = Math.max(0, Math.min(orig.length - 1, arr.pontoIdx));
+            const novo = { ...orig[idx] };
+            if (arr.modo === "x" || arr.modo === "xy") {
+                if (px.logical !== null) novo.logical = px.logical;
+                if (!ehTipoRenko()) {
+                    if (px.time !== null) novo.time = px.time;
+                    else if (px.logical !== null) novo.time = null;
+                }
+            }
+            if ((arr.modo === "y" || arr.modo === "xy") && pr !== null) novo.price = pr;
+            const copia = orig.map((p) => ({ ...p }));
+            copia[idx] = novo;
+            est.pontos = copia;
+        }
+        agendarRedesenho();
+    }
+
     // ---------- Interação com o gráfico ----------
     function pontosNecessarios(tipo) {
         if (tipo === "hline" || tipo === "vline") return 1;
@@ -1057,6 +1236,7 @@
         state.oculto = !state.oculto;
         atualizarToolbarUI();
         agendarRedesenho();
+        dispararAtualizacao();
     }
 
     function desfazer() {
@@ -1136,6 +1316,10 @@
                 return;
             }
             if (ev.key === "Escape") {
+                if (state.arrasteEstudo) {
+                    cancelarArrasteEstudo();
+                    return;
+                }
                 if (state.arrasteOrdem) {
                     state.arrasteOrdem = null;
                     aplicarModoInteracaoChart();
@@ -1245,6 +1429,8 @@
                     state.confirmarFecharKey = null;
                     agendarRedesenho();
                 }
+                const alvoEstudo = alvoArrasteEstudo(mx, my);
+                if (alvoEstudo) iniciarArrasteEstudo(alvoEstudo, mx, my, ev);
                 return;
             }
             ev.stopPropagation();
@@ -1293,16 +1479,34 @@
         }, { capture: true });
 
         container.addEventListener("pointermove", (ev) => {
-            if (state.arrasteOrdem || state.ferramenta !== "cursor") return;
+            if (state.arrasteOrdem || state.arrasteEstudo || state.ferramenta !== "cursor") return;
             const { mx, my } = coordsLocais(ev);
             const hit = hitTestOrdem(mx, my);
-            if (!hit) {
-                if (container.style.cursor === "ns-resize" || container.style.cursor === "pointer") {
-                    container.style.cursor = "";
-                }
-            } else {
+            if (hit) {
                 container.style.cursor = hit.tipoHit === "CLOSE" ? "pointer" : "ns-resize";
+                return;
             }
+            const alvo = alvoArrasteEstudo(mx, my);
+            container.style.cursor = alvo ? cursorParaAlvoEstudo(alvo) : "";
+        });
+
+        window.addEventListener("pointermove", (ev) => {
+            if (!state.arrasteEstudo) return;
+            const { mx, my } = coordsLocais(ev);
+            atualizarArrasteEstudo(mx, my);
+        });
+
+        window.addEventListener("pointerup", () => {
+            if (!state.arrasteEstudo) return;
+            const arr = state.arrasteEstudo;
+            state.arrasteEstudo = null;
+            aplicarModoInteracaoChart();
+            const est = listaEstudos().find((e) => e.id === arr.id);
+            if (!est) { agendarRedesenho(); return; }
+            state.selecionadoId = est.id;
+            salvarStorage();
+            atualizarToolbarUI();
+            agendarRedesenho();
         });
 
         window.addEventListener("pointermove", (ev) => {
@@ -1336,6 +1540,142 @@
                 });
             }
         });
+    }
+
+    // ---------- Sobreposição dos estudos na janela dedicada do MACD ----------
+    function desenharSobreposicaoMacd(ctx2d, opts) {
+        const area = areaPlotagem();
+        const canvas = opts && opts.canvas;
+        const yfChart = opts && opts.yfChart;
+        const altura = Number(opts && opts.altura) || 0;
+        if (!ctx2d || !canvas || !yfChart || altura <= 0 || state.oculto) return;
+        if (!state.chart || !state.getSeries() || area.plotW <= 0 || area.plotH <= 0) return;
+        const lista = listaEstudos();
+        if (!lista.length) return;
+        const rectChart = yfChart.getBoundingClientRect();
+        const rectCanvas = canvas.getBoundingClientRect();
+        const offX = rectChart.left - rectCanvas.left;
+        const paneW = Number(opts && opts.paneW) > 0 ? Number(opts.paneW) : rectChart.width;
+        if (!isFinite(offX) || paneW <= 0) return;
+        const escalaY = altura / area.plotH;
+        const mx = (x) => offX + x;
+        const my = (y) => y * escalaY;
+        const series = state.getSeries();
+        ctx2d.save();
+        ctx2d.beginPath();
+        ctx2d.rect(offX, 0, paneW, altura);
+        ctx2d.clip();
+        lista.forEach((e) => {
+            if (!e || !Array.isArray(e.pontos) || !e.pontos.length) return;
+            const pts = e.pontos;
+            const cor = e.cor || "#38bdf8";
+            const sel = e.id && e.id === state.selecionadoId;
+            ctx2d.strokeStyle = cor;
+            ctx2d.fillStyle = cor + "22";
+            ctx2d.lineWidth = sel ? 2 : 1.3;
+            ctx2d.setLineDash([]);
+            if (e.tipo === "vline") {
+                const p = pontoParaTela(pts[0]);
+                if (!p) return;
+                ctx2d.save();
+                ctx2d.setLineDash([4, 4]);
+                ctx2d.lineWidth = sel ? 2 : 1.4;
+                ctx2d.beginPath();
+                ctx2d.moveTo(mx(p.x), 0);
+                ctx2d.lineTo(mx(p.x), altura);
+                ctx2d.stroke();
+                ctx2d.restore();
+                return;
+            }
+            if (e.tipo === "hline") {
+                const y = series.priceToCoordinate(pts[0].price);
+                if (y === null || !isFinite(y)) return;
+                ctx2d.save();
+                ctx2d.setLineDash([4, 4]);
+                ctx2d.beginPath();
+                ctx2d.moveTo(offX, my(y));
+                ctx2d.lineTo(offX + paneW, my(y));
+                ctx2d.stroke();
+                ctx2d.restore();
+                return;
+            }
+            if ((e.tipo === "trend" || e.tipo === "ray" || e.tipo === "ruler") && pts.length >= 2) {
+                const a = pontoParaTela(pts[0]), b = pontoParaTela(pts[1]);
+                if (!a || !b) return;
+                let ex = b.x, ey = b.y;
+                if (e.tipo === "ray") {
+                    const dx = b.x - a.x, dy = b.y - a.y;
+                    if (Math.hypot(dx, dy) > 1e-3) {
+                        const mult = Math.max(area.plotW, area.plotH) * 3 / Math.hypot(dx, dy);
+                        ex = a.x + dx * mult;
+                        ey = a.y + dy * mult;
+                    }
+                }
+                ctx2d.beginPath();
+                ctx2d.moveTo(mx(a.x), my(a.y));
+                ctx2d.lineTo(mx(ex), my(ey));
+                ctx2d.stroke();
+                return;
+            }
+            if (e.tipo === "rect" && pts.length >= 2) {
+                const a = pontoParaTela(pts[0]), b = pontoParaTela(pts[1]);
+                if (!a || !b) return;
+                const x1 = mx(Math.min(a.x, b.x)), x2 = mx(Math.max(a.x, b.x));
+                const y1 = my(Math.min(a.y, b.y)), y2 = my(Math.max(a.y, b.y));
+                ctx2d.fillRect(x1, y1, x2 - x1, y2 - y1);
+                ctx2d.strokeRect(x1, y1, x2 - x1, y2 - y1);
+                return;
+            }
+            if (e.tipo === "channel" && pts.length >= 2) {
+                const a = pontoParaTela(pts[0]), b = pontoParaTela(pts[1]);
+                if (!a || !b) return;
+                ctx2d.beginPath();
+                ctx2d.moveTo(mx(a.x), my(a.y));
+                ctx2d.lineTo(mx(b.x), my(b.y));
+                ctx2d.stroke();
+                if (pts.length >= 3) {
+                    const c = pontoParaTela(pts[2]);
+                    if (c) {
+                        const dx = b.x - a.x, dy = b.y - a.y;
+                        const t = dx !== 0 ? ((c.x - a.x) / dx) : 0;
+                        const offsetY = c.y - (a.y + dy * t);
+                        ctx2d.beginPath();
+                        ctx2d.moveTo(mx(a.x), my(a.y + offsetY));
+                        ctx2d.lineTo(mx(b.x), my(b.y + offsetY));
+                        ctx2d.stroke();
+                        ctx2d.save();
+                        ctx2d.setLineDash([4, 4]);
+                        ctx2d.globalAlpha = 0.7;
+                        ctx2d.beginPath();
+                        ctx2d.moveTo(mx(a.x), my(a.y + offsetY / 2));
+                        ctx2d.lineTo(mx(b.x), my(b.y + offsetY / 2));
+                        ctx2d.stroke();
+                        ctx2d.restore();
+                    }
+                }
+                return;
+            }
+            if (e.tipo === "fib" && pts.length >= 2) {
+                const a = pontoParaTela(pts[0]), b = pontoParaTela(pts[1]);
+                if (!a || !b) return;
+                const x1 = mx(Math.min(a.x, b.x)), x2 = mx(Math.max(a.x, b.x, Math.min(a.x, b.x) + 90));
+                const pIni = Number(pts[0].price), pFim = Number(pts[1].price);
+                const diff = pFim - pIni;
+                NIVEIS_FIB.forEach((nv) => {
+                    const yv = series.priceToCoordinate(pFim - diff * nv.k);
+                    if (yv === null || !isFinite(yv)) return;
+                    ctx2d.save();
+                    ctx2d.strokeStyle = nv.cor;
+                    ctx2d.lineWidth = (nv.k === 0.5 || nv.k === 0.618) ? 1.5 : 1;
+                    ctx2d.beginPath();
+                    ctx2d.moveTo(x1, my(yv));
+                    ctx2d.lineTo(x2, my(yv));
+                    ctx2d.stroke();
+                    ctx2d.restore();
+                });
+            }
+        });
+        ctx2d.restore();
     }
 
     // ---------- API Pública ----------
@@ -1398,6 +1738,7 @@
         ultimaChaveVista = ch;
         atualizarToolbarUI();
         agendarRedesenho();
+        dispararAtualizacao();
     }
 
     function definirEtiquetasOrdens(lista) {
@@ -1418,6 +1759,7 @@
         definirEtiquetasOrdens,
         configurarAcoesOrdens,
         selecionarFerramenta,
+        desenharSobreposicaoMacd,
         ciclarCor,
         alternarIma,
         alternarVisibilidade,

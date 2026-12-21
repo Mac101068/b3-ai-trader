@@ -16,7 +16,12 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from redis import asyncio as aioredis
 
-from models import ComandoControle, ConfiguracaoRenkoAtivo, ConfiguracaoRisco, ControleAtivo
+from models import ComandoControle, ConfiguracaoRenkoAtivo, ConfiguracaoRisco, ControleAtivo, SegurancaUSDAtivo
+
+try:
+    from otimizador_renko import otimizar_renko
+except ImportError:
+    from backend_api.otimizador_renko import otimizar_renko
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("backend_api")
@@ -37,10 +42,30 @@ CHAVE_EXECUTOR_DECISOES_ATIVO = "b3:executor:decisoes:ativo:"
 CHAVE_CONTROLE_ATIVOS = "b3:controle:ativos"
 # Hash ativo -> tamanho do bloco Renko em unidade de preco.
 CHAVE_CONFIG_RENKO = "b3:config:renko"
+# Hash ativo -> JSON de trailing stop/break-even em USD (MACD e Giro Hedge).
+CHAVE_CONFIG_SEGURANCA = "b3:config:seguranca"
+SEGURANCA_USD_PADRAO = {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 5.0}
+
+
+def _normalizar_seguranca_usd(item: Any) -> Dict[str, float]:
+    base = dict(SEGURANCA_USD_PADRAO)
+    if isinstance(item, dict):
+        for chave, padrao in SEGURANCA_USD_PADRAO.items():
+            try:
+                valor = float(item.get(chave, padrao))
+            except (TypeError, ValueError):
+                valor = padrao
+            if valor != valor or valor < 0:
+                valor = padrao
+            base[chave] = valor
+    if base["trailing_distancia_usd"] <= 0:
+        base["trailing_distancia_usd"] = SEGURANCA_USD_PADRAO["trailing_distancia_usd"]
+    return base
 # Posicoes reais do MT5 publicadas pelo executor (host).
 CHAVE_MT5_POSICOES = "b3:mt5:posicoes"
 # Estado do scalper Renko (posicao de giro) publicado pelo executor.
 CHAVE_EXECUTOR_GIRO = "b3:executor:giro"
+CHAVE_CACHE_OTIMIZACAO = "b3:otimizacao:renko:v1"
 CANAL_COMANDOS = os.getenv("REDIS_CANAL_COMANDOS", "b3:canal:comandos")
 CANAL_TELEMETRIA = os.getenv("REDIS_CANAL_TELEMETRIA", "b3:canal:telemetria")
 
@@ -613,6 +638,8 @@ async def salvar_bloco_renko(corpo: ConfiguracaoRenkoAtivo) -> dict:
 
 
 _CACHE_CAMINHOS_ATIVOS: Dict[str, Any] = {"ts": 0.0, "dados": {}}
+_CACHE_CAMINHOS_LOCK = asyncio.Lock()
+_CACHE_OTIMIZACAO_LOCK = asyncio.Lock()
 
 
 def _raiz_projeto() -> str:
@@ -647,7 +674,7 @@ def _ler_env_perfil() -> Dict[str, str]:
 def _resumir_caminhos_disco() -> Dict[str, Dict[str, Any]]:
     """Agrega estatisticas dos caminhos gravados por ativo (cache curto de 8s)."""
     agora = time.monotonic()
-    if agora - float(_CACHE_CAMINHOS_ATIVOS.get("ts") or 0.0) < 8.0 and _CACHE_CAMINHOS_ATIVOS.get("dados"):
+    if agora - float(_CACHE_CAMINHOS_ATIVOS.get("ts") or 0.0) < 30.0 and _CACHE_CAMINHOS_ATIVOS.get("dados"):
         return _CACHE_CAMINHOS_ATIVOS["dados"]
 
     sub = "caminhos_b3" if _eh_perfil_b3() else "caminhos"
@@ -734,7 +761,7 @@ def _resumir_caminhos_disco() -> Dict[str, Dict[str, Any]]:
             "mae_medio_bps": round(sum(st["maes"]) / len(st["maes"]), 1) if st["maes"] else None,
             "atr_medio_bps": round(sum(st["atrs"]) / len(st["atrs"]), 2) if st["atrs"] else None,
         }
-    _CACHE_CAMINHOS_ATIVOS["ts"] = agora
+    _CACHE_CAMINHOS_ATIVOS["ts"] = time.monotonic()
     _CACHE_CAMINHOS_ATIVOS["dados"] = saida
     return saida
 
@@ -855,7 +882,8 @@ async def obter_configuracao_ativos() -> dict:
         flut_mt5_por_ativo[sym] = flut_mt5_por_ativo.get(sym, 0.0) + float(p.get("lucro_usd") or 0.0) + float(p.get("swap_usd") or 0.0)
         abertas_mt5_por_ativo[sym] = abertas_mt5_por_ativo.get(sym, 0) + 1
 
-    caminhos_stats = await asyncio.to_thread(_resumir_caminhos_disco)
+    async with _CACHE_CAMINHOS_LOCK:
+        caminhos_stats = await asyncio.to_thread(_resumir_caminhos_disco)
     hist_pnl = await asyncio.to_thread(_resumir_historico_pnl)
 
     ordem_base = list(autorizados)
@@ -1045,6 +1073,129 @@ async def obter_configuracao_ativos() -> dict:
     }
 
 
+@app.get("/api/otimizacao/renko")
+async def obter_otimizacao_renko(refresh: bool = False) -> dict:
+    """Otimiza o brick Renko por ativo usando os ticks ja coletados e MACD 12/26/9."""
+    redis = get_redis()
+    try:
+        pipe = redis.pipeline()
+        pipe.get(CHAVE_CONFIG_RISCO)
+        pipe.hgetall(CHAVE_CONFIG_RENKO)
+        pipe.hgetall(CHAVE_CONFIG_SEGURANCA)
+        pipe.hgetall(CHAVE_ESTADO_TELEMETRIA)
+        cfg_raw, renko_raw, seg_raw, tele_raw = await pipe.execute()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Falha ao ler dados para otimizacao: {exc}") from exc
+
+    cfg = _decodificar(cfg_raw) or {}
+    cfg = cfg if isinstance(cfg, dict) else {}
+    seg_map: Dict[str, Dict[str, Any]] = {}
+    for k, v in (seg_raw or {}).items():
+        dec = _decodificar(v)
+        if isinstance(dec, dict):
+            seg_map[str(k).strip().upper()] = dec
+    bricks: Dict[str, float] = {}
+    for k, v in (renko_raw or {}).items():
+        try:
+            fv = float(v)
+            if fv > 0:
+                bricks[str(k).strip().upper()] = fv
+        except (TypeError, ValueError):
+            pass
+    tele_map: Dict[str, Dict[str, Any]] = {}
+    for k, v in (tele_raw or {}).items():
+        dec = _decodificar(v)
+        if isinstance(dec, dict):
+            tele_map[str(k).strip().upper()] = dec
+    points = {}
+    precos = {}
+    for sym, t in tele_map.items():
+        try:
+            points[sym] = float(t.get("point") or 0.0)
+        except (TypeError, ValueError):
+            points[sym] = 0.0
+        try:
+            precos[sym] = float(t.get("last") or 0.0)
+        except (TypeError, ValueError):
+            precos[sym] = 0.0
+
+    autorizados = {
+        str(a).strip().upper()
+        for a in (cfg.get("ativos") or ([cfg.get("ativo")] if cfg.get("ativo") else []))
+        if str(a).strip()
+    }
+    ativos = (autorizados | set(bricks.keys()) | set(tele_map.keys())) - {"USDBRL", "HK50"}
+    ativos_ord = sorted(ativos)
+    pasta_rel = "dados/caminhos_b3" if _eh_perfil_b3() else "dados/caminhos"
+    pasta_abs = os.path.join(_raiz_projeto(), pasta_rel)
+
+    cache: Optional[Dict[str, Any]] = None
+    if not refresh:
+        bruto = await redis.get(CHAVE_CACHE_OTIMIZACAO)
+        if bruto:
+            try:
+                cache = json.loads(bruto)
+            except json.JSONDecodeError:
+                cache = None
+    usado_cache = cache is not None
+    if cache is None or not isinstance(cache, dict) or not isinstance(cache.get("ativos"), dict):
+        async with _CACHE_OTIMIZACAO_LOCK:
+            if not refresh:
+                bruto = await redis.get(CHAVE_CACHE_OTIMIZACAO)
+                if bruto:
+                    try:
+                        cache = json.loads(bruto)
+                        usado_cache = True
+                    except json.JSONDecodeError:
+                        cache = None
+            if cache is None or not isinstance(cache, dict) or not isinstance(cache.get("ativos"), dict):
+                try:
+                    cache = await asyncio.to_thread(
+                        otimizar_renko, pasta_abs, ativos_ord, bricks, points, precos, pasta_rel
+                    )
+                except Exception as exc:
+                    logger.exception("falha na otimizacao renko")
+                    raise HTTPException(status_code=500, detail=f"Falha ao otimizar Renko: {exc}") from exc
+                await redis.set(CHAVE_CACHE_OTIMIZACAO, json.dumps(cache), ex=6 * 3600)
+                usado_cache = False
+
+    cache_ativos = cache.get("ativos") if isinstance(cache.get("ativos"), dict) else {}
+    itens: List[Dict[str, Any]] = []
+    for sym in ativos_ord:
+        item = dict(cache_ativos.get(sym) or {})
+        item["ativo"] = sym
+        brick_atual = bricks.get(sym, float(item.get("brick_atual") or 0.0))
+        item["brick_atual"] = brick_atual
+        item["point"] = points.get(sym) or item.get("point") or 0.0
+        item["preco_atual"] = precos.get(sym) or item.get("preco_ref") or 0.0
+        item["seguranca"] = _normalizar_seguranca_usd(seg_map.get(sym))
+        candidatos = item.get("candidatos") if isinstance(item.get("candidatos"), list) else []
+        atual = None
+        if brick_atual > 0:
+            atual = next((c for c in candidatos if abs(float(c.get("brick") or 0.0) - brick_atual) <= 1e-9), None)
+            if atual is None:
+                atual = next((c for c in candidatos if abs(float(c.get("brick") or 0.0) - brick_atual) <= max(1e-9, float(item["point"]) * 0.51)), None)
+        item["atual"] = atual
+        melhor = item.get("melhor") if isinstance(item.get("melhor"), dict) else None
+        if melhor and atual:
+            item["ganho_bps"] = round(float(melhor.get("pnl_bps") or 0.0) - float(atual.get("pnl_bps") or 0.0), 2)
+        else:
+            item["ganho_bps"] = None
+        itens.append(item)
+
+    return {
+        "fonte": cache.get("fonte") or pasta_rel,
+        "metodo": cache.get("metodo") or "Renko + MACD 12/26/9 (ticks coletados)",
+        "gerado_em": cache.get("gerado_em"),
+        "servido_em": datetime.now(timezone.utc).isoformat(),
+        "cache": usado_cache,
+        "seguranca_padrao": dict(SEGURANCA_USD_PADRAO),
+        "total_ativos": len(itens),
+        "com_dados": sum(1 for it in itens if not it.get("sem_dados")),
+        "ativos": itens,
+    }
+
+
 @app.post("/api/configuracao/ativo")
 async def salvar_configuracao_ativo(corpo: Dict[str, Any] = Body(...)) -> dict:
     """Atualiza parametros operacionais individuais de 1 ativo (risco e/ou brick do robo)."""
@@ -1098,6 +1249,31 @@ async def salvar_configuracao_ativo(corpo: Dict[str, Any] = Body(...)) -> dict:
         await redis.set(CHAVE_CONFIG_RISCO, json.dumps(payload))
         await redis.publish(CANAL_COMANDOS, cmd_c.model_dump_json())
         resultados["parametros_risco"] = atual
+
+    # 3) Seguranca em USD por ativo: trailing stop e break-even (MACD + Giro Hedge)
+    campos_seg = ("break_even_usd", "trailing_gatilho_usd", "trailing_distancia_usd")
+    if any(k in corpo for k in campos_seg):
+        atual_raw = await redis.hget(CHAVE_CONFIG_SEGURANCA, sym)
+        atual = _decodificar(atual_raw) or {}
+        if not isinstance(atual, dict):
+            atual = {}
+        dados_seg = _normalizar_seguranca_usd(atual)
+        try:
+            for campo in campos_seg:
+                if corpo.get(campo) is not None:
+                    dados_seg[campo] = float(corpo[campo])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Parametro de seguranca invalido") from exc
+        if dados_seg["break_even_usd"] < 0 or dados_seg["trailing_gatilho_usd"] < 0:
+            raise HTTPException(status_code=400, detail="break_even_usd e trailing_gatilho_usd devem ser >= 0")
+        if dados_seg["trailing_distancia_usd"] <= 0:
+            raise HTTPException(status_code=400, detail="trailing_distancia_usd deve ser > 0")
+        if dados_seg["trailing_gatilho_usd"] > 0 and dados_seg["trailing_distancia_usd"] > dados_seg["trailing_gatilho_usd"]:
+            raise HTTPException(status_code=400, detail="trailing_distancia_usd nao pode ser maior que trailing_gatilho_usd")
+        modelo_seg = SegurancaUSDAtivo(**dados_seg)
+        dados_seg = modelo_seg.model_dump()
+        await redis.hset(CHAVE_CONFIG_SEGURANCA, sym, json.dumps(dados_seg))
+        resultados["seguranca"] = dados_seg
 
     logger.info("configuracao individual salva: %s", resultados)
     return {"status": "salvo", **resultados}

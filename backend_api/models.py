@@ -112,6 +112,20 @@ class ConfiguracaoRisco(BaseModel):
         return normalizado
 
 
+class SegurancaUSDAtivo(BaseModel):
+    """Trailing stop e break-even em USD para um ativo (MACD e Giro Hedge)."""
+
+    break_even_usd: float = Field(
+        default=5.0, ge=0, le=1000000, description="Lucro maximo em USD que ativa o break-even"
+    )
+    trailing_gatilho_usd: float = Field(
+        default=10.0, ge=0, le=1000000, description="Lucro maximo em USD que ativa o trailing stop"
+    )
+    trailing_distancia_usd: float = Field(
+        default=5.0, gt=0, le=1000000, description="Distancia em USD entre o pico e o piso do trailing"
+    )
+
+
 class ControleAtivo(BaseModel):
     """Pedido do operador para um ativo: play, pause ou zerar."""
 

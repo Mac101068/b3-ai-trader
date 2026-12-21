@@ -32,6 +32,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 
+try:
+    from seguranca_usd import calcular_seguranca_usd, normalizar_parametros
+except ImportError:  # executado como modulo (python -m core_engine...)
+    from core_engine.seguranca_usd import calcular_seguranca_usd, normalizar_parametros
+
 
 def _resolver_env_file() -> Optional[str]:
     for i, arg in enumerate(sys.argv[1:], start=1):
@@ -526,6 +531,7 @@ class GiroRenko:
         payload: Dict[str, Any],
         pausado: bool = False,
         agora: Optional[float] = None,
+        seguranca: Optional[Dict[str, Any]] = None,
     ) -> Tuple[bool, List[str]]:
         """Consome um tick. Devolve (mudou_estado, comandos_para_o_MT5)."""
         ativo = (ativo or "").strip().upper()
@@ -554,7 +560,7 @@ class GiroRenko:
             return False, []
 
         if self.modo == "hedge_b3":
-            return self._processar_hedge_b3(ativo, estado, payload, bid, ask, last, pausado, agora)
+            return self._processar_hedge_b3(ativo, estado, payload, bid, ask, last, pausado, agora, seguranca=seguranca)
 
         mudou = False
         comandos: List[str] = []
@@ -828,6 +834,10 @@ class GiroRenko:
                 "pnl_total_brl": 0.0,
                 "ultimo_evento": None,
                 "seq": 0,
+                "seg_peak_usd": 0.0,
+                "seg_floor_usd": 0.0,
+                "seg_motivo": None,
+                "segurancas_usd": 0,
             }
             estado["hedge"] = h
         else:
@@ -849,6 +859,10 @@ class GiroRenko:
             h.setdefault("zona_fundo", None)
             h.setdefault("bloqueios_exaustao_compra", 0)
             h.setdefault("bloqueios_exaustao_venda", 0)
+            h.setdefault("seg_peak_usd", 0.0)
+            h.setdefault("seg_floor_usd", 0.0)
+            h.setdefault("seg_motivo", None)
+            h.setdefault("segurancas_usd", 0)
         return h
 
     def _zerar_ciclo_hedge(
@@ -883,6 +897,9 @@ class GiroRenko:
             h["stops_emergencia"] = int(h.get("stops_emergencia") or 0) + 1
             self.stats["stops_emergencia"] = int(self.stats.get("stops_emergencia") or 0) + 1
             h["cooldown_emerg_ate"] = agora + self.hedge_stop_emerg_cooldown_s
+        elif motivo == "SEGURANCA_USD":
+            h["segurancas_usd"] = int(h.get("segurancas_usd") or 0) + 1
+            self.stats["segurancas_usd"] = int(self.stats.get("segurancas_usd") or 0) + 1
         else:
             self.stats["expirados"] = int(self.stats.get("expirados") or 0) + len(h["abertas"])
         h["abertas"] = []
@@ -892,6 +909,9 @@ class GiroRenko:
         h["flutuante_brl"] = 0.0
         h["pnl_ciclo_pts"] = 0.0
         h["pnl_ciclo_brl"] = 0.0
+        h["seg_peak_usd"] = 0.0
+        h["seg_floor_usd"] = 0.0
+        h["seg_motivo"] = None
         h["qtd_compra"] = 0
         h["pm_compra"] = None
         h["pnl_compra_brl"] = 0.0
@@ -917,6 +937,7 @@ class GiroRenko:
         last: float,
         pausado: bool,
         agora: float,
+        seguranca: Optional[Dict[str, Any]] = None,
     ) -> Tuple[bool, List[str]]:
         """Giro Scalper Hedge Renko B3 (sempre no maximo 2 ordens: 1 COMPRA + 1 VENDA):
         - Fechou tijolo verde -> realiza TP se houver COMPRA no alvo e abre nova COMPRA imediatamente (+gain).
@@ -1111,6 +1132,9 @@ class GiroRenko:
             if not h["abertas"]:
                 h["realizado_ciclo_pts"] = 0.0
                 h["houve_hedge"] = False
+                h["seg_peak_usd"] = 0.0
+                h["seg_floor_usd"] = 0.0
+                h["seg_motivo"] = None
 
         def _rolar_perna_quitada(lado_p: str, px_ref: float) -> bool:
             """Se ja existe perna presa nesse lado e o realizado do ciclo cobre sua perda, quita no 0x0."""
@@ -1316,10 +1340,10 @@ class GiroRenko:
                         _abrir_perna("COMPRA", ask or base, "RENKO_STRADDLE_ALTA")
                         _abrir_perna("VENDA", bid or base, "RENKO_STRADDLE_ALTA")
                     else:
-                        # Garante que TP do tijolo anterior ja seja realizado antes de abrir o proximo
-                        _checar_tps(base, base)
+                        # TP interno alinhado ao bid/ask reais do MT5 (nao ao preco do tijolo), evitando fechar so na contabilidade
+                        _checar_tps(bid or base, ask or base)
                         _rolar_perna_quitada("COMPRA", base)
-                        _abrir_perna("COMPRA", base, "RENKO_ALTA")
+                        _abrir_perna("COMPRA", ask or base, "RENKO_ALTA")
                 mudou = True
             elif last <= base - brick + 1e-9:
                 base = _no_ponto(base - brick, tick)
@@ -1337,9 +1361,9 @@ class GiroRenko:
                         _abrir_perna("COMPRA", ask or base, "RENKO_STRADDLE_BAIXA")
                         _abrir_perna("VENDA", bid or base, "RENKO_STRADDLE_BAIXA")
                     else:
-                        _checar_tps(base, base)
+                        _checar_tps(bid or base, ask or base)
                         _rolar_perna_quitada("VENDA", base)
-                        _abrir_perna("VENDA", base, "RENKO_BAIXA")
+                        _abrir_perna("VENDA", bid or base, "RENKO_BAIXA")
                 mudou = True
             else:
                 break
@@ -1348,6 +1372,32 @@ class GiroRenko:
         # 3) Recalcula flutuante, zera o ciclo no 0x0 (quando habilitado) ou aciona Stop de Ciclo de Emergencia
         fl_pts = _recalcular_flutuante()
         fl_fin = float(h.get("flutuante_brl") or 0.0)
+
+        # 3b) Seguranca USD do ciclo: break-even e trailing stop (MACD + Giro Hedge).
+        # O piso e sempre positivo e cobre o custo de saida; ao cair ate ele, zera o ciclo.
+        if not h["abertas"]:
+            h["seg_peak_usd"] = 0.0
+            h["seg_floor_usd"] = 0.0
+            h["seg_motivo"] = None
+        else:
+            pnl_ciclo_usd = float(h.get("pnl_ciclo_brl") or 0.0)
+            pico_ant = float(h.get("seg_peak_usd") or 0.0)
+            piso_ant = float(h.get("seg_floor_usd") or 0.0)
+            n_pernas = max(1, len(h["abertas"]))
+            spread = max(0.0, (ask - bid) if (ask > 0 and bid > 0 and ask > bid) else 0.0)
+            custo_saida_usd = (spread + tick) * val_pt * lote * n_pernas
+            calc_seg = calcular_seguranca_usd(
+                pnl_ciclo_usd, pico_ant, piso_ant, seguranca, custo_saida_usd
+            )
+            h["seg_peak_usd"] = calc_seg["pico_usd"]
+            h["seg_floor_usd"] = calc_seg["piso_usd"]
+            if calc_seg.get("motivo"):
+                h["seg_motivo"] = calc_seg["motivo"]
+            if calc_seg.get("acionar"):
+                self._zerar_ciclo_hedge(ativo, estado, h, bid, ask, last, agora, "SEGURANCA_USD")
+                comandos.append("GIRO_ZERAR")
+                mudou = True
+
         stop_emerg = float(h.get("stop_emerg") or 0.0)
         if zerar_0x0_ativo and h["abertas"] and h.get("houve_hedge") and float(h["pnl_ciclo_pts"]) >= -tol_zero:
             self._zerar_ciclo_hedge(ativo, estado, h, bid, ask, last, agora, "ZERO_CICLO")
@@ -1611,7 +1661,7 @@ class GiroRenko:
         for (sym, lado), lista in por_ativo_lado.items():
             if self.ativos_permitidos and sym not in self.ativos_permitidos:
                 continue
-            if len(lista) < 2:
+            if not lista:
                 continue
             ultimo_ev = float(self._ultimo_evento_ts.get(sym) or 0.0)
             if ultimo_ev > 0.0 and (agora - ultimo_ev) < guarda_s:

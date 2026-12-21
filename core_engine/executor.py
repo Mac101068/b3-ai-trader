@@ -138,11 +138,15 @@ try:
 
     from giro_renko import GiroRenko
 
+    from seguranca_usd import calcular_seguranca_usd, normalizar_parametros
+
 except ImportError:  # executado como modulo (python -m core_engine.executor)
 
     from core_engine.caminhos_mt5 import dir_mt5_files
 
     from core_engine.giro_renko import GiroRenko
+
+    from core_engine.seguranca_usd import calcular_seguranca_usd, normalizar_parametros
 
 
 
@@ -189,6 +193,8 @@ CHAVE_CONFIG_RISCO = "b3:config:risco"
 CHAVE_CONTROLE_ATIVOS = "b3:controle:ativos"
 
 CHAVE_CONFIG_RENKO = "b3:config:renko"
+
+CHAVE_CONFIG_SEGURANCA = "b3:config:seguranca"
 
 # Posicoes reais lidas do MT5 (MetaTrader5 no host) para o painel.
 
@@ -259,6 +265,9 @@ MACD_BLOQUEIO_MANUAL_S = max(0.0, float(os.getenv("EXECUTOR_MACD_BLOQUEIO_MANUAL
 
 # Filtro minimo de forca do histograma MACD (bps) para entrada.
 MACD_HIST_MIN_BPS = max(0.0, float(os.getenv("EXECUTOR_MACD_HIST_MIN_BPS", "0.5")))
+
+# Teto opcional do histograma MACD (bps): evita entradas em extensao forte demais.
+MACD_HIST_MAX_BPS = max(0.0, float(os.getenv("EXECUTOR_MACD_HIST_MAX_BPS", "0.0")))
 
 # Saida da linha zero somente com histograma da barra M1 fechada (evita whipsaw de tick).
 MACD_SAIDA_BARRA_FECHADA = os.getenv("EXECUTOR_MACD_SAIDA_BARRA_FECHADA", "1").strip().lower() not in {
@@ -988,8 +997,12 @@ class PosicaoSimulada:
     # Estrategia que abriu a posicao: ABSORCAO ou MACD_ZERO.
     origem: str = "ABSORCAO"
 
-    # Contrato usado na ordem (ordem mae MACD usa lote proprio).
+        # Contrato usado na ordem (ordem mae MACD usa lote proprio).
+
     lote: Optional[float] = None
+
+    # Motivo da protecao ativa (breakeven/trailing) para registrar a saida.
+    motivo_protecao: Optional[str] = None
 
     def pnl_bps(self, preco: float) -> float:
 
@@ -1267,6 +1280,10 @@ class ExecutorSimulado:
 
         self._config_ts = 0.0
 
+        self._seguranca_cache: Dict[str, Any] = {}
+
+        self._seguranca_ts = 0.0
+
         self.estatisticas: Dict[str, float] = {
 
             "entradas": 0.0,
@@ -1387,6 +1404,8 @@ class ExecutorSimulado:
                     origem=str(dados.get("origem") or "ABSORCAO"),
 
                     lote=float(dados["lote"]) if dados.get("lote") else None,
+
+                    motivo_protecao=dados.get("motivo_protecao"),
 
                 )
 
@@ -2023,9 +2042,11 @@ class ExecutorSimulado:
 
             return
 
+        seguranca_giro = self._seguranca_usd_do_ativo(await self._ler_seguranca_usd(), ativo)
+
         mudou, comandos = self.giro.processar(
 
-            ativo, payload, pausado=ativo in self.pausados
+            ativo, payload, pausado=ativo in self.pausados, seguranca=seguranca_giro
 
         )
 
@@ -2469,6 +2490,15 @@ class ExecutorSimulado:
                 logger.info(
                     "IGNORADO ativo=%s estrategia=MACD_ZERO motivo=hist_fraco hist_ant=%.4f hist=%.4f min=%.4f",
                     ativo, hist_anterior, hist, MACD_HIST_MIN_BPS,
+                )
+            return
+        if MACD_HIST_MAX_BPS > 0.0 and (
+            abs(hist_anterior) > MACD_HIST_MAX_BPS or abs(hist) > MACD_HIST_MAX_BPS
+        ):
+            if self._deve_logar(ativo, "macd_zero_hist_forte"):
+                logger.info(
+                    "IGNORADO ativo=%s estrategia=MACD_ZERO motivo=hist_forte hist_ant=%.4f hist=%.4f max=%.4f",
+                    ativo, hist_anterior, hist, MACD_HIST_MAX_BPS,
                 )
             return
         if ativo in self.abertas or ativo in self.pausados:
@@ -3436,13 +3466,16 @@ class ExecutorSimulado:
 
             if posicao.breakeven_ativo or posicao.trailing_ativo:
 
-                pnl = posicao.pnl_bps(_com_slippage(posicao.lado, preco))
+                # Fecha no nivel do stop protetor (nao no tick com gap) para garantir o piso em USD.
+                preco_protecao = posicao.stop if posicao.stop > 0 else preco
+
+                pnl = posicao.pnl_bps(_com_slippage(posicao.lado, preco_protecao))
 
                 resultado = "ACERTO" if pnl > 0 else ("ERRO" if pnl < 0 else "EXPIRADO")
 
-                motivo_saida = "breakeven" if (posicao.breakeven_ativo and not (posicao.trailing_ativo and pnl > 0 and False)) else "trailing"
+                motivo_saida = posicao.motivo_protecao or ("breakeven" if posicao.breakeven_ativo else "trailing")
 
-                if posicao.breakeven_ativo:
+                if not posicao.motivo_protecao and posicao.breakeven_ativo:
 
                     # Se ja passou do nivel do break even via trailing, registra trailing; senao breakeven
                     s_be = 1.0 if posicao.lado == "COMPRA" else -1.0
@@ -3456,7 +3489,7 @@ class ExecutorSimulado:
                         tol_be = max(1e-6, _bps(posicao.preco_entrada, 0.25))
                     motivo_saida = "breakeven" if abs(posicao.stop - nivel_be) <= tol_be else "trailing"
 
-                await self._fechar(posicao, resultado, preco, motivo_saida)
+                await self._fechar(posicao, resultado, preco_protecao, motivo_saida)
 
             else:
 
@@ -3470,7 +3503,7 @@ class ExecutorSimulado:
 
         else:
 
-            if self._atualizar_trailing(posicao):
+            if await self._atualizar_trailing(posicao):
 
                 await self._salvar_abertas()
 
@@ -3679,7 +3712,7 @@ class ExecutorSimulado:
             ]
             pernas = pernas_giro + pernas_manuais if pernas_giro else []
 
-            if len(pernas) < 2:
+            if not pernas:
 
                 return 0
 
@@ -3753,7 +3786,7 @@ class ExecutorSimulado:
 
     @staticmethod
 
-    def _atualizar_trailing(posicao: PosicaoSimulada) -> bool:
+    def _atualizar_trailing_legado(posicao: PosicaoSimulada) -> bool:
 
         """Aplica Break Even por pontos (B3: WIN 100->50 pts, WDO 4->2 pts) e Trailing Stop."""
 
@@ -3885,6 +3918,110 @@ class ExecutorSimulado:
         return alterou
 
 
+
+    async def _ler_seguranca_usd(self) -> Dict[str, Any]:
+        """Le b3:config:seguranca com cache de 1 s (hash ativo -> JSON)."""
+        agora = asyncio.get_running_loop().time()
+        if agora - self._seguranca_ts < 1.0:
+            return self._seguranca_cache
+        self._seguranca_ts = agora
+        try:
+            bruto = await self.redis.hgetall(CHAVE_CONFIG_SEGURANCA)
+        except Exception:
+            return self._seguranca_cache
+        dados: Dict[str, Any] = {}
+        for chave, valor in (bruto or {}).items():
+            if isinstance(valor, (bytes, bytearray)):
+                try:
+                    valor = valor.decode("utf-8")
+                except Exception:
+                    continue
+            dec = valor
+            if isinstance(valor, str):
+                try:
+                    dec = json.loads(valor)
+                except json.JSONDecodeError:
+                    continue
+            if isinstance(dec, dict):
+                dados[str(chave).strip().upper()] = dec
+        self._seguranca_cache = dados
+        return dados
+
+    def _seguranca_usd_do_ativo(self, seg_map: Any, ativo: str) -> Dict[str, float]:
+        """Resolve os parametros USD do ativo com os padroes 5 / 10 / 5."""
+        sym = (ativo or "").strip().upper()
+        item = None
+        if isinstance(seg_map, dict):
+            item = seg_map.get(sym)
+            if item is None:
+                item = next((v for k, v in seg_map.items() if str(k).strip().upper() == sym), None)
+        return normalizar_parametros(item)
+
+    def _preco_para_lucro_usd(self, posicao: PosicaoSimulada, alvo_usd: float, lote: float) -> Optional[float]:
+        """Converte um lucro desejado em USD para o preco de stop correspondente."""
+        sinal = 1.0 if posicao.lado == "COMPRA" else -1.0
+        entrada = float(posicao.preco_entrada or 0.0)
+        if entrada <= 0 or alvo_usd <= 0:
+            return None
+        preco_teste = entrada * (1.0 + sinal * 0.01)
+        pnl_teste = self._pnl_usd(posicao, preco_teste, lote=lote)
+        delta_teste = abs(preco_teste - entrada)
+        if delta_teste <= 0 or pnl_teste <= 0:
+            return None
+        delta = alvo_usd * delta_teste / pnl_teste
+        return entrada + sinal * delta
+
+    def _atualizar_seguranca_usd(
+        self, posicao: PosicaoSimulada, seg: Dict[str, float], lote: float
+    ) -> bool:
+        """Break-even e trailing stop em USD por ativo (vale tambem para MACD_ZERO)."""
+        if posicao.melhor_preco is None:
+            return False
+        sinal = 1.0 if posicao.lado == "COMPRA" else -1.0
+        entrada = float(posicao.preco_entrada or 0.0)
+        if entrada <= 0:
+            return False
+        lote_ef = float(lote or posicao.lote or 0.0)
+        if lote_ef <= 0:
+            return False
+        pnl_pico = self._pnl_usd(posicao, posicao.melhor_preco, lote=lote_ef)
+        pnl_1bp = abs(self._pnl_usd(posicao, entrada + sinal * _bps(entrada, 1.0), lote=lote_ef))
+        custo_saida = pnl_1bp * max(0.0, SLIPPAGE_BPS)
+        piso_atual = max(0.0, self._pnl_usd(posicao, posicao.stop, lote=lote_ef)) if posicao.stop > 0 else 0.0
+        calc = calcular_seguranca_usd(pnl_pico, pnl_pico, piso_atual, seg, custo_saida)
+        if calc["piso_usd"] <= piso_atual + 1e-9:
+            return False
+        novo_stop = self._preco_para_lucro_usd(posicao, calc["piso_usd"], lote_ef)
+        if novo_stop is None or novo_stop <= 0:
+            return False
+        novo_stop = round(novo_stop, 6)
+        if (novo_stop - posicao.stop) * sinal <= 1e-9:
+            return False
+        posicao.stop = novo_stop
+        posicao.trailing_ativo = True
+        if calc.get("motivo") == "breakeven":
+            posicao.breakeven_ativo = True
+            posicao.motivo_protecao = "breakeven"
+        else:
+            posicao.motivo_protecao = "trailing"
+        logger.info(
+            "SEGURANCA USD %s ativo=%s %s pico=%.2f piso=%.2f motivo=%s entrada=%.5f -> stop=%.5f",
+            calc.get("motivo") or "trailing", posicao.ativo, posicao.lado,
+            pnl_pico, calc["piso_usd"], posicao.motivo_protecao, entrada, posicao.stop,
+        )
+        return True
+
+    async def _atualizar_trailing(self, posicao: PosicaoSimulada) -> bool:
+        """Aplica seguranca USD em todos os ativos e o trailing legado (B3/FX)."""
+        if posicao.melhor_preco is None:
+            return False
+        seg_map = await self._ler_seguranca_usd()
+        seg = self._seguranca_usd_do_ativo(seg_map, posicao.ativo)
+        lote = posicao.lote or await self._lote_para_ativo(posicao.ativo)
+        alterou = self._atualizar_seguranca_usd(posicao, seg, lote)
+        if posicao.origem != "MACD_ZERO":
+            alterou = self._atualizar_trailing_legado(posicao) or alterou
+        return alterou
 
     async def _fechar(
 

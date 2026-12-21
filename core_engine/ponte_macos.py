@@ -594,8 +594,10 @@ class PonteMacOS:
         return dados if isinstance(dados, dict) else {}
 
     async def ler_configuracao(self) -> Dict[str, Any]:
-        self._config = await self._ler_cache(CHAVE_CONFIG_RISCO, self._config, self._config_ts)
-        self._config_ts = time.monotonic()
+        agora = time.monotonic()
+        if not self._config_ts or agora - self._config_ts >= CACHE_CONFIG_S:
+            self._config = await self._ler_cache(CHAVE_CONFIG_RISCO, {}, 0.0)
+            self._config_ts = agora
         return self._config
 
     async def ler_controle(self) -> "set[str]":
