@@ -1131,281 +1131,156 @@ class ExecutorSimulado:
 
     # ------------------------------------------------------------------ estado
 
-    async def carregar(self) -> None:
-
-        """Recupera contadores e posicoes abertas de uma execucao anterior."""
-
+    async def _carregar_estatisticas(self) -> None:
+        """Recupera contadores e a data do pregao da execucao anterior."""
         try:
-
             bruto = await self.redis.hgetall(CHAVE_ESTATISTICAS)
-
         except Exception as exc:  # nao impede o start
-
             logger.warning("nao consegui ler %s: %s", CHAVE_ESTATISTICAS, exc)
-
             bruto = {}
-
         for chave in list(self.estatisticas):
-
             if chave in bruto:
-
                 try:
-
                     self.estatisticas[chave] = float(bruto[chave])
-
                 except (TypeError, ValueError):
-
                     pass
-
         if bruto.get("data_pregao"):
-
             self.data_pregao = str(bruto["data_pregao"]).strip()
-
         else:
-
             self.data_pregao = _data_hoje_brt()
 
+    async def _carregar_posicoes(self) -> None:
+        """Reconstroi as posicoes simuladas abertas gravadas no Redis."""
         try:
-
             abertas = await self.redis.hgetall(CHAVE_ABERTAS)
-
         except Exception as exc:
-
             logger.warning("nao consegui ler %s: %s", CHAVE_ABERTAS, exc)
-
             abertas = {}
-
         for ativo, serializado in abertas.items():
-
             dados = self._decodificar(serializado)
-
             if not isinstance(dados, dict):
-
                 continue
-
             try:
-
                 self.abertas[ativo] = PosicaoSimulada(
-
                     ativo=dados["ativo"],
-
                     lado=dados["lado"],
-
                     preco_entrada=float(dados["preco_entrada"]),
-
                     stop=float(dados["stop"]),
-
                     alvo=float(dados["alvo"]),
-
                     aberto_em=str(dados["aberto_em"]),
-
                     aberto_monotonic=float(dados["aberto_monotonic"]),
-
                     delta=float(dados.get("delta") or 0.0),
-
                     imbalance=float(dados.get("imbalance") or 0.0),
-
                     regime=dados.get("regime"),
-
                     preco_ultimo=float(dados.get("preco_ultimo") or 0.0),
-
                     melhor_preco=float(dados["melhor_preco"]) if dados.get("melhor_preco") else None,
-
                     pior_preco=float(dados["pior_preco"]) if dados.get("pior_preco") else None,
-
                     trailing_ativo=bool(dados.get("trailing_ativo")),
-
                     breakeven_ativo=bool(dados.get("breakeven_ativo")),
-
                     rastreador_id=dados.get("rastreador_id"),
-
                     origem=str(dados.get("origem") or "ABSORCAO"),
-
                     lote=float(dados["lote"]) if dados.get("lote") else None,
-
                     motivo_protecao=dados.get("motivo_protecao"),
-
                 )
-
             except (KeyError, TypeError, ValueError):
-
                 logger.warning("posicao simulada invalida em %s: %s", ativo, serializado)
 
+    async def _carregar_rastreadores(self) -> None:
+        """Reconstroi os caminhos de preco em andamento."""
         try:
-
             brutos = await self.redis.hgetall(CHAVE_RASTREADORES)
-
         except Exception as exc:
-
             logger.warning("nao consegui ler %s: %s", CHAVE_RASTREADORES, exc)
-
             brutos = {}
-
         for identificador, serializado in brutos.items():
-
             dados = self._decodificar(serializado)
-
             if not isinstance(dados, dict):
-
                 continue
-
             try:
-
                 pontos = [[int(ms), float(preco)] for ms, preco in dados.get("pontos") or []]
-
                 # O relogio monotonic zera a cada processo: recomeca a contagem
-
                 # pelo que ja foi andado, para nao gravar ms errados.
-
                 decorrido_s = (int(pontos[-1][0]) / 1000.0) if pontos else 0.0
-
                 self.rastreadores[identificador] = Rastreador(
-
                     id=str(dados.get("id") or identificador),
-
                     ativo=str(dados["ativo"]),
-
                     lado=str(dados["lado"]),
-
                     preco_entrada=float(dados["preco_entrada"]),
-
                     aberto_em=str(dados["aberto_em"]),
-
                     aberto_monotonic=asyncio.get_running_loop().time() - decorrido_s,
-
                     janela_ms=int(dados.get("janela_ms") or CAMINHO_JANELA_S * 1000),
-
                     origem=str(dados.get("origem") or "entrada"),
-
                     motivo_recusa=dados.get("motivo_recusa"),
-
                     motivo=dados.get("motivo"),
-
                     preco_saida=float(dados["preco_saida"]) if dados.get("preco_saida") else None,
-
                     pontos=pontos,
-
                 )
-
             except (KeyError, TypeError, ValueError):
-
                 logger.warning("rastreador invalido em %s: %s", identificador, serializado)
 
+    async def _carregar_controles(self) -> None:
+        """Restaura os ativos pausados pelo operador."""
         try:
-
             controles = await self.redis.hgetall(CHAVE_CONTROLE_ATIVOS)
-
             for ativo, estado in controles.items():
-
                 if str(estado).strip().upper() == "PAUSE":
-
                     self.pausados.add(str(ativo).strip().upper())
-
         except Exception as exc:
-
             logger.warning("nao consegui ler controles de ativo: %s", exc)
 
+    async def _carregar_giro(self) -> None:
+        """Restaura o estado do Giro, os blocos Renko e a faixa de topo/fundo."""
         try:
-
             bruto_giro = await self.redis.get(CHAVE_GIRO)
-
             dados_giro = self._decodificar(bruto_giro) if bruto_giro else None
-
             if isinstance(dados_giro, dict):
-
                 self.giro.carregar(dados_giro)
-
         except Exception as exc:
-
             logger.warning("nao consegui ler estado do giro: %s", exc)
-
         try:
-
             blocos_renko = await self.redis.hgetall(CHAVE_CONFIG_RENKO)
-
             for ativo_r, val_r in blocos_renko.items():
-
                 try:
-
                     fv = float(val_r)
-
                     if fv > 0:
-
                         self.giro.definir_bloco(str(ativo_r), fv)
-
                 except (TypeError, ValueError):
-
                     pass
-
         except Exception as exc:
-
             logger.warning("nao consegui ler blocos Renko (%s): %s", CHAVE_CONFIG_RENKO, exc)
-
         # Semeia a faixa estrutural de topo/fundo (20m) do Giro a partir das velas M1 no Redis
         try:
-
             chaves_velas = await self.redis.keys("b3:historico:velas1m:*")
-
             for chave_v in chaves_velas:
-
                 sym_v = str(chave_v).split(":")[-1].strip().upper()
-
                 if not sym_v:
-
                     continue
-
                 bruto_v = await self.redis.get(chave_v)
-
                 velas_v = self._decodificar(bruto_v) if bruto_v else None
-
                 if isinstance(velas_v, list) and velas_v:
-
                     n_sem = self.giro.semear_faixa(sym_v, velas_v)
-
                     if n_sem:
-
                         logger.info("faixa topo/fundo semeada para %s (%d velas M1)", sym_v, n_sem)
-
         except Exception as exc:
-
             logger.warning("nao consegui semear faixa topo/fundo: %s", exc)
 
+    async def carregar(self) -> None:
+        """Recupera contadores e posicoes abertas de uma execucao anterior."""
+        await self._carregar_estatisticas()
+        await self._carregar_posicoes()
+        await self._carregar_rastreadores()
+        await self._carregar_controles()
+        await self._carregar_giro()
         if not self.giro.data_pregao:
-
             self.giro.data_pregao = self.data_pregao
-
         await self._verificar_virada_dia()
-
         logger.info(
-
             "estado carregado: entradas=%.0f acertos=%.0f erros=%.0f expirados=%.0f "
-
             "abertas=%d caminhos=%d cooldown=%ds stop=%.0f/%.0fbps alvo=%.0f/%.0fbps timeout=%ds",
-
-            self.estatisticas["entradas"],
-
-            self.estatisticas["acertos"],
-
-            self.estatisticas["erros"],
-
-            self.estatisticas["expirados"],
-
-            len(self.abertas),
-
-            len(self.rastreadores),
-
-            int(COOLDOWN_S),
-
-            STOP_BPS_CAMBIO,
-
-            STOP_BPS,
-
-            GAIN_BPS_CAMBIO,
-
-            GAIN_BPS,
-
-            int(TIMEOUT_S),
-
+            self.estatisticas["entradas"], self.estatisticas["acertos"],
+            self.estatisticas["erros"], self.estatisticas["expirados"],
+            len(self.abertas), len(self.rastreadores), int(COOLDOWN_S),
+            STOP_BPS_CAMBIO, STOP_BPS, GAIN_BPS_CAMBIO, GAIN_BPS, int(TIMEOUT_S),
         )
 
     @staticmethod
@@ -2288,66 +2163,27 @@ class ExecutorSimulado:
         # Ordem mae: nao depende do limite de contratos nem do estado do Giro.
         await self._abrir_macd_zero(ativo, lado, payload, hist_anterior, anterior)
 
-    async def processar(self, payload: Dict[str, Any]) -> None:
-
-        ativo = str(payload.get("ativo") or "").strip().upper()
-
-        if not ativo:
-
-            return
-
-        if ATIVOS and ativo not in ATIVOS:
-
-            return
-
+    async def _processar_tick(self, ativo: str, payload: Dict[str, Any]) -> None:
+        """Parte do tick que roda sempre: giro, posicoes, MACD e rastreadores."""
         if payload.get("conta") is not None:
-
             self._conta_login = payload.get("conta")
-
         if payload.get("conta_modo") is not None:
-
             self._conta_modo = payload.get("conta_modo")
-
         # Scalper Renko (giro) roda a cada tick e nao interfere na entrada.
-
         await self._processar_giro(ativo, payload)
-
         # Atualiza posicoes abertas com qualquer preco que chegue, mesmo sem sinal.
-
         await self._avaliar_posicoes(ativo, payload)
-
         # Entrada propria do MACD pela linha zero (BTCUSD por padrao).
         await self._processar_macd_zero(ativo, payload)
-
         # Grava o caminho de todos os sinais em andamento deste ativo.
-
         self._amostrar_rastreadores(ativo, payload)
 
-        absorcao = payload.get("absorcao")
-
-        if not isinstance(absorcao, dict) or not absorcao.get("lado"):
-
-            self._em_absorcao.discard(ativo)
-
-            return
-
-        if ativo in self._em_absorcao:
-
-            return  # ja decidimos nesta absorcao; espera ela sumir e voltar
-
-        if ativo in self.pausados:
-
-            if self._deve_logar(ativo, "pausado_operador"):
-
-                logger.info("IGNORADO ativo=%s motivo=pausado_operador", ativo)
-
-            return
-
-        lado_original = str(absorcao["lado"]).upper()
-
-        lado, sinal_invertido = _resolver_lado_execucao(ativo, lado_original)
-
-        features_sinal = {
+    @staticmethod
+    def _montar_contexto(
+        ativo: str, payload: Dict[str, Any], absorcao: Dict[str, Any], lado: str, lado_original: str, invertido: bool
+    ) -> Dict[str, Any]:
+        """Contexto da abertura: features do sinal e numeros da telemetria."""
+        features = {
             "score": absorcao.get("score"),
             "score_detalhe": absorcao.get("score_detalhe"),
             "vol_ratio": absorcao.get("vol_ratio"),
@@ -2369,216 +2205,124 @@ class ExecutorSimulado:
             "corr_b3_delta_liq": absorcao.get("corr_b3_delta_liq"),
             "corr_b3_ajuste": absorcao.get("corr_b3_ajuste"),
         }
-
-        contexto = {
-
+        return {
             "ativo": ativo,
-
             "lado": lado,
-
             "lado_original": lado_original,
-
-            "sinal_invertido": sinal_invertido,
-
-            "features": features_sinal,
-
+            "sinal_invertido": invertido,
+            "features": features,
             "delta": float(absorcao.get("delta") or 0.0),
-
             "imbalance": float(absorcao.get("imbalance") or 0.0),
-
             "volume_agredido": float(absorcao.get("volume_agredido") or 0.0),
-
             "amplitude_bps": float(absorcao.get("amplitude_bps") or 0.0),
-
             "regime": payload.get("regime"),
-
         }
 
-        if not payload.get("pode_operar"):
-
-            self._em_absorcao.add(ativo)
-
-            motivo = self._motivo_de_recusa(payload)
-
-            # Fora da sessao o sinal nunca vira operacao: nao gasta arquivo.
-
-            if motivo != "fora_horario_b3":
-
-                self._iniciar_rastreador(
-
-                    ativo, lado_original, _preco_de_entrada(payload, lado), "recusado", motivo,
-                    lado_executado=lado, sinal_invertido=sinal_invertido, features=features_sinal,
-
-                )
-
-            logger.info(
-
-                "IGNORADO ativo=%s lado=%s motivo=%s dentro_horario=%s robo_ativo=%s autorizados=%s",
-
-                ativo,
-
-                lado,
-
-                motivo,
-
-                payload.get("dentro_horario"),
-
-                payload.get("robo_ativo"),
-
-                payload.get("ativos_autorizados"),
-
+    def _registrar_recusa(
+        self,
+        ativo: str,
+        payload: Dict[str, Any],
+        lado_original: str,
+        lado: str,
+        invertido: bool,
+        features: Dict[str, Any],
+        motivo: str,
+    ) -> None:
+        """Grava o caminho do sinal recusado (exceto fora de sessao) e loga com limite."""
+        # Fora da sessao o sinal nunca vira operacao: nao gasta arquivo.
+        if motivo != "fora_horario_b3":
+            self._iniciar_rastreador(
+                ativo, lado_original, _preco_de_entrada(payload, lado), "recusado", motivo,
+                lado_executado=lado, sinal_invertido=invertido, features=features,
             )
+        if self._deve_logar(ativo, f"{motivo}|{lado}"):
+            logger.info("IGNORADO ativo=%s lado=%s motivo=%s", ativo, lado, motivo)
 
-            # Ignorados nao sao persistidos no historico de operacoes (ruido).
-
-            return
-
+    async def _filtrar_entrada(
+        self,
+        ativo: str,
+        payload: Dict[str, Any],
+        lado_original: str,
+        lado: str,
+        invertido: bool,
+        features: Dict[str, Any],
+    ) -> bool:
+        """True se a entrada pode seguir; senao registra a recusa e devolve False."""
         # Recusas por estado temporario NAO consomem o episodio: se o cooldown
-
         # expirar (ou a posicao fechar) ainda dentro da absorcao, a entrada
-
         # acontece. O log e limitado a uma linha a cada 10 s por ativo.
-
         if ativo in self.abertas:
-
-            self._iniciar_rastreador(
-
-                ativo, lado_original, _preco_de_entrada(payload, lado), "recusado", "posicao_aberta",
-                lado_executado=lado, sinal_invertido=sinal_invertido, features=features_sinal,
-
-            )
-
-            if self._deve_logar(ativo, f"posicao_aberta|{lado}"):
-
-                logger.info("IGNORADO ativo=%s lado=%s motivo=posicao_aberta", ativo, lado)
-
-            return
-
+            self._registrar_recusa(ativo, payload, lado_original, lado, invertido, features, "posicao_aberta")
+            return False
         config = await self._ler_config()
-
         try:
-
             max_pos = int(config.get("max_posicoes_abertas") or 0)
-
         except (TypeError, ValueError):
-
             max_pos = 0
-
         if max_pos > 0 and len(self.abertas) >= max_pos:
-
-            self._iniciar_rastreador(
-
-                ativo, lado_original, _preco_de_entrada(payload, lado), "recusado", "max_posicoes_abertas",
-                lado_executado=lado, sinal_invertido=sinal_invertido, features=features_sinal,
-
-            )
-
-            if self._deve_logar(ativo, f"max_posicoes|{lado}"):
-
-                logger.info(
-
-                    "IGNORADO ativo=%s lado=%s motivo=max_posicoes_abertas (%d/%d)",
-
-                    ativo,
-
-                    lado,
-
-                    len(self.abertas),
-
-                    max_pos,
-
-                )
-
-            return
-
+            self._registrar_recusa(ativo, payload, lado_original, lado, invertido, features, "max_posicoes_abertas")
+            return False
         _, _, cooldown_s = await self._resolver_parametros(ativo)
-
         agora_mono = asyncio.get_running_loop().time()
-
         # Se houve stop recente e o sinal atual e do LADO OPOSTO, usa cooldown reduzido
         # (captura a virada de tendencia sem abrir mao dos 900s de trava no mesmo lado perdedor).
         ultimo_stop = self._ultimo_stop_lado.get(ativo)
-
         eh_lado_oposto_pos_stop = (
-            COOLDOWN_LADO_OPOSTO_S > 0
-            and ultimo_stop is not None
-            and ultimo_stop[0] != lado
+            COOLDOWN_LADO_OPOSTO_S > 0 and ultimo_stop is not None and ultimo_stop[0] != lado
         )
-
         faltam_cd = 0.0
-
         if eh_lado_oposto_pos_stop:
-
             faltam_cd = max(0.0, COOLDOWN_LADO_OPOSTO_S - (agora_mono - ultimo_stop[1]))
-
         else:
-
             if ativo in self.ultima_entrada:
-
                 faltam_cd = max(faltam_cd, cooldown_s - (agora_mono - self.ultima_entrada[ativo]))
-
             if ativo in self._cooldown_ate:
-
                 faltam_cd = max(faltam_cd, self._cooldown_ate[ativo] - agora_mono)
-
         if faltam_cd > 0:
-
-            self._iniciar_rastreador(
-
-                ativo, lado_original, _preco_de_entrada(payload, lado), "recusado", "cooldown",
-                lado_executado=lado, sinal_invertido=sinal_invertido, features=features_sinal,
-
-            )
-
-            if self._deve_logar(ativo, f"cooldown|{lado}"):
-
-                logger.info(
-
-                    "IGNORADO ativo=%s lado=%s motivo=cooldown (faltam %.0fs)",
-
-                    ativo,
-
-                    lado,
-
-                    faltam_cd,
-
-                )
-
-            return
-
+            self._registrar_recusa(ativo, payload, lado_original, lado, invertido, features, "cooldown")
+            return False
         if BLOQUEIO_MESMO_LADO_STOP_S > 0 and ativo in self._ultimo_stop_lado:
-
             lado_stop, ts_stop = self._ultimo_stop_lado[ativo]
+            if lado == lado_stop and BLOQUEIO_MESMO_LADO_STOP_S - (agora_mono - ts_stop) > 0:
+                self._registrar_recusa(ativo, payload, lado_original, lado, invertido, features, "mesmo_lado_pos_stop")
+                return False
+        return True
 
-            faltam_lado = BLOQUEIO_MESMO_LADO_STOP_S - (agora_mono - ts_stop)
-
-            if lado == lado_stop and faltam_lado > 0:
-
-                self._iniciar_rastreador(
-
-                    ativo, lado_original, _preco_de_entrada(payload, lado), "recusado", "mesmo_lado_pos_stop",
-                    lado_executado=lado, sinal_invertido=sinal_invertido, features=features_sinal,
-
-                )
-
-                if self._deve_logar(ativo, f"mesmo_lado_pos_stop|{lado}"):
-
-                    logger.info(
-
-                        "IGNORADO ativo=%s lado=%s motivo=mesmo_lado_pos_stop (faltam %.0fs)",
-
-                        ativo,
-
-                        lado,
-
-                        faltam_lado,
-
-                    )
-
-                return
-
+    async def processar(self, payload: Dict[str, Any]) -> None:
+        ativo = str(payload.get("ativo") or "").strip().upper()
+        if not ativo:
+            return
+        if ATIVOS and ativo not in ATIVOS:
+            return
+        await self._processar_tick(ativo, payload)
+        absorcao = payload.get("absorcao")
+        if not isinstance(absorcao, dict) or not absorcao.get("lado"):
+            self._em_absorcao.discard(ativo)
+            return
+        if ativo in self._em_absorcao:
+            return  # ja decidimos nesta absorcao; espera ela sumir e voltar
+        if ativo in self.pausados:
+            if self._deve_logar(ativo, "pausado_operador"):
+                logger.info("IGNORADO ativo=%s motivo=pausado_operador", ativo)
+            return
+        lado_original = str(absorcao["lado"]).upper()
+        lado, invertido = _resolver_lado_execucao(ativo, lado_original)
+        contexto = self._montar_contexto(ativo, payload, absorcao, lado, lado_original, invertido)
+        features = contexto["features"]
+        if not payload.get("pode_operar"):
+            self._em_absorcao.add(ativo)
+            motivo = self._motivo_de_recusa(payload)
+            self._registrar_recusa(ativo, payload, lado_original, lado, invertido, features, motivo)
+            logger.info(
+                "IGNORADO ativo=%s lado=%s motivo=%s dentro_horario=%s robo_ativo=%s autorizados=%s",
+                ativo, lado, motivo,
+                payload.get("dentro_horario"), payload.get("robo_ativo"), payload.get("ativos_autorizados"),
+            )
+            # Ignorados nao sao persistidos no historico de operacoes (ruido).
+            return
+        if not await self._filtrar_entrada(ativo, payload, lado_original, lado, invertido, features):
+            return
         self._em_absorcao.add(ativo)
-
         await self._abrir(ativo, lado, payload, contexto)
 
     def _deve_logar(self, ativo: str, chave: str) -> bool:
@@ -4025,319 +3769,271 @@ class ExecutorSimulado:
 
     @staticmethod
 
+    @staticmethod
+    def _classificar_origem_posicao(simbolo: str, magic: int, comentario: str) -> str:
+        """Origem de uma posicao aberta: GIRO, MACD, TELEMETRIA ou MANUAL."""
+        sym = str(simbolo or "").strip().upper()
+        cm = str(comentario or "").lower()
+        if magic >= 20500000 or "giro" in cm:
+            return "GIRO"
+        if magic > 0:
+            return "MACD" if sym in MACD_ZERO_ATIVOS else "TELEMETRIA"
+        return "MANUAL"
+
+    @staticmethod
+    def _classificar_origem_deal(deal: Any, abertura: Optional[Dict[str, Any]] = None) -> str:
+        """Origem de um deal de fechamento, olhando tambem a abertura da posicao."""
+        ab = abertura or {}
+        mg_d = int(getattr(deal, "magic", 0) or 0)
+        mg_a = int(ab.get("magic") or 0)
+        cm_d = str(getattr(deal, "comment", "") or "").lower()
+        cm_a = str(ab.get("comment") or "").lower()
+        if mg_d >= 20500000 or mg_a >= 20500000 or "giro" in cm_d or "giro" in cm_a:
+            return "GIRO"
+        sym_d = str(getattr(deal, "symbol", "") or "").strip().upper()
+        if mg_d > 0 or mg_a > 0 or "pontemacb3" in cm_a:
+            return "MACD" if sym_d in MACD_ZERO_ATIVOS else "TELEMETRIA"
+        return "MANUAL"
+
+    @staticmethod
+    def _estimar_offset_servidor_mt5(
+        conta: Any, lista: List[Dict[str, Any]], mt5: Any, agora_utc_ts: float
+    ) -> int:
+        """Fuso do relogio do servidor MT5 em segundos (XP/B3 = UTC-3; Tickmill = UTC+2/+3)."""
+        moeda_conta = str(getattr(conta, "currency", "") or "").strip().upper() if conta else ""
+        srv_conta = str(getattr(conta, "server", "") or "").strip().upper() if conta else ""
+        eh_b3_env = (
+            str(_ENV_FILE or "").lower().endswith(".env.b3")
+            or str(DIR_CAMINHOS).lower().endswith("caminhos_b3")
+            or moeda_conta == "BRL"
+            or "XP" in srv_conta
+        )
+        if eh_b3_env:
+            return -3 * 3600
+        offset_srv = 2 * 3600
+        candidatos_tick = [item["simbolo"] for item in lista[:1]] + ["XAUUSD", "EURUSD", "GBPUSD", "AUDUSD"]
+        for sym_tk in candidatos_tick:
+            tk_ref = mt5.symbol_info_tick(sym_tk)
+            if tk_ref is not None and int(getattr(tk_ref, "time", 0) or 0) > 0:
+                diff_s = float(tk_ref.time) - agora_utc_ts
+                off_cand = int(round(diff_s / 3600.0) * 3600)
+                # So confia no tick se estiver fresco (<= 5 min da hora cheia) e em fuso valido
+                if abs(off_cand) <= 4 * 3600 and abs(diff_s - off_cand) <= 300.0:
+                    return off_cand
+        return offset_srv
+
+    @classmethod
+    def _resumir_deals_do_dia(
+        cls, deals_brutos: List[Any], ini_srv_ts: float, offset_srv: int
+    ) -> Dict[str, Any]:
+        """Resume deals desde 00:00 BRT: realizado, comissao, wins/losses e negocios."""
+        aberturas_pos: Dict[int, Dict[str, Any]] = {}
+        for d in deals_brutos:
+            if int(getattr(d, "entry", -1)) == 0 and int(getattr(d, "type", -1)) in (0, 1):
+                pid = int(getattr(d, "position_id", 0) or 0)
+                if pid > 0:
+                    aberturas_pos[pid] = {
+                        "magic": int(getattr(d, "magic", 0) or 0),
+                        "comment": str(getattr(d, "comment", "") or ""),
+                        "price": float(getattr(d, "price", 0.0) or 0.0),
+                        "type": int(getattr(d, "type", -1)),
+                    }
+
+        realizado = 0.0
+        comissao = 0.0
+        fechados = 0
+        wins = 0
+        losses = 0
+        por_ativo: Dict[str, Dict[str, Any]] = {}
+        por_origem: Dict[str, Dict[str, Any]] = {
+            origem: {"realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0}
+            for origem in ("MACD", "TELEMETRIA", "GIRO", "MANUAL")
+        }
+        negocios: List[Dict[str, Any]] = []
+
+        for d in deals_brutos:
+            if int(getattr(d, "type", -1)) not in (0, 1):
+                continue
+            d_time = float(getattr(d, "time", 0) or 0.0)
+            if d_time < ini_srv_ts:
+                continue
+            sym_d = str(getattr(d, "symbol", "") or "").strip().upper()
+            prof = float(getattr(d, "profit", 0.0) or 0.0)
+            comm = float(getattr(d, "commission", 0.0) or 0.0)
+            swap = float(getattr(d, "swap", 0.0) or 0.0)
+            liq = prof + comm + swap
+            pid = int(getattr(d, "position_id", 0) or 0)
+            origem = cls._classificar_origem_deal(d, aberturas_pos.get(pid))
+            realizado += liq
+            comissao += comm
+            st_a = por_ativo.setdefault(
+                sym_d,
+                {
+                    "realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0,
+                    "macd": 0, "telemetria": 0, "giro": 0, "manual": 0,
+                    "ultimo_preco": None, "ultima_origem": None, "ultimo_ts": None,
+                },
+            )
+            st_a["realizado"] += liq
+            st_a["comissao"] += comm
+            st_o = por_origem[origem]
+            st_o["realizado"] += liq
+            st_o["comissao"] += comm
+            if int(getattr(d, "entry", -1)) not in (1, 2, 3):
+                continue
+            fechados += 1
+            st_a["fechados"] += 1
+            st_o["fechados"] += 1
+            st_a[origem.lower()] = int(st_a.get(origem.lower()) or 0) + 1
+            if liq > 0:
+                wins += 1
+                st_a["wins"] += 1
+                st_o["wins"] += 1
+            elif liq < 0:
+                losses += 1
+                st_a["losses"] += 1
+                st_o["losses"] += 1
+            ab = aberturas_pos.get(pid) or {}
+            px_saida = float(getattr(d, "price", 0.0) or 0.0)
+            px_ent = float(ab.get("price") or 0.0)
+            # Lado original da posicao: no fechamento (entry=OUT), deal type=1 (SELL) fechou COMPRA
+            if ab.get("type") in (0, 1):
+                lado_pos = "COMPRA" if ab["type"] == 0 else "VENDA"
+            else:
+                lado_pos = "COMPRA" if int(getattr(d, "type", 0)) == 1 else "VENDA"
+            ts_iso = datetime.fromtimestamp(d_time - offset_srv, timezone.utc).isoformat()
+            st_a["ultimo_preco"] = px_saida if px_saida > 0 else st_a["ultimo_preco"]
+            st_a["ultima_origem"] = origem
+            st_a["ultimo_ts"] = ts_iso
+            negocios.append({
+                "ticket": int(getattr(d, "ticket", 0) or 0),
+                "position_id": pid,
+                "ts": ts_iso,
+                "ativo": sym_d,
+                "lado": lado_pos,
+                "origem": origem,
+                "lote": round(float(getattr(d, "volume", 0.0) or 0.0), 4),
+                "preco_entrada": px_ent if px_ent > 0 else None,
+                "preco_saida": px_saida if px_saida > 0 else None,
+                "bruto": round(prof, 2),
+                "comissao": round(comm, 2),
+                "swap": round(swap, 2),
+                "liquido": round(liq, 2),
+                "resultado": "ACERTO" if liq > 0 else ("ERRO" if liq < 0 else "ZERO"),
+                "comentario": str(getattr(d, "comment", "") or ""),
+            })
+
+        for st in list(por_ativo.values()) + list(por_origem.values()):
+            st["realizado"] = round(st["realizado"], 2)
+            st["comissao"] = round(st["comissao"], 2)
+        negocios.sort(key=lambda item: (item["ts"], item["ticket"]))
+        return {
+            "realizado": round(realizado, 2),
+            "comissao": round(comissao, 2),
+            "fechados": fechados,
+            "wins": wins,
+            "losses": losses,
+            "por_ativo": por_ativo,
+            "por_origem": por_origem,
+            "negocios": negocios[-200:],
+        }
+
+    @staticmethod
     def _ler_mt5() -> Optional[Dict[str, Any]]:
-
         """Le conta, saldo e posicoes reais do terminal MT5 (leitura apenas)."""
-
         try:
-
             import MetaTrader5 as mt5
-
         except ImportError:
-
             return None
-
         mt5_path = ExecutorSimulado._resolver_terminal_mt5()
-
         ok_init = mt5.initialize(path=mt5_path) if mt5_path else mt5.initialize()
-
         if not ok_init:
-
             return None
-
         try:
-
             conta = mt5.account_info()
-
             posicoes = mt5.positions_get() or []
-
             ordens_mt5 = mt5.orders_get() or []
-
-            lista = []
-
-            for p in posicoes:
-
-                lista.append({
-
+            lista = [
+                {
                     "ticket": int(p.ticket),
-
                     "simbolo": str(p.symbol),
-
                     "ativo": str(p.symbol).strip().upper(),
-
                     "lado": "COMPRA" if int(p.type) == 0 else "VENDA",
-
                     "lote": float(p.volume),
-
                     "preco_entrada": float(p.price_open),
-
                     "preco_atual": float(p.price_current),
-
                     "stop": float(p.sl),
-
                     "alvo": float(p.tp),
-
                     "lucro_usd": round(float(p.profit), 2),
-
                     "swap_usd": round(float(p.swap), 2),
-
                     "aberto_em": int(p.time),
-
                     "magic": int(getattr(p, "magic", 0)),
-
                     "comentario": str(getattr(p, "comment", "") or ""),
-
-                    "origem": (
-                        "GIRO"
-                        if (int(getattr(p, "magic", 0)) >= 20500000 or "giro" in str(getattr(p, "comment", "") or "").lower())
-                        else (
-                            "MACD"
-                            if (int(getattr(p, "magic", 0)) > 0 and str(p.symbol).strip().upper() in MACD_ZERO_ATIVOS)
-                            else ("TELEMETRIA" if int(getattr(p, "magic", 0)) > 0 else "MANUAL")
-                        )
+                    "origem": ExecutorSimulado._classificar_origem_posicao(
+                        p.symbol, int(getattr(p, "magic", 0)), getattr(p, "comment", "")
                     ),
-
-                })
-
+                }
+                for p in posicoes
+            ]
             tipos_ordem = {
-                2: "BUY LIMIT",
-                3: "SELL LIMIT",
-                4: "BUY STOP",
-                5: "SELL STOP",
-                6: "BUY STOP LIMIT",
-                7: "SELL STOP LIMIT",
+                2: "BUY LIMIT", 3: "SELL LIMIT", 4: "BUY STOP",
+                5: "SELL STOP", 6: "BUY STOP LIMIT", 7: "SELL STOP LIMIT",
             }
-
-            lista_ordens = []
-
-            for o in ordens_mt5:
-
-                lista_ordens.append({
-
+            lista_ordens = [
+                {
                     "ticket": int(o.ticket),
-
                     "simbolo": str(o.symbol),
-
                     "ativo": str(o.symbol).strip().upper(),
-
                     "tipo": tipos_ordem.get(int(o.type), f"ORDEM_{int(o.type)}"),
-
                     "lote": float(getattr(o, "volume_current", getattr(o, "volume_initial", 0.0))),
-
                     "preco_abertura": float(o.price_open),
-
                     "stop": float(o.sl),
-
                     "alvo": float(o.tp),
-
                     "magic": int(getattr(o, "magic", 0)),
-
-                })
-
+                }
+                for o in ordens_mt5
+            ]
             flut_total = round(sum(item["lucro_usd"] + item["swap_usd"] for item in lista), 2)
-
-            # Calcula PnL real realizado do dia de hoje (00:00 BRT -> agora) direto dos deals do MT5
             agora_brt = datetime.now(TZ_BRT)
-            data_brt = agora_brt.strftime("%Y-%m-%d")
             ini_brt_utc = agora_brt.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
             agora_utc_ts = time.time()
-
-            # Estima o fuso do relogio do servidor MT5 (XP/B3 = UTC-3 fixo; Tickmill = UTC+2/+3)
             moeda_conta = str(getattr(conta, "currency", "") or "").strip().upper() if conta else ""
-            srv_conta = str(getattr(conta, "server", "") or "").strip().upper() if conta else ""
-            eh_b3_env = (
-                str(_ENV_FILE or "").lower().endswith(".env.b3")
-                or str(DIR_CAMINHOS).lower().endswith("caminhos_b3")
-                or moeda_conta == "BRL"
-                or "XP" in srv_conta
-            )
-            if not moeda_conta:
-                moeda_conta = "BRL" if eh_b3_env else "USD"
-
-            if eh_b3_env:
-                offset_srv = -3 * 3600
-            else:
-                offset_srv = 2 * 3600
-                candidatos_tick = [item["simbolo"] for item in lista[:1]] + ["XAUUSD", "EURUSD", "GBPUSD", "AUDUSD"]
-                for sym_tk in candidatos_tick:
-                    tk_ref = mt5.symbol_info_tick(sym_tk)
-                    if tk_ref is not None and int(getattr(tk_ref, "time", 0) or 0) > 0:
-                        diff_s = float(tk_ref.time) - agora_utc_ts
-                        off_cand = int(round(diff_s / 3600.0) * 3600)
-                        # So confia no tick se estiver fresco (<= 5 min da hora cheia) e em fuso valido
-                        if abs(off_cand) <= 4 * 3600 and abs(diff_s - off_cand) <= 300.0:
-                            offset_srv = off_cand
-                            break
-
+            offset_srv = ExecutorSimulado._estimar_offset_servidor_mt5(conta, lista, mt5, agora_utc_ts)
             ini_srv_ts = ini_brt_utc.timestamp() + offset_srv
-            # Busca com folga de 24h para mapear abertura (magic/comment/preco) de posicoes abertas ontem e fechadas hoje
+            # Folga de 24h para mapear abertura (magic/comment/preco) de posicoes abertas ontem e fechadas hoje
             deals_brutos = mt5.history_deals_get(
                 datetime.fromtimestamp(ini_srv_ts - 86400.0, timezone.utc),
                 datetime.fromtimestamp(agora_utc_ts + offset_srv + 7200.0, timezone.utc),
             ) or []
-
-            aberturas_pos: Dict[int, Dict[str, Any]] = {}
-            for d in deals_brutos:
-                if int(getattr(d, "entry", -1)) == 0 and int(getattr(d, "type", -1)) in (0, 1):
-                    pid = int(getattr(d, "position_id", 0) or 0)
-                    if pid > 0:
-                        aberturas_pos[pid] = {
-                            "magic": int(getattr(d, "magic", 0) or 0),
-                            "comment": str(getattr(d, "comment", "") or ""),
-                            "price": float(getattr(d, "price", 0.0) or 0.0),
-                            "type": int(getattr(d, "type", -1)),
-                        }
-
-            def _classificar_origem_deal(d_obj: Any) -> str:
-                pid = int(getattr(d_obj, "position_id", 0) or 0)
-                ab = aberturas_pos.get(pid) or {}
-                mg_d = int(getattr(d_obj, "magic", 0) or 0)
-                mg_a = int(ab.get("magic") or 0)
-                cm_d = str(getattr(d_obj, "comment", "") or "").lower()
-                cm_a = str(ab.get("comment") or "").lower()
-                if mg_d >= 20500000 or mg_a >= 20500000 or "giro" in cm_d or "giro" in cm_a:
-                    return "GIRO"
-                sym_d = str(getattr(d_obj, "symbol", "") or "").strip().upper()
-                if mg_d > 0 or mg_a > 0 or "pontemacb3" in cm_a:
-                    if sym_d in MACD_ZERO_ATIVOS:
-                        return "MACD"
-                    return "TELEMETRIA"
-                return "MANUAL"
-
-            realizado_dia = 0.0
-            comissao_dia = 0.0
-            fechados_dia = 0
-            wins_dia = 0
-            losses_dia = 0
-            por_ativo_dia: Dict[str, Dict[str, Any]] = {}
-            por_origem_dia: Dict[str, Dict[str, Any]] = {
-                "MACD": {"realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0},
-                "TELEMETRIA": {"realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0},
-                "GIRO": {"realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0},
-                "MANUAL": {"realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0},
-            }
-            negocios_dia: List[Dict[str, Any]] = []
-            for d in deals_brutos:
-                if int(getattr(d, "type", -1)) not in (0, 1):
-                    continue
-                d_time = float(getattr(d, "time", 0) or 0.0)
-                if d_time < ini_srv_ts:
-                    continue
-                sym_d = str(getattr(d, "symbol", "") or "").strip().upper()
-                prof = float(getattr(d, "profit", 0.0) or 0.0)
-                comm = float(getattr(d, "commission", 0.0) or 0.0)
-                swap = float(getattr(d, "swap", 0.0) or 0.0)
-                liq_d = prof + comm + swap
-                origem_d = _classificar_origem_deal(d)
-                realizado_dia += liq_d
-                comissao_dia += comm
-                st_a = por_ativo_dia.setdefault(
-                    sym_d,
-                    {
-                        "realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0,
-                        "macd": 0, "telemetria": 0, "giro": 0, "manual": 0,
-                        "ultimo_preco": None, "ultima_origem": None, "ultimo_ts": None,
-                    },
-                )
-                st_a["realizado"] += liq_d
-                st_a["comissao"] += comm
-                st_o = por_origem_dia[origem_d]
-                st_o["realizado"] += liq_d
-                st_o["comissao"] += comm
-                entry_d = int(getattr(d, "entry", -1))
-                if entry_d in (1, 2, 3):
-                    fechados_dia += 1
-                    st_a["fechados"] += 1
-                    st_o["fechados"] += 1
-                    st_a[origem_d.lower()] = int(st_a.get(origem_d.lower()) or 0) + 1
-                    if liq_d > 0:
-                        wins_dia += 1
-                        st_a["wins"] += 1
-                        st_o["wins"] += 1
-                    elif liq_d < 0:
-                        losses_dia += 1
-                        st_a["losses"] += 1
-                        st_o["losses"] += 1
-                    pid = int(getattr(d, "position_id", 0) or 0)
-                    ab = aberturas_pos.get(pid) or {}
-                    px_saida = float(getattr(d, "price", 0.0) or 0.0)
-                    px_ent = float(ab.get("price") or 0.0)
-                    # Lado original da posicao: no fechamento (entry=OUT), deal type=1 (SELL) fechou COMPRA
-                    if ab.get("type") in (0, 1):
-                        lado_pos = "COMPRA" if ab["type"] == 0 else "VENDA"
-                    else:
-                        lado_pos = "COMPRA" if int(getattr(d, "type", 0)) == 1 else "VENDA"
-                    ts_iso = datetime.fromtimestamp(d_time - offset_srv, timezone.utc).isoformat()
-                    st_a["ultimo_preco"] = px_saida if px_saida > 0 else st_a["ultimo_preco"]
-                    st_a["ultima_origem"] = origem_d
-                    st_a["ultimo_ts"] = ts_iso
-                    negocios_dia.append({
-                        "ticket": int(getattr(d, "ticket", 0) or 0),
-                        "position_id": pid,
-                        "ts": ts_iso,
-                        "ativo": sym_d,
-                        "lado": lado_pos,
-                        "origem": origem_d,
-                        "lote": round(float(getattr(d, "volume", 0.0) or 0.0), 4),
-                        "preco_entrada": px_ent if px_ent > 0 else None,
-                        "preco_saida": px_saida if px_saida > 0 else None,
-                        "bruto": round(prof, 2),
-                        "comissao": round(comm, 2),
-                        "swap": round(swap, 2),
-                        "liquido": round(liq_d, 2),
-                        "resultado": "ACERTO" if liq_d > 0 else ("ERRO" if liq_d < 0 else "ZERO"),
-                        "comentario": str(getattr(d, "comment", "") or ""),
-                    })
-
-            for st_a in por_ativo_dia.values():
-                st_a["realizado"] = round(st_a["realizado"], 2)
-                st_a["comissao"] = round(st_a["comissao"], 2)
-            for st_o in por_origem_dia.values():
-                st_o["realizado"] = round(st_o["realizado"], 2)
-                st_o["comissao"] = round(st_o["comissao"], 2)
-
-            realizado_dia = round(realizado_dia, 2)
-            comissao_dia = round(comissao_dia, 2)
-            negocios_dia.sort(key=lambda item: (item["ts"], item["ticket"]))
-            negocios_recentes = negocios_dia[-200:]
-
+            resumo = ExecutorSimulado._resumir_deals_do_dia(deals_brutos, ini_srv_ts, offset_srv)
+            if not moeda_conta:
+                moeda_conta = "BRL" if offset_srv == -3 * 3600 else "USD"
             return {
-
                 "conta": int(conta.login) if conta else None,
-
                 "moeda": moeda_conta,
-
                 "saldo": round(float(conta.balance), 2) if conta else None,
-
                 "equity": round(float(conta.equity), 2) if conta else None,
-
                 "posicoes": lista,
-
                 "ordens": lista_ordens,
-
                 "pnl_total_usd": flut_total,
-
                 "dia": {
-                    "data_brt": data_brt,
-                    "realizado": realizado_dia,
-                    "comissao": comissao_dia,
+                    "data_brt": agora_brt.strftime("%Y-%m-%d"),
+                    "realizado": resumo["realizado"],
+                    "comissao": resumo["comissao"],
                     "flutuante": flut_total,
-                    "liquido": round(realizado_dia + flut_total, 2),
-                    "fechados": fechados_dia,
-                    "wins": wins_dia,
-                    "losses": losses_dia,
-                    "por_ativo": por_ativo_dia,
-                    "por_origem": por_origem_dia,
-                    "negocios": negocios_recentes,
+                    "liquido": round(resumo["realizado"] + flut_total, 2),
+                    "fechados": resumo["fechados"],
+                    "wins": resumo["wins"],
+                    "losses": resumo["losses"],
+                    "por_ativo": resumo["por_ativo"],
+                    "por_origem": resumo["por_origem"],
+                    "negocios": resumo["negocios"],
                 },
-
                 "atualizado_em": _agora().isoformat(),
-
             }
-
         finally:
-
             mt5.shutdown()
+
 
     @staticmethod
     def _modificar_sltp_ticket_mt5_sync(
