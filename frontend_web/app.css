@@ -75,28 +75,6 @@
             .yf-extra-painel:nth-child(n+2) { display: none; }
             #yf-multi-col { width: var(--multi-col-pct, 45%); min-width: 140px; }
         }
-        /* Indicadores MACD: altura ajustavel (escala + arraste da borda superior) */
-        #macd-grafico-canvas { height: var(--macd-altura-principal, 150px); }
-        #macd-alt-canvas { height: var(--macd-altura-alt, 132px); }
-        #macd-tick-canvas { height: var(--macd-altura-tick, 110px); }
-        .ind-resize-handle {
-            height: 10px;
-            margin-bottom: 2px;
-            cursor: ns-resize;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            touch-action: none;
-        }
-        .ind-resize-handle::before {
-            content: "";
-            width: 56px;
-            height: 4px;
-            border-radius: 9999px;
-            background: #3a3a3a;
-        }
-        .ind-resize-handle:hover::before,
-        .ind-resize-handle.arrastando::before { background: #00c805; }
         #yf-fs-resumo { display: none; }
         #yf-chart-card.yf-chart-fullscreen #yf-fs-resumo {
             display: inline-flex;

@@ -24,7 +24,6 @@
         const HIST_MAX = 120;
         const VELAS_MAX = 2000;
         // Serie do MACD sombra por tick: mais densa que o M1, mas limitada em memoria.
-        const MACD_TICK_MAX = 600;
         const JANELA_TAXA_MS = 10000;
         const LIMITE_SEM_SINAL_MS = 5000;
 
@@ -502,34 +501,6 @@
             serie.macdSinal.push(Number(dados.macd_sinal) || 0);
             if (serie.macd.length > HIST_MAX) { serie.macd.shift(); serie.macdTempos.shift(); serie.macdLinha.shift(); serie.macdSinal.shift(); }
             agendarSalvarMacd(ativo, serie);
-
-            // MACD sombra por tick (F0): serie paralela, so para comparacao visual.
-            const tick = dados.macd_tick;
-            if (tick && typeof tick === "object") {
-                if (!serie.macdTick) serie.macdTick = [];
-                if (!serie.macdTickTempos) serie.macdTickTempos = [];
-                if (!serie.macdTickLinha) serie.macdTickLinha = [];
-                if (!serie.macdTickSinal) serie.macdTickSinal = [];
-                if (!serie.macdTickPronto) serie.macdTickPronto = [];
-                serie.macdTick.push(Number(tick.hist) || 0);
-                serie.macdTickTempos.push(Math.floor(tempoAmostra / 1000));
-                serie.macdTickLinha.push(Number(tick.macd) || 0);
-                serie.macdTickSinal.push(Number(tick.sinal) || 0);
-                serie.macdTickPronto.push(!!tick.pronto);
-                if (serie.macdTick.length > MACD_TICK_MAX) {
-                    serie.macdTick.shift();
-                    serie.macdTickTempos.shift();
-                    serie.macdTickLinha.shift();
-                    serie.macdTickSinal.shift();
-                    serie.macdTickPronto.shift();
-                }
-                serie.macdTickAmostras = Number(tick.amostras) || 0;
-                serie.macdTickValido = !!tick.valido;
-                serie.macdTickViradas = Number(tick.viradas) || 0;
-                serie.macdComparacao = dados.macd_comparacao && typeof dados.macd_comparacao === "object"
-                    ? dados.macd_comparacao
-                    : null;
-            }
             if (deSnapshot) return;
             const marcas = chegadas[ativo] || (chegadas[ativo] = []);
             marcas.push(agora);
@@ -689,144 +660,41 @@
             }
             return { linha, hist };
         }
-        function macdAproximadoDasBarras(closes) {
-            return macdLinhaEHistograma(closes).hist;
-        }
-        // Filtro das janelas de compra/venda do MACD dedicado:
-        // - a janela de COMPRA abre assim que a linha MACD fica >= 0;
-        // - a janela de VENDA so abre depois de a linha MACD ficar < 0 por N barras seguidas;
-        // - dip do histograma com a linha MACD ainda positiva NAO abre janela de venda.
-        const MACD_JANELA_CONFIRMA_VENDA = 3;
-        function calcularJanelasMacd(linha, confirmaVenda) {
-            const estados = new Array(linha.length);
-            if (!linha.length) return estados;
-            const conf = Math.max(1, Math.round(Number(confirmaVenda) || MACD_JANELA_CONFIRMA_VENDA));
-            let janela = (Number(linha[0]) || 0) < 0 ? -1 : 1;
-            let negSeq = janela === -1 ? conf : 0;
-            for (let i = 0; i < linha.length; i++) {
-                const l = Number(linha[i]) || 0;
-                if (janela > 0) {
-                    if (l < 0) {
-                        negSeq++;
-                        if (negSeq >= conf) { janela = -1; negSeq = 0; }
-                    } else {
-                        negSeq = 0;
-                    }
-                } else if (l >= 0) {
-                    janela = 1;
-                    negSeq = 0;
-                } else {
-                    negSeq = 0;
-                }
-                estados[i] = janela;
-            }
-            return estados;
-        }
-        function atualizarBadgeJanelaMacd(estado, badgeId, prefixo) {
-            const badge = document.getElementById(badgeId || "macd-janela-badge");
-            if (!badge) return;
-            const pref = prefixo ? prefixo + " · " : "";
-            if (estado === 1) {
-                badge.innerText = pref + "JANELA COMPRA";
-                badge.className = "ml-2 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#00c805]/15 text-[#00c805]";
-            } else if (estado === -1) {
-                badge.innerText = pref + "JANELA VENDA";
-                badge.className = "ml-2 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#ff3b30]/15 text-[#ff3b30]";
-            } else {
-                badge.innerText = pref + "JANELA --";
-                badge.className = "ml-2 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#2a2a2a] text-[#9aa0a6]";
-            }
-        }
-        const MACD_PRESETS_JANELA = {
-            curta: { rotulo: "CURTA", confirmaVenda: 1 },
-            longa: { rotulo: "LONGA", confirmaVenda: 5 }
-        };
-        let macdAltPreset = "longa";
-        try {
-            const prefAlt = localStorage.getItem("b3_macd_alt_preset_v1");
-            if (prefAlt === "curta" || prefAlt === "longa") macdAltPreset = prefAlt;
-        } catch (e) {}
-        // Linhas MACD e de sinal no painel Direcao (preferencia lembrada).
-        let macdLinhasAtivas = true;
-        try { macdLinhasAtivas = localStorage.getItem("b3_macd_linhas_v1") !== "0"; } catch (e) {}
-        function alternarLinhasMacd() {
-            macdLinhasAtivas = !macdLinhasAtivas;
-            try { localStorage.setItem("b3_macd_linhas_v1", macdLinhasAtivas ? "1" : "0"); } catch (e) {}
-            const btn = document.getElementById("macd-linhas-btn");
-            if (btn) {
-                btn.innerText = "LINHAS: " + (macdLinhasAtivas ? "ON" : "OFF");
-                btn.className = macdLinhasAtivas
-                    ? "px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#38bdf8]/15 text-[#38bdf8] cursor-pointer"
-                    : "px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer";
-            }
-            atualizarMacdNoGrafico();
-        }
-        function definirPresetMacdAlt(preset) {
-            if (!MACD_PRESETS_JANELA[preset]) return;
-            macdAltPreset = preset;
-            try { localStorage.setItem("b3_macd_alt_preset_v1", preset); } catch (e) {}
-            atualizarBotoesMacdAlt();
-            atualizarMacdNoGrafico();
-        }
-        function atualizarBotoesMacdAlt() {
-            ["curta", "longa"].forEach((p) => {
-                const btn = document.getElementById("macd-alt-btn-" + p);
-                if (!btn) return;
-                btn.className = macdAltPreset === p
-                    ? "px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#00c805]/20 text-[#00c805] cursor-pointer"
-                    : "px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer";
-            });
-        }
-        function seriesMacdAlinhadas(histAtivo, barTimes, confirmaVenda) {
+
+        // Histograma MACD calculado nas mesmas barras do grafico de preco.
+        function seriesMacdAlinhadas(histAtivo, barTimes) {
             const valoresBarra = new Array(barTimes.length).fill(null);
-            const estadosBarra = new Array(barTimes.length).fill(null);
-            const linhaBarra = new Array(barTimes.length).fill(null);
             if (tipoGraficoSelecionado === "renko") {
                 const velas = (histAtivo.velas1m || [])
                     .filter((v) => v && Number(v.time) > 0 && Number(v.close) > 0)
                     .slice()
                     .sort((a, b) => Number(a.time) - Number(b.time));
                 if (velas.length >= 2) {
-                    const macdM1Obj = macdLinhaEHistograma(velas.map((v) => Number(v.close)));
-                    const macdM1 = macdM1Obj.hist;
-                    const linhaM1 = macdM1Obj.linha;
-                    const estadosM1 = calcularJanelasMacd(linhaM1, confirmaVenda);
+                    const macdM1 = macdLinhaEHistograma(velas.map((v) => Number(v.close))).hist;
                     const temposM1 = velas.map((v) => paraTempoGrafico(Number(v.time)));
                     let j = -1;
                     let ultimoVal = null;
-                    let ultimoEstado = null;
-                    let ultimaLinha = null;
                     for (let i = 0; i < barTimes.length; i++) {
                         const bt = Number(barTimes[i]);
                         while (j + 1 < temposM1.length && temposM1[j + 1] <= bt) {
                             j++;
                             ultimoVal = macdM1[j];
-                            ultimoEstado = estadosM1[j];
-                            ultimaLinha = linhaM1[j];
                         }
-                        if (ultimoVal !== null) {
-                            valoresBarra[i] = ultimoVal;
-                            estadosBarra[i] = ultimoEstado;
-                            linhaBarra[i] = ultimaLinha;
-                        }
+                        if (ultimoVal !== null) valoresBarra[i] = ultimoVal;
                     }
                 }
             }
             if (valoresBarra.every((v) => v === null)) {
                 const closes = fechamentosDasBarras(histAtivo, barTimes);
-                const macdObj = macdLinhaEHistograma(closes);
-                const aprox = macdObj.hist;
-                const estAprox = calcularJanelasMacd(macdObj.linha, confirmaVenda);
-                for (let i = 0; i < barTimes.length && i < aprox.length; i++) {
-                    valoresBarra[i] = aprox[i];
-                    estadosBarra[i] = estAprox[i];
-                    linhaBarra[i] = macdObj.linha[i];
+                const hist = macdLinhaEHistograma(closes).hist;
+                for (let i = 0; i < barTimes.length && i < hist.length; i++) {
+                    valoresBarra[i] = hist[i];
                 }
             }
-            return { valoresBarra, estadosBarra, linhaBarra };
+            return valoresBarra;
         }
 
-        // MACD alinhado ao eixo de tempo do grafico de preco (mesmas coordenadas X das barras).
+        // MACD dedicado: histograma alinhado ao eixo X do grafico de preco.
         function desenharMacdGrafico(canvas) {
             if (!canvas) return;
             const chart = graficoPrincipal;
@@ -848,27 +716,9 @@
             };
             if (!chart || !yfChart) { esperando(); return; }
             const histAtivo = historico[ativoSelecionado] || {};
-            const mt = histAtivo.macdTempos || [];
-            const mh = histAtivo.macd || [];
-            const n = Math.min(mt.length, mh.length);
-            if (n < 1) { esperando(); return; }
-            const samples = [];
-            for (let i = 0; i < n; i++) {
-                samples.push({ t: paraTempoGrafico(mt[i]), v: Number(mh[i]) || 0 });
-            }
-            samples.sort((a, b) => a.t - b.t);
             const barTimes = barrasDoGraficoAtual(histAtivo);
             if (!barTimes.length) { esperando(); return; }
-            // Histograma real: no Renko usa o MACD das velas M1 fechadas (mesma fonte do filtro),
-            // distribuido no eixo de tempo do grafico; nos demais tipos usa as barras do grafico.
-            const { valoresBarra, estadosBarra } = seriesMacdAlinhadas(histAtivo, barTimes);
-            const barras = [];
-            for (let i = 0; i < barTimes.length; i++) {
-                const v = valoresBarra[i];
-                if (v === null || !isFinite(v)) continue;
-                barras.push({ i, v, est: estadosBarra[i] === -1 ? -1 : 1 });
-            }
-            if (!barras.length) { esperando(); return; }
+            const valores = seriesMacdAlinhadas(histAtivo, barTimes);
             const ts = chart.timeScale();
             const range = ts.getVisibleLogicalRange();
             const i0 = range ? Math.max(0, Math.floor(range.from) - 1) : 0;
@@ -879,10 +729,15 @@
                 try { x = ts.timeToCoordinate(barTimes[i]); } catch (e) {}
                 xs[i] = x;
             }
-            const visiveis = barras.filter((b) => b.i >= i0 && b.i <= i1 && xs[b.i] !== null && xs[b.i] !== undefined);
+            const visiveis = [];
+            for (let i = i0; i <= i1; i++) {
+                const v = valores[i];
+                if (v === null || v === undefined || !isFinite(v)) continue;
+                if (xs[i] === null || xs[i] === undefined) continue;
+                visiveis.push({ i, v: Number(v) });
+            }
             if (!visiveis.length) { esperando(); return; }
             const maxAbs = Math.max(0.001, ...visiveis.map((b) => Math.abs(b.v)));
-            macdEscalaCompartilhada = maxAbs;
             const rectChart = yfChart.getBoundingClientRect();
             const rectCanvas = canvas.getBoundingClientRect();
             const offX = rectChart.left - rectCanvas.left;
@@ -892,446 +747,46 @@
             const alturaUtil = altura / 2 - 6;
             const escala = alturaUtil / maxAbs;
             const limitarH = (h) => Math.max(-alturaUtil, Math.min(alturaUtil, h));
-            desenharEixosMacd(ctx, largura, altura, yZero, escala, maxAbs);
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(offX, 0, paneW, altura);
-            ctx.clip();
+            // linha zero na largura do painel de preco
             ctx.strokeStyle = "#3a3a3a";
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(offX, yZero);
             ctx.lineTo(offX + paneW, yZero);
             ctx.stroke();
-            // Faixas de fundo das janelas (verde = compra; vermelho = venda).
-            let faixaXIni = null, faixaEst = null;
-            const fecharFaixaJanela = (xEnd) => {
-                if (faixaXIni === null) return;
-                ctx.fillStyle = faixaEst > 0 ? "rgba(0,200,5,0.07)" : "rgba(255,59,48,0.08)";
-                ctx.fillRect(faixaXIni, 0, Math.max(1, xEnd - faixaXIni), altura);
-                faixaXIni = null;
-            };
-            visiveis.forEach((b) => {
-                const x = offX + xs[b.i];
-                const est = b.est === -1 ? -1 : 1;
-                if (faixaXIni === null || est !== faixaEst) {
-                    fecharFaixaJanela(x);
-                    faixaXIni = x;
-                    faixaEst = est;
-                }
-            });
-            fecharFaixaJanela(offX + paneW);
-            const corBarraJanela = (b) => {
-                if (b.est > 0) return b.v >= 0 ? "#00c805" : "#1c8c4a";
-                return b.v <= 0 ? "#ff3b30" : "#a94442";
-            };
-            const primeiro = visiveis[0];
-            const ultimoVis = visiveis[visiveis.length - 1];
-            const passoPx = (visiveis.length > 1 && ultimoVis.i > primeiro.i)
-                ? Math.abs(xs[ultimoVis.i] - xs[primeiro.i]) / (ultimoVis.i - primeiro.i)
-                : 4;
-            if (passoPx < 1.2) {
-                // Muitas barras (ex.: Renko): agrega por coluna de pixel para ocupar toda a largura.
-                const colunas = new Map();
-                visiveis.forEach((b) => {
-                    const x = Math.round(offX + xs[b.i]);
-                    colunas.set(x, { v: b.v, est: b.est });
-                });
-                colunas.forEach((item, x) => {
-                    const v = item.v;
-                    const h = limitarH(v * escala);
-                    ctx.fillStyle = corBarraJanela(item);
-                    if (v >= 0) ctx.fillRect(x, yZero - h, 1, h);
-                    else ctx.fillRect(x, yZero, 1, -h);
-                });
-            } else {
-                visiveis.forEach((b) => {
-                    const x = offX + xs[b.i];
-                    const barW = Math.max(1, Math.min(8, passoPx * 0.7));
-                    const h = limitarH(b.v * escala);
-                    ctx.fillStyle = corBarraJanela(b);
-                    if (b.v >= 0) ctx.fillRect(x - barW / 2, yZero - h, barW, h);
-                    else ctx.fillRect(x - barW / 2, yZero, barW, -h);
-                });
-            }
-            // Linhas MACD e de sinal por cima do histograma (leitura classica do indicador).
-            const serie = (v) => (isFinite(v) ? limitarH(Number(v) * escala) : null);
-            const linhaMacd = histAtivo.macdLinha || [];
-            const linhaSinal = histAtivo.macdSinal || [];
-            const temLinha = macdLinhasAtivas && linhaMacd.length && linhaSinal.length;
-            if (temLinha) {
-                const desenharLinha = (valores, cor, grossura) => {
-                    ctx.strokeStyle = cor;
-                    ctx.lineWidth = grossura;
-                    ctx.beginPath();
-                    let ativa = false;
-                    visiveis.forEach((b) => {
-                        const y = serie(valores[b.i]);
-                        if (y === null) { ativa = false; return; }
-                        const x = offX + xs[b.i];
-                        if (!ativa) { ctx.moveTo(x, yZero - y); ativa = true; }
-                        else ctx.lineTo(x, yZero - y);
-                    });
-                    ctx.stroke();
-                };
-                desenharLinha(linhaSinal, MACD_CORES.sinal, 1.0);
-                desenharLinha(linhaMacd, MACD_CORES.linha, 1.4);
-            }
-            ctx.restore();
-            const ultimaBarraJanela = barras[barras.length - 1];
-            atualizarBadgeJanelaMacd(ultimaBarraJanela ? ultimaBarraJanela.est : null);
-            try {
-                if (window.EstudosChart && window.EstudosChart.desenharSobreposicaoMacd) {
-                    window.EstudosChart.desenharSobreposicaoMacd(ctx, { canvas, yfChart, paneW, altura });
-                }
-            } catch (e) {}
-        }
-
-        // Indicador alternativo: mesma janela do MACD, mas com as barras espelhadas.
-        // Na janela de COMPRA todas as barras sobem (as negativas sao refletidas para cima);
-        // na janela de VENDA todas descem (as positivas sao refletidas para baixo).
-        function desenharMacdAlternativo(canvas) {
-            if (!canvas) return;
-            atualizarBotoesMacdAlt();
-            const chart = graficoPrincipal;
-            const yfChart = document.getElementById("yf-chart");
-            const dpr = window.devicePixelRatio || 1;
-            const largura = canvas.clientWidth || 300;
-            const altura = canvas.clientHeight || 100;
-            if (canvas.width !== Math.round(largura * dpr) || canvas.height !== Math.round(altura * dpr)) {
-                canvas.width = Math.round(largura * dpr);
-                canvas.height = Math.round(altura * dpr);
-            }
-            const ctx = canvas.getContext("2d");
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.clearRect(0, 0, largura, altura);
-            const preset = MACD_PRESETS_JANELA[macdAltPreset] || MACD_PRESETS_JANELA.longa;
-            const esperando = () => {
-                atualizarBadgeJanelaMacd(null, "macd-alt-badge", preset.rotulo);
-                ctx.fillStyle = "#9aa0a6";
-                ctx.font = "12px monospace";
-                ctx.fillText("Aguardando dados...", 10, altura / 2);
-            };
-            if (!chart || !yfChart) { esperando(); return; }
-            const histAtivo = historico[ativoSelecionado] || {};
-            const mt = histAtivo.macdTempos || [];
-            const mh = histAtivo.macd || [];
-            if (Math.min(mt.length, mh.length) < 1) { esperando(); return; }
-            const barTimes = barrasDoGraficoAtual(histAtivo);
-            if (!barTimes.length) { esperando(); return; }
-            const { valoresBarra, estadosBarra, linhaBarra } = seriesMacdAlinhadas(histAtivo, barTimes, preset.confirmaVenda);
-            const barras = [];
-            for (let i = 0; i < barTimes.length; i++) {
-                const v = valoresBarra[i];
-                if (v === null || !isFinite(v)) continue;
-                barras.push({
-                    i,
-                    v,
-                    est: estadosBarra[i] === -1 ? -1 : 1,
-                    linha: isFinite(linhaBarra[i]) ? Number(linhaBarra[i]) : 0
-                });
-            }
-            if (!barras.length) { esperando(); return; }
-            const ts = chart.timeScale();
-            const range = ts.getVisibleLogicalRange();
-            const i0 = range ? Math.max(0, Math.floor(range.from) - 1) : 0;
-            const i1 = range ? Math.min(barTimes.length - 1, Math.ceil(range.to) + 1) : barTimes.length - 1;
-            const xs = [];
-            for (let i = i0; i <= i1; i++) {
-                let x = null;
-                try { x = ts.timeToCoordinate(barTimes[i]); } catch (e) {}
-                xs[i] = x;
-            }
-            const visiveis = barras.filter((b) => b.i >= i0 && b.i <= i1 && xs[b.i] !== null && xs[b.i] !== undefined);
-            if (!visiveis.length) { esperando(); return; }
-            // Mesma escala do painel Direcao quando ele tem mais magnitude:
-            // os dois paineis ficam comparaveis lado a lado.
-            const maxAbsProprio = Math.max(0.001, ...visiveis.map((b) => Math.max(Math.abs(b.v), Math.abs(b.linha || 0))));
-            const maxAbs = Math.max(maxAbsProprio, macdEscalaCompartilhada);
-            const rectChart = yfChart.getBoundingClientRect();
-            const rectCanvas = canvas.getBoundingClientRect();
-            const offX = rectChart.left - rectCanvas.left;
-            let paneW = rectChart.width;
-            try { paneW = ts.width() || paneW; } catch (e) {}
-            const yZero = altura / 2;
-            const alturaUtil = altura / 2 - 5;
-            const escala = alturaUtil / maxAbs;
-            const limitarH = (h) => Math.max(-alturaUtil, Math.min(alturaUtil, h));
-            desenharEixosMacd(ctx, largura, altura, yZero, escala, maxAbs);
             ctx.save();
             ctx.beginPath();
             ctx.rect(offX, 0, paneW, altura);
             ctx.clip();
-            ctx.strokeStyle = "#3a3a3a";
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(offX, yZero);
-            ctx.lineTo(offX + paneW, yZero);
-            ctx.stroke();
-            let faixaXIni = null, faixaEst = null;
-            const fecharFaixaJanela = (xEnd) => {
-                if (faixaXIni === null) return;
-                ctx.fillStyle = faixaEst > 0 ? "rgba(0,200,5,0.07)" : "rgba(255,59,48,0.08)";
-                ctx.fillRect(faixaXIni, 0, Math.max(1, xEnd - faixaXIni), altura);
-                faixaXIni = null;
-            };
-            visiveis.forEach((b) => {
-                const x = offX + xs[b.i];
-                const est = b.est === -1 ? -1 : 1;
-                if (faixaXIni === null || est !== faixaEst) {
-                    fecharFaixaJanela(x);
-                    faixaXIni = x;
-                    faixaEst = est;
-                }
-            });
-            fecharFaixaJanela(offX + paneW);
-            const corBarraEspelho = (b) => {
-                if (b.est > 0) return b.v >= 0 ? "#00c805" : "#5fd38d";
-                return b.v <= 0 ? "#ff3b30" : "#e0665c";
-            };
             const primeiro = visiveis[0];
             const ultimoVis = visiveis[visiveis.length - 1];
             const passoPx = (visiveis.length > 1 && ultimoVis.i > primeiro.i)
                 ? Math.abs(xs[ultimoVis.i] - xs[primeiro.i]) / (ultimoVis.i - primeiro.i)
                 : 4;
-            const yBarra = (b) => {
-                const h = Math.max(1, limitarH(Math.abs(b.v) * escala));
-                return b.est > 0 ? yZero - h : yZero + h;
-            };
             if (passoPx < 1.2) {
                 const colunas = new Map();
                 visiveis.forEach((b) => {
-                    const x = Math.round(offX + xs[b.i]);
-                    colunas.set(x, b);
+                    colunas.set(Math.round(offX + xs[b.i]), b);
                 });
                 colunas.forEach((b, x) => {
-                    const yTop = yBarra(b);
-                    ctx.fillStyle = corBarraEspelho(b);
-                    ctx.fillRect(x, Math.min(yZero, yTop), 1, Math.abs(yTop - yZero));
+                    const h = limitarH(b.v * escala);
+                    ctx.fillStyle = b.v >= 0 ? "#00c805" : "#ff3b30";
+                    if (b.v >= 0) ctx.fillRect(x, yZero - h, 1, h);
+                    else ctx.fillRect(x, yZero, 1, -h);
                 });
             } else {
                 const barW = Math.max(1, Math.min(8, passoPx * 0.7));
                 visiveis.forEach((b) => {
                     const x = offX + xs[b.i];
-                    const yTop = yBarra(b);
-                    ctx.fillStyle = corBarraEspelho(b);
-                    ctx.fillRect(x - barW / 2, Math.min(yZero, yTop), barW, Math.abs(yTop - yZero));
-                });
-            }
-            // Linha MACD por cima das barras espelhadas (direcao).
-            ctx.strokeStyle = "rgba(226,232,240,0.9)";
-            ctx.lineWidth = 1.2;
-            ctx.beginPath();
-            let desenhandoLinha = false;
-            visiveis.forEach((b) => {
-                const x = offX + xs[b.i];
-                const y = yZero - limitarH((b.linha || 0) * escala);
-                if (!desenhandoLinha) { ctx.moveTo(x, y); desenhandoLinha = true; }
-                else ctx.lineTo(x, y);
-            });
-            ctx.stroke();
-            ctx.restore();
-            const ultimaBarraJanela = barras[barras.length - 1];
-            atualizarBadgeJanelaMacd(ultimaBarraJanela ? ultimaBarraJanela.est : null, "macd-alt-badge", preset.rotulo);
-            const elVal = document.getElementById("macd-alt-valor");
-            if (elVal && ultimaBarraJanela) {
-                const v = Number(ultimaBarraJanela.v) || 0;
-                elVal.innerText = (v >= 0 ? "+" : "") + v.toFixed(4);
-                elVal.className = `text-xs font-mono font-bold ${v >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
-            }
-            try {
-                if (window.EstudosChart && window.EstudosChart.desenharSobreposicaoMacd) {
-                    window.EstudosChart.desenharSobreposicaoMacd(ctx, { canvas, yfChart, paneW, altura });
-                }
-            } catch (e) {}
-        }
-
-        // ------------------------------------------------- MACD sombra por tick
-        // Painel F0: mostra o MACD calculado sobre ticks (mid bid/ask) ao lado do M1.
-        // Nao representa ordens: e comparacao visual entre as duas fontes.
-        let macdTickAtivo = true;
-        try { macdTickAtivo = localStorage.getItem("b3_macd_tick_v1") !== "0"; } catch (e) {}
-
-        function atualizarBotaoMacdTick() {
-            const btn = document.getElementById("macd-tick-btn");
-            if (btn) {
-                btn.innerText = macdTickAtivo ? "TICK: ON" : "TICK: OFF";
-                btn.className = macdTickAtivo
-                    ? "px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#38bdf8]/15 text-[#38bdf8] hover:opacity-90 cursor-pointer"
-                    : "px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer";
-            }
-            // display inline evita conflito entre as classes utilitarias block/hidden.
-            const canvas = document.getElementById("macd-tick-canvas");
-            if (canvas) canvas.style.display = macdTickAtivo ? "" : "none";
-            const alca = document.querySelector('[data-ind-resize="tick"]');
-            if (alca) alca.style.display = macdTickAtivo ? "" : "none";
-        }
-
-        function alternarMacdTick() {
-            macdTickAtivo = !macdTickAtivo;
-            try { localStorage.setItem("b3_macd_tick_v1", macdTickAtivo ? "1" : "0"); } catch (e) {}
-            atualizarBotaoMacdTick();
-            atualizarMacdNoGrafico();
-        }
-
-        function atualizarBadgeMacdTick(pronto, comp, amostras) {
-            const badge = document.getElementById("macd-tick-badge");
-            if (badge) {
-                if (pronto) {
-                    badge.innerText = `PRONTO ${Number(amostras) || 0}`;
-                    badge.className = "px-1 py-0.5 rounded text-[9px] font-mono font-bold bg-[#00c805]/15 text-[#00c805]";
-                } else if (Number(amostras) > 0) {
-                    badge.innerText = `ESQUENTANDO ${Number(amostras) || 0}`;
-                    badge.className = "px-1 py-0.5 rounded text-[9px] font-mono font-bold bg-[#fbbf24]/15 text-[#fbbf24]";
-                } else {
-                    badge.innerText = "SEM DADOS";
-                    badge.className = "px-1 py-0.5 rounded text-[9px] font-mono font-bold bg-[#2a2a2a] text-[#9aa0a6]";
-                }
-            }
-            const con = document.getElementById("macd-tick-concordancia");
-            if (!con) return;
-            const seta = (v) => (v > 0 ? "▲" : v < 0 ? "▼" : "·");
-            const ladoM1 = comp ? Number(comp.lado_m1) || 0 : 0;
-            const ladoTick = comp ? Number(comp.lado_tick) || 0 : 0;
-            let rotulo = `M1 ${seta(ladoM1)} · TICK ${seta(ladoTick)}`;
-            let classe = "text-[9px] font-mono text-[#6b7280]";
-            if (comp && comp.concorda) {
-                rotulo += " · OK";
-                classe = "text-[9px] font-mono text-[#00c805]";
-            } else if (comp && ladoM1 !== 0 && ladoTick !== 0 && ladoM1 !== ladoTick) {
-                rotulo += " · DIVERGE";
-                classe = "text-[9px] font-mono text-[#ff3b30]";
-            }
-            con.innerText = rotulo;
-            con.className = classe;
-        }
-
-        // Barras do MACD tick posicionadas pelo tempo real de cada amostra.
-        function desenharMacdTick(canvas) {
-            if (!canvas) return;
-            atualizarBotaoMacdTick();
-            const chart = graficoPrincipal;
-            const yfChart = document.getElementById("yf-chart");
-            const dpr = window.devicePixelRatio || 1;
-            const largura = canvas.clientWidth || 300;
-            const altura = canvas.clientHeight || 110;
-            if (canvas.width !== Math.round(largura * dpr) || canvas.height !== Math.round(altura * dpr)) {
-                canvas.width = Math.round(largura * dpr);
-                canvas.height = Math.round(altura * dpr);
-            }
-            const ctx = canvas.getContext("2d");
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.clearRect(0, 0, largura, altura);
-            const histAtivo = historico[ativoSelecionado] || {};
-            const tt = histAtivo.macdTickTempos || [];
-            const hv = histAtivo.macdTick || [];
-            const hp = histAtivo.macdTickPronto || [];
-            const hl = histAtivo.macdTickLinha || [];
-            const hs = histAtivo.macdTickSinal || [];
-            const n = Math.min(tt.length, hv.length);
-            const esperando = (texto) => {
-                ctx.fillStyle = "#9aa0a6";
-                ctx.font = "11px monospace";
-                ctx.fillText(texto, 10, altura / 2);
-            };
-            // Badge usa o estado real da ultima amostra, inclusive nas saidas antecipadas.
-            atualizarBadgeMacdTick(hp.length ? !!hp[hp.length - 1] : false, histAtivo.macdComparacao, histAtivo.macdTickAmostras);
-            if (n < 1) { esperando("MACD sombra: aguardando ticks..."); return; }
-            if (!chart || !yfChart) { esperando("MACD sombra: grafico indisponivel"); return; }
-            const ts = chart.timeScale();
-            const pontos = [];
-            for (let i = 0; i < n; i++) {
-                const v = Number(hv[i]);
-                if (!isFinite(v)) continue;
-                let x = null;
-                try { x = ts.timeToCoordinate(paraTempoGrafico(Number(tt[i]) || 0)); } catch (e) { x = null; }
-                if (x === null || x === undefined) continue;
-                pontos.push({
-                    x,
-                    v,
-                    linha: Number(hl[i]) || 0,
-                    sinal: Number(hs[i]) || 0,
-                    pronto: hp[i] !== false,
-                });
-            }
-            if (!pontos.length) { esperando("MACD sombra: fora da janela visivel"); return; }
-            const maxAbs = Math.max(0.001, ...pontos.map((p) => Math.abs(p.v)));
-            const rectChart = yfChart.getBoundingClientRect();
-            const rectCanvas = canvas.getBoundingClientRect();
-            const offX = rectChart.left - rectCanvas.left;
-            let paneW = rectChart.width;
-            try { paneW = ts.width() || paneW; } catch (e) {}
-            const yZero = altura / 2;
-            const alturaUtil = altura / 2 - 6;
-            const escala = alturaUtil / maxAbs;
-            const limitarH = (h) => Math.max(-alturaUtil, Math.min(alturaUtil, h));
-            desenharEixosMacd(ctx, largura, altura, yZero, escala, maxAbs);
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(offX, 0, paneW, altura);
-            ctx.clip();
-            ctx.strokeStyle = "#3a3a3a";
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(offX, yZero);
-            ctx.lineTo(offX + paneW, yZero);
-            ctx.stroke();
-            const visiveis = pontos.filter((p) => p.x >= 0 && p.x <= paneW);
-            if (!visiveis.length) { ctx.restore(); esperando("MACD sombra: fora da janela visivel"); return; }
-            const passoPx = visiveis.length > 1
-                ? (visiveis[visiveis.length - 1].x - visiveis[0].x) / (visiveis.length - 1)
-                : 4;
-            // Pronto = cor cheia; esquentando = cor esmaecida (nao confiavel ainda).
-            const corBarra = (p) => {
-                if (!p.pronto) return p.v >= 0 ? "rgba(0,200,5,0.30)" : "rgba(255,59,48,0.30)";
-                return p.v >= 0 ? MACD_CORES.compra : MACD_CORES.venda;
-            };
-            if (passoPx < 1.2) {
-                const colunas = new Map();
-                visiveis.forEach((p) => colunas.set(Math.round(offX + p.x), p));
-                colunas.forEach((p, x) => {
-                    const h = Math.max(1, limitarH(p.v * escala));
-                    ctx.fillStyle = corBarra(p);
-                    if (p.v >= 0) ctx.fillRect(x, yZero - h, 1, h);
-                    else ctx.fillRect(x, yZero, 1, -h);
-                });
-            } else {
-                const barW = Math.max(1, Math.min(6, passoPx * 0.7));
-                visiveis.forEach((p) => {
-                    const h = Math.max(1, limitarH(p.v * escala));
-                    const x = offX + p.x;
-                    ctx.fillStyle = corBarra(p);
-                    if (p.v >= 0) ctx.fillRect(x - barW / 2, yZero - h, barW, h);
+                    const h = limitarH(b.v * escala);
+                    ctx.fillStyle = b.v >= 0 ? "#00c805" : "#ff3b30";
+                    if (b.v >= 0) ctx.fillRect(x - barW / 2, yZero - h, barW, h);
                     else ctx.fillRect(x - barW / 2, yZero, barW, -h);
                 });
             }
-            if (macdLinhasAtivas) {
-                const desenharLinha = (seletor, cor, grossura) => {
-                    ctx.strokeStyle = cor;
-                    ctx.lineWidth = grossura;
-                    ctx.beginPath();
-                    let ativa = false;
-                    visiveis.forEach((p) => {
-                        const valor = seletor(p);
-                        if (!isFinite(valor)) { ativa = false; return; }
-                        const y = yZero - limitarH(Number(valor) * escala);
-                        if (!ativa) { ctx.moveTo(offX + p.x, y); ativa = true; }
-                        else ctx.lineTo(offX + p.x, y);
-                    });
-                    ctx.stroke();
-                };
-                desenharLinha((p) => p.sinal, MACD_CORES.sinal, 1.0);
-                desenharLinha((p) => p.linha, MACD_CORES.linha, 1.4);
-            }
             ctx.restore();
-            const ultimo = pontos[pontos.length - 1];
-            const elVal = document.getElementById("macd-tick-valor");
-            if (elVal) {
-                elVal.innerText = (ultimo.v >= 0 ? "+" : "") + ultimo.v.toFixed(4);
-                elVal.className = `font-bold ${ultimo.v >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
-            }
-            atualizarBadgeMacdTick(!!ultimo.pronto, histAtivo.macdComparacao, histAtivo.macdTickAmostras);
         }
+
 
         function atualizarFrescor() {            const agora = Date.now();
             ORDEM_ATIVOS.forEach((ativo) => {
@@ -2248,17 +1703,9 @@
             const mostrar = macdGraficoAtivo && paginaVisivel;
             if (painel) painel.classList.toggle("hidden", !mostrar);
             if (!mostrar) return;
-            atualizarBotoesMacdAlt();
             const canvas = document.getElementById("macd-grafico-canvas");
             const serie = (historico[ativoSelecionado] || {}).macd || [];
             if (canvas && canvas.clientWidth > 0 && canvas.clientHeight > 0) desenharMacdGrafico(canvas);
-            const canvasAlt = document.getElementById("macd-alt-canvas");
-            if (canvasAlt && canvasAlt.clientWidth > 0 && canvasAlt.clientHeight > 0) desenharMacdAlternativo(canvasAlt);
-            atualizarBotaoMacdTick();
-            const canvasTick = document.getElementById("macd-tick-canvas");
-            if (macdTickAtivo && canvasTick && canvasTick.clientWidth > 0 && canvasTick.clientHeight > 0) {
-                desenharMacdTick(canvasTick);
-            }
             const ultimo = serie.length ? serie[serie.length - 1] : 0;
             const el = document.getElementById("macd-valor2");
             if (el) {
@@ -2267,58 +1714,6 @@
             }
         }
 
-        // Escala compartilhada pelos dois paineis: a mesma altura representa o
-        // mesmo valor no Direcao e no Alternativo, facilitando a comparacao.
-        let macdEscalaCompartilhada = 0.001;
-        const MACD_CORES = {
-            fundo: "#121212",
-            grade: "#1f1f1f",
-            zero: "#4a4a4a",
-            texto: "#6b7280",
-            compra: "#00c805",
-            venda: "#ff3b30",
-            sinal: "#fbbf24",
-            linha: "#38bdf8",
-        };
-
-        function prepararMacdCanvas(canvas) {
-            const dpr = window.devicePixelRatio || 1;
-            const largura = canvas.clientWidth || 300;
-            const altura = canvas.clientHeight || 120;
-            if (canvas.width !== Math.round(largura * dpr) || canvas.height !== Math.round(altura * dpr)) {
-                canvas.width = Math.round(largura * dpr);
-                canvas.height = Math.round(altura * dpr);
-            }
-            const ctx = canvas.getContext("2d");
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.clearRect(0, 0, largura, altura);
-            return { ctx, largura, altura };
-        }
-
-        // Rotulos de valor na borda direita e linha zero com "0" identificado.
-        function desenharEixosMacd(ctx, largura, altura, yZero, escala, maxAbs) {
-            ctx.fillStyle = MACD_CORES.grade;
-            [0.25, 0.75].forEach((fracao) => {
-                const y = yZero - (altura / 2 - 6) * fracao;
-                ctx.fillRect(0, Math.round(y) + 0.5, largura, 1);
-                ctx.fillRect(0, Math.round(2 * yZero - y) + 0.5, largura, 1);
-            });
-            ctx.fillStyle = MACD_CORES.zero;
-            ctx.fillRect(0, Math.round(yZero) + 0.5, largura, 1);
-            ctx.fillStyle = MACD_CORES.texto;
-            ctx.font = "9px monospace";
-            ctx.textAlign = "right";
-            ctx.textBaseline = "middle";
-            const valor = (fracao) => {
-                const v = maxAbs * fracao;
-                return (v >= 100 ? v.toFixed(0) : v.toFixed(2));
-            };
-            ctx.fillText("0", largura - 4, yZero - 7);
-            ctx.fillText("+" + valor(1), largura - 4, 10);
-            ctx.fillText("-" + valor(1), largura - 4, altura - 10);
-            ctx.textAlign = "left";
-            ctx.textBaseline = "alphabetic";
-        }
 
         function atualizarBotaoMacdGrafico() {
             const btn = document.getElementById("btn-macd-grafico");
@@ -2327,94 +1722,8 @@
             btn.className = macdGraficoAtivo
                 ? "px-2 py-1 text-[11px] font-semibold rounded bg-[#00c805]/20 text-[#00c805] hover:opacity-90 cursor-pointer"
                 : "px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer";
-            const box = document.getElementById("indicadores-altura-box");
-            if (box) {
-                box.classList.toggle("hidden", !macdGraficoAtivo);
-                box.classList.toggle("inline-flex", macdGraficoAtivo);
-            }
         }
 
-        // Alturas independentes dos paineis MACD (px). O slider escala os dois juntos;
-        // os handles arrastam um painel de cada vez.
-        const MACD_ALTURA_BASE = { principal: 150, alternativo: 132, tick: 110, minPx: 76, maxPx: 390 };
-        let alturaPrincipalPx = MACD_ALTURA_BASE.principal;
-        let alturaAltPx = MACD_ALTURA_BASE.alternativo;
-        let alturaTickPx = MACD_ALTURA_BASE.tick;
-        try {
-            const a = parseFloat(localStorage.getItem("b3_macd_altura_principal_v1") || "");
-            const b = parseFloat(localStorage.getItem("b3_macd_altura_alt_v1") || "");
-            const c = parseFloat(localStorage.getItem("b3_macd_altura_tick_v1") || "");
-            if (isFinite(a)) alturaPrincipalPx = a;
-            if (isFinite(b)) alturaAltPx = b;
-            if (isFinite(c)) alturaTickPx = c;
-        } catch (e) {}
-        function clampAlturaMacd(v) { return Math.max(MACD_ALTURA_BASE.minPx, Math.min(MACD_ALTURA_BASE.maxPx, Math.round(v))); }
-        function aplicarAlturasMacd() {
-            alturaPrincipalPx = clampAlturaMacd(alturaPrincipalPx);
-            alturaAltPx = clampAlturaMacd(alturaAltPx);
-            alturaTickPx = clampAlturaMacd(alturaTickPx);
-            document.documentElement.style.setProperty("--macd-altura-principal", `${alturaPrincipalPx}px`);
-            document.documentElement.style.setProperty("--macd-altura-alt", `${alturaAltPx}px`);
-            document.documentElement.style.setProperty("--macd-altura-tick", `${alturaTickPx}px`);
-            const pct = Math.max(50, Math.min(260, Math.round((alturaPrincipalPx / MACD_ALTURA_BASE.principal) * 100)));
-            const range = document.getElementById("indicadores-altura");
-            if (range && Number(range.value) !== pct) range.value = String(pct);
-            const rotulo = document.getElementById("indicadores-altura-valor");
-            if (rotulo) rotulo.innerText = `${pct}%`;
-            if (macdGraficoAtivo) requestAnimationFrame(() => atualizarMacdNoGrafico());
-        }
-        function definirEscalaIndicadores(valor) {
-            const n = Number(valor);
-            if (!isFinite(n)) return;
-            const pct = Math.max(50, Math.min(260, Math.round(n)));
-            alturaPrincipalPx = Math.max(MACD_ALTURA_BASE.minPx, Math.round(MACD_ALTURA_BASE.principal * pct / 100));
-            alturaAltPx = Math.max(MACD_ALTURA_BASE.minPx, Math.round(MACD_ALTURA_BASE.alternativo * pct / 100));
-            alturaTickPx = Math.max(MACD_ALTURA_BASE.minPx, Math.round(MACD_ALTURA_BASE.tick * pct / 100));
-            try {
-                localStorage.setItem("b3_macd_altura_principal_v1", String(alturaPrincipalPx));
-                localStorage.setItem("b3_macd_altura_alt_v1", String(alturaAltPx));
-                localStorage.setItem("b3_macd_altura_tick_v1", String(alturaTickPx));
-            } catch (e) {}
-            aplicarAlturasMacd();
-        }
-        function iniciarAlcasIndicadores() {
-            document.querySelectorAll("[data-ind-resize]").forEach((alca) => {
-                const qual = alca.dataset.indResize;
-                const canvasId = qual === "alternativo"
-                    ? "macd-alt-canvas"
-                    : (qual === "tick" ? "macd-tick-canvas" : "macd-grafico-canvas");
-                alca.addEventListener("pointerdown", (ev) => {
-                    ev.preventDefault();
-                    const canvas = document.getElementById(canvasId);
-                    if (!canvas) return;
-                    alca.classList.add("arrastando");
-                    try { alca.setPointerCapture(ev.pointerId); } catch (e) {}
-                    const yInicial = ev.clientY;
-                    const alturaInicial = canvas.getBoundingClientRect().height;
-                    const mover = (e2) => {
-                        const novaAltura = clampAlturaMacd(alturaInicial + (yInicial - e2.clientY));
-                        if (qual === "alternativo") alturaAltPx = novaAltura;
-                        else if (qual === "tick") alturaTickPx = novaAltura;
-                        else alturaPrincipalPx = novaAltura;
-                        aplicarAlturasMacd();
-                    };
-                    const soltar = () => {
-                        alca.classList.remove("arrastando");
-                        window.removeEventListener("pointermove", mover);
-                        window.removeEventListener("pointerup", soltar);
-                        window.removeEventListener("pointercancel", soltar);
-                        try {
-                            localStorage.setItem("b3_macd_altura_principal_v1", String(alturaPrincipalPx));
-                            localStorage.setItem("b3_macd_altura_alt_v1", String(alturaAltPx));
-                            localStorage.setItem("b3_macd_altura_tick_v1", String(alturaTickPx));
-                        } catch (e) {}
-                    };
-                    window.addEventListener("pointermove", mover);
-                    window.addEventListener("pointerup", soltar);
-                    window.addEventListener("pointercancel", soltar);
-                });
-            });
-        }
         function alternarMacdGrafico() {
             macdGraficoAtivo = !macdGraficoAtivo;
             try { localStorage.setItem("b3_macd_grafico_v1", macdGraficoAtivo ? "1" : "0"); } catch (e) {}
@@ -6016,8 +5325,6 @@
         atualizarSeletorMercado();
         atualizarBotaoEspelharOrdens();
         atualizarBotaoMacdGrafico();
-        iniciarAlcasIndicadores();
-        aplicarAlturasMacd();
         renderizarTimeframes();
         renderizarTiposGrafico();
         mostrarPagina("grafico");

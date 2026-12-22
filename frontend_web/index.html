@@ -209,12 +209,6 @@
 
                             <button id="btn-espelhar-ordens" type="button" onclick="alternarEspelharOrdens()" title="Mostrar/ocultar ordens MT5 e Giro Hedge no gráfico" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#00c805]/20 text-[#00c805] hover:opacity-90 cursor-pointer">Ordens: ON</button>
                             <button id="btn-macd-grafico" type="button" onclick="alternarMacdGrafico()" title="Mostrar/ocultar indicador de direção (MACD) no gráfico" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer">MACD: OFF</button>
-                            <span id="indicadores-altura-box" class="hidden items-center gap-1.5 bg-[#121212] border border-[#2a2a2a] rounded-lg px-2 py-1" title="Escala de altura dos indicadores MACD (principal e alternativo). Também é possível arrastar a borda superior de cada painel.">
-                                <span class="text-[11px] text-[#9aa0a6]">Ind.</span>
-                                <input id="indicadores-altura" type="range" min="50" max="260" step="5" value="100" oninput="definirEscalaIndicadores(this.value)" class="w-20 accent-[#00c805] cursor-pointer" title="Altura dos indicadores (50% a 260%)" />
-                                <span id="indicadores-altura-valor" class="text-[10px] font-mono text-slate-300 w-9 text-right">100%</span>
-                                <button type="button" onclick="definirEscalaIndicadores(100)" title="Restaurar altura padrão dos indicadores" class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#2a2a2a] text-slate-200 hover:bg-[#3a3a3a] cursor-pointer">↺</button>
-                            </span>
                             <button id="btn-multi-grafico" type="button" onclick="alternarMultiGrafico()" title="Mostrar ate 4 graficos ao mesmo tempo na tela principal (duplo clique num painel extra leva o ativo para o grafico principal)" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-slate-100 hover:bg-[#3a3a3a] cursor-pointer">⊞</button>
                             <span id="multi-controles" class="hidden items-center gap-1.5 bg-[#121212] border border-[#2a2a2a] rounded-lg px-2 py-1" title="Escala de tamanho do grafico: ajuste a largura da area dos graficos extras ou divida a tela em partes iguais">
                                 <span class="text-[11px] text-[#9aa0a6]">Extra</span>
@@ -291,54 +285,12 @@
             </section>
             <!-- Painel dedicado do MACD (janela separada, nao mistura com o grafico de preco) -->
             <section id="macd-painel" class="hidden px-3 pb-2 shrink-0">
-                <div class="yf-card macd-card p-2 flex flex-col gap-1">
-                    <div class="flex items-center justify-between gap-2 shrink-0 flex-wrap">
-                        <div class="flex items-center gap-2 min-w-0">
-                            <h2 class="text-[11px] font-bold uppercase tracking-wider text-white truncate">Direcao <span id="macd-janela-badge" class="ml-1 px-1 py-0.5 rounded text-[9px] font-mono font-bold bg-[#2a2a2a] text-[#9aa0a6]">JANELA --</span></h2>
-                            <span class="text-[#3a3a3a]">|</span>
-                            <h2 class="text-[11px] font-bold uppercase tracking-wider text-white truncate">Alternativo <span id="macd-alt-badge" class="ml-1 px-1 py-0.5 rounded text-[9px] font-mono font-bold bg-[#2a2a2a] text-[#9aa0a6]">JANELA --</span></h2>
-                        </div>
-                        <div class="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-                            <span class="flex items-center gap-1 text-[10px] font-mono" title="Histograma MACD (bps): ultimo valor do painel Direcao">
-                                <span class="text-[#6b7280]">HIST</span>
-                                <span id="macd-valor2" class="font-bold text-slate-300">0.0000</span>
-                            </span>
-                            <span class="flex items-center gap-1 text-[10px] font-mono" title="Histograma do painel Alternativo (preset selecionado)">
-                                <span class="text-[#6b7280]">ALT</span>
-                                <span id="macd-alt-valor" class="font-bold text-slate-300">0.0000</span>
-                            </span>
-                            <span class="w-px h-3 bg-[#2a2a2a]"></span>
-                            <button id="macd-linhas-btn" type="button" onclick="alternarLinhasMacd()" title="Mostrar/ocultar as linhas MACD e de sinal no painel Direcao" class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer">LINHAS: ON</button>
-                            <button id="macd-alt-btn-curta" type="button" onclick="definirPresetMacdAlt('curta')" title="Venda confirma com 1 barra negativa (janela curta)" class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] cursor-pointer">CURTA 1</button>
-                            <button id="macd-alt-btn-longa" type="button" onclick="definirPresetMacdAlt('longa')" title="Venda confirma com 5 barras negativas (janela longa)" class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] cursor-pointer">LONGA 5</button>
-                        </div>
+                <div class="yf-card p-2.5 flex flex-col" style="height:150px;">
+                    <div class="flex items-center justify-between mb-1 shrink-0">
+                        <h2 class="text-xs font-bold uppercase tracking-wider text-white">Indicador de Direcao (MACD) - janela dedicada</h2>
+                        <span id="macd-valor2" class="text-sm font-mono font-bold text-slate-300">0.0000</span>
                     </div>
-                    <div class="ind-resize-handle" data-ind-resize="principal" title="Arraste para ajustar a altura do indicador"></div>
-                    <canvas id="macd-grafico-canvas" class="w-full shrink-0 rounded bg-[#121212]/60 border border-[#2a2a2a] block"></canvas>
-                    <div class="flex items-center gap-2 shrink-0 mt-1 mb-0.5">
-                        <span class="text-[9px] font-mono uppercase tracking-wider text-[#6b7280]">Alternativo · espelhado</span>
-                        <span class="flex-1 h-px bg-[#2a2a2a]"></span>
-                    </div>
-                    <div class="ind-resize-handle" data-ind-resize="alternativo" title="Arraste para ajustar a altura do indicador"></div>
-                    <canvas id="macd-alt-canvas" class="w-full shrink-0 rounded bg-[#121212]/60 border border-[#2a2a2a] block"></canvas>
-                    <div id="macd-tick-bloco" class="flex flex-col gap-1 mt-1">
-                        <div class="flex items-center justify-between gap-2 shrink-0 flex-wrap">
-                            <span class="flex items-center gap-2 min-w-0">
-                                <span class="text-[9px] font-mono uppercase tracking-wider text-[#6b7280]">Tick · sombra (F0)</span>
-                                <span id="macd-tick-badge" class="px-1 py-0.5 rounded text-[9px] font-mono font-bold bg-[#2a2a2a] text-[#9aa0a6]">SEM DADOS</span>
-                                <span id="macd-tick-concordancia" class="text-[9px] font-mono text-[#6b7280]">M1 -- · TICK --</span>
-                            </span>
-                            <span class="flex items-center gap-2">
-                                <span class="flex items-center gap-1 text-[10px] font-mono" title="Histograma do MACD calculado sobre ticks (nao alimenta ordens)">
-                                    <span class="text-[#6b7280]">TICK</span>
-                                    <span id="macd-tick-valor" class="font-bold text-slate-300">0.0000</span>
-                                </span>
-                                <button id="macd-tick-btn" type="button" onclick="alternarMacdTick()" title="Mostrar/ocultar o painel sombra do MACD por tick" class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#38bdf8]/15 text-[#38bdf8] hover:opacity-90 cursor-pointer">TICK: ON</button>
-                            </span>
-                        </div>
-                        <div class="ind-resize-handle" data-ind-resize="tick" title="Arraste para ajustar a altura do indicador"></div>
-                        <canvas id="macd-tick-canvas" class="w-full shrink-0 rounded bg-[#121212]/60 border border-[#2a2a2a] block"></canvas>
-                    </div>
+                    <canvas id="macd-grafico-canvas" class="w-full rounded bg-[#121212]/60 border border-[#2a2a2a] block" style="height:120px;"></canvas>
                 </div>
             </section>
             </div>
@@ -843,6 +795,6 @@
         </main>
     </div>
 
-    <script src="/app.js?v=20261221a"></script>
+    <script src="/app.js?v=20261222b"></script>
 </body>
 </html>
