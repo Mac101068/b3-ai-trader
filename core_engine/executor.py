@@ -194,7 +194,13 @@ MACD_ZERO_ATIVOS = {
 MACD_STOP_TICKS = max(0.0, float(os.getenv("EXECUTOR_MACD_STOP_TICKS", "2")))
 
 # Contrato (lote MT5) fixo da ordem mae do MACD, independente do Giro.
+
 MACD_ZERO_LOTE = max(0.0, float(os.getenv("EXECUTOR_MACD_ZERO_LOTE", "0.5")))
+
+# Tempo maximo de espera pela confirmacao de execucao do MT5 (s).
+
+MT5_CONFIRMACAO_S = max(0.0, float(os.getenv("EXECUTOR_MT5_CONFIRMACAO_S", "3.0")))
+
 
 # Tempo de bloqueio de reentrada no mesmo lado apos fechamento manual (X).
 MACD_BLOQUEIO_MANUAL_S = max(0.0, float(os.getenv("EXECUTOR_MACD_BLOQUEIO_MANUAL_S", "300")))
@@ -1128,6 +1134,11 @@ class ExecutorSimulado:
 
         # Tickets cujo SL/TP foi ajustado manualmente pelo operador no grafico (protege contra sobrescrita do TP PM)
         self._tickets_sltp_manual: "set[int]" = set()
+
+        # Confirmacao da execucao MT5: uma ordem por vez, espera o resultado da ponte.
+        self._ordem_lock = asyncio.Lock()
+        self._ordem_futuro: Optional[asyncio.Future] = None
+        self._ordem_esperada: Optional[tuple[str, float]] = None
 
     # ------------------------------------------------------------------ estado
 
@@ -2454,23 +2465,11 @@ class ExecutorSimulado:
 
         )
 
-        self.abertas[ativo] = posicao
-
-        self.ultima_entrada[ativo] = posicao.aberto_monotonic
-
-        self.estatisticas["entradas"] += 1
-
-        posicao.rastreador_id = self._iniciar_rastreador(
-            ativo,
-            contexto.get("lado_original") or lado,
-            preco,
-            "entrada",
-            lado_executado=lado,
-            sinal_invertido=bool(contexto.get("sinal_invertido")),
-            features=contexto.get("features"),
-        )
-
         enviado_mt5 = False
+
+        lote_mt5: Optional[float] = None
+
+        resultado_mt5: Optional[Dict[str, Any]] = None
 
         if ENVIAR_MT5:
 
@@ -2512,23 +2511,109 @@ class ExecutorSimulado:
 
                 lote_mt5 = lote_custom if lote_custom and lote_custom > 0 else await self._lote_para_ativo(simbodo)
 
-                enviado_mt5 = _enviar_ordem_mt5(
+                async with self._ordem_lock:
 
-                    simbodo,
+                    futuro = asyncio.get_running_loop().create_future()
 
-                    lado,
+                    self._ordem_futuro = futuro
 
-                    posicao.preco_entrada,
+                    self._ordem_esperada = (
 
-                    stop_bps_ordem,
+                        "COMPRA" if lado == "COMPRA" else "VENDA",
 
-                    alvo_bps_ordem,
+                        round(float(lote_mt5), 2),
 
-                    point,
+                    )
 
-                    lote=lote_mt5,
+                    try:
 
-                )
+                        enviado_mt5 = _enviar_ordem_mt5(
+
+                            simbodo,
+
+                            lado,
+
+                            posicao.preco_entrada,
+
+                            stop_bps_ordem,
+
+                            alvo_bps_ordem,
+
+                            point,
+
+                            lote=lote_mt5,
+
+                        )
+
+                        if enviado_mt5 and MT5_CONFIRMACAO_S > 0:
+
+                            try:
+
+                                resultado_mt5 = await asyncio.wait_for(
+
+                                    asyncio.shield(futuro), timeout=MT5_CONFIRMACAO_S
+
+                                )
+
+                            except asyncio.TimeoutError:
+
+                                resultado_mt5 = None
+
+                    finally:
+
+                        self._ordem_futuro = None
+
+                        self._ordem_esperada = None
+
+                if enviado_mt5 and resultado_mt5 is None and MT5_CONFIRMACAO_S > 0:
+
+                    logger.warning(
+
+                        "MT5 sem confirmacao de execucao para %s %s em %.1fs; mantendo registro",
+
+                        simbodo, lado, MT5_CONFIRMACAO_S,
+
+                    )
+
+                elif enviado_mt5 and resultado_mt5 is not None:
+
+                    ok_mt5 = resultado_mt5.get("ok") is True or str(resultado_mt5.get("ok")).lower() == "true"
+
+                    try:
+
+                        retcode_mt5 = int(resultado_mt5.get("retcode") or 0)
+
+                    except (TypeError, ValueError):
+
+                        retcode_mt5 = 0
+
+                    if not (ok_mt5 or retcode_mt5 in (10008, 10009)):
+
+                        logger.warning(
+
+                            "ORDEM RECUSADA pelo MT5 ativo=%s %s lote=%s comando=%s retcode=%s; entrada nao registrada",
+
+                            ativo, lado, lote_mt5, resultado_mt5.get("comando"), retcode_mt5,
+
+                        )
+
+                        return
+
+        self.abertas[ativo] = posicao
+
+        self.ultima_entrada[ativo] = posicao.aberto_monotonic
+
+        self.estatisticas["entradas"] += 1
+
+        posicao.rastreador_id = self._iniciar_rastreador(
+            ativo,
+            contexto.get("lado_original") or lado,
+            preco,
+            "entrada",
+            lado_executado=lado,
+            sinal_invertido=bool(contexto.get("sinal_invertido")),
+            features=contexto.get("features"),
+        )
 
         logger.info(
 
@@ -4494,6 +4579,42 @@ class ExecutorSimulado:
                 if req_id:
                     await self.redis.set(f"b3:cmd:resp:{req_id}", json.dumps(res_tel), ex=20)
 
+    async def escutar_execucoes(self) -> None:
+        """Recebe os resultados de execucao MT5 publicados pela ponte.
+
+        Usado para confirmar a ordem enviada em _abrir: se o MT5 recusar,
+        a entrada nao e registrada como real nem como simulada.
+        """
+        pubsub = self.redis.pubsub()
+        await pubsub.subscribe(CANAL_EXECUCAO)
+        logger.info("escutando execucoes MT5 em %s", CANAL_EXECUCAO)
+        try:
+            async for mensagem in pubsub.listen():
+                if mensagem.get("type") != "message":
+                    continue
+                payload = self._decodificar(mensagem.get("data"))
+                if not isinstance(payload, dict) or payload.get("tipo") != "execucao":
+                    continue
+                futuro = self._ordem_futuro
+                esperada = self._ordem_esperada
+                if futuro is None or futuro.done() or esperada is None:
+                    continue
+                comando = str(payload.get("comando") or "").upper()
+                if comando not in {"COMPRA", "VENDA"}:
+                    continue
+                try:
+                    lote = round(float(payload.get("lotes") or 0.0), 2)
+                except (TypeError, ValueError):
+                    continue
+                if (comando, lote) != esperada:
+                    continue
+                futuro.set_result(payload)
+        finally:
+            try:
+                await pubsub.unsubscribe(CANAL_EXECUCAO)
+            except Exception:
+                pass
+
     async def escutar(self) -> None:
 
         pubsub = self.redis.pubsub()
@@ -4649,6 +4770,8 @@ async def main() -> None:
         await asyncio.gather(
 
             executor.escutar(),
+
+            executor.escutar_execucoes(),
 
             executor.varrer_timeouts(),
 
