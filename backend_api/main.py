@@ -15,7 +15,7 @@ from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketD
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from models import ComandoControle, ConfiguracaoRenkoAtivo, ConfiguracaoRisco, ControleAtivo, SegurancaUSDAtivo
+from models import ATIVOS_MONITORADOS, ComandoControle, ConfiguracaoRenkoAtivo, ConfiguracaoRisco, ControleAtivo, SegurancaUSDAtivo
 from redis import asyncio as aioredis
 
 try:
@@ -87,6 +87,16 @@ def _eh_perfil_b3() -> bool:
 
 def _moeda_perfil() -> str:
     return "BRL" if _eh_perfil_b3() else "USD"
+
+
+def _ativos_padrao_perfil() -> List[str]:
+    """Ativos padrao do perfil ativo (B3: EXECUTOR_ATIVOS do .env.b3)."""
+    env = _ler_env_perfil()
+    brutos = env.get("EXECUTOR_ATIVOS") or ""
+    ativos = [a.strip().upper() for a in str(brutos).split(",") if a.strip()]
+    if not ativos and not _eh_perfil_b3():
+        ativos = list(ATIVOS_MONITORADOS)
+    return ativos
 
 
 def _simbolo_moeda(moeda: Optional[str] = None) -> str:
@@ -622,6 +632,7 @@ async def obter_status() -> dict:
         "moeda": _moeda_perfil(),
         "simbolo_moeda": _simbolo_moeda(),
         "configuracao_risco": configuracao,
+        "ativos_padrao": _ativos_padrao_perfil(),
         "controle_ativos": controles,
         "renko_blocos": renko_blocos,
     }

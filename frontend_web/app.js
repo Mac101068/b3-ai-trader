@@ -2,13 +2,17 @@
         const API_URL = "";
         const WS_URL = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/telemetria`;
         const ATIVOS_OCULTOS = new Set(["USDBRL", "HK50"]);
-        const ATIVOS_SEED = ["USTEC", "US500", "USDJPY", "BTCUSD"];
+        // No perfil B3 nao existe seed Forex: a lista vem da config/telemetria (WIN/WDO).
+        const PERFIL_B3_LOCAL = location.port === "8001" || location.pathname.startsWith("/b3");
+        const ATIVOS_SEED = PERFIL_B3_LOCAL ? [] : ["USTEC", "US500", "USDJPY", "BTCUSD"];
         let ativosConhecidos = ATIVOS_SEED.slice();
         let ORDEM_ATIVOS = ativosConhecidos;
         let autorizadosAtuais = [];
         function garantirAtivo(ativo) {
             ativo = String(ativo || "").trim().toUpperCase();
             if (!ativo || ativo === "DESCONHECIDO" || ATIVOS_OCULTOS.has(ativo)) return "";
+            // O painel B3 so aceita contratos da B3 (nunca ativos Forex/cripto).
+            if (ehPerfilB3() && !ehAtivoB3(ativo)) return "";
             if (!ativosConhecidos.includes(ativo)) {
                 ativosConhecidos.push(ativo);
                 ORDEM_ATIVOS = ativosConhecidos;
@@ -19,6 +23,8 @@
         const LIMITE_LOGS = 200;
         const HIST_MAX = 120;
         const VELAS_MAX = 2000;
+        // Serie do MACD sombra por tick: mais densa que o M1, mas limitada em memoria.
+        const MACD_TICK_MAX = 600;
         const JANELA_TAXA_MS = 10000;
         const LIMITE_SEM_SINAL_MS = 5000;
 
@@ -41,7 +47,7 @@
         let pnlRealizadoUsdTotal = null;
         let ultimoExecutor = null;
 
-        let ativoSelecionado = "USTEC";
+        let ativoSelecionado = PERFIL_B3_LOCAL ? "" : "USTEC";
         let timeframeSelecionado = "1m";
         let tipoGraficoSelecionado = "renko";
         // zoom/pan do grafico principal
@@ -446,7 +452,7 @@
             recebidoEm[ativo] = tempoAmostra;
             const tsEa = Date.parse(dados.ts || "");
             ultimoTsEa[ativo] = isNaN(tsEa) ? agora : tsEa;
-            const serie = historico[ativo] || (historico[ativo] = { precos: [], deltas: [], tempos: [], velas1m: [], macd: [], macdTempos: [], macdLinha: [], macdSinal: [] });
+            const serie = historico[ativo] || (historico[ativo] = { precos: [], deltas: [], tempos: [], velas1m: [], macd: [], macdTempos: [], macdLinha: [], macdSinal: [], macdTick: [], macdTickTempos: [], macdTickLinha: [], macdTickSinal: [], macdTickPronto: [] });
             if (!serie.tempos) serie.tempos = [];
             if (!serie.velas1m) serie.velas1m = [];
             if (!serie.macd) serie.macd = [];
@@ -496,6 +502,34 @@
             serie.macdSinal.push(Number(dados.macd_sinal) || 0);
             if (serie.macd.length > HIST_MAX) { serie.macd.shift(); serie.macdTempos.shift(); serie.macdLinha.shift(); serie.macdSinal.shift(); }
             agendarSalvarMacd(ativo, serie);
+
+            // MACD sombra por tick (F0): serie paralela, so para comparacao visual.
+            const tick = dados.macd_tick;
+            if (tick && typeof tick === "object") {
+                if (!serie.macdTick) serie.macdTick = [];
+                if (!serie.macdTickTempos) serie.macdTickTempos = [];
+                if (!serie.macdTickLinha) serie.macdTickLinha = [];
+                if (!serie.macdTickSinal) serie.macdTickSinal = [];
+                if (!serie.macdTickPronto) serie.macdTickPronto = [];
+                serie.macdTick.push(Number(tick.hist) || 0);
+                serie.macdTickTempos.push(Math.floor(tempoAmostra / 1000));
+                serie.macdTickLinha.push(Number(tick.macd) || 0);
+                serie.macdTickSinal.push(Number(tick.sinal) || 0);
+                serie.macdTickPronto.push(!!tick.pronto);
+                if (serie.macdTick.length > MACD_TICK_MAX) {
+                    serie.macdTick.shift();
+                    serie.macdTickTempos.shift();
+                    serie.macdTickLinha.shift();
+                    serie.macdTickSinal.shift();
+                    serie.macdTickPronto.shift();
+                }
+                serie.macdTickAmostras = Number(tick.amostras) || 0;
+                serie.macdTickValido = !!tick.valido;
+                serie.macdTickViradas = Number(tick.viradas) || 0;
+                serie.macdComparacao = dados.macd_comparacao && typeof dados.macd_comparacao === "object"
+                    ? dados.macd_comparacao
+                    : null;
+            }
             if (deSnapshot) return;
             const marcas = chegadas[ativo] || (chegadas[ativo] = []);
             marcas.push(agora);
@@ -1112,8 +1146,194 @@
             } catch (e) {}
         }
 
-        function atualizarFrescor() {
-            const agora = Date.now();
+        // ------------------------------------------------- MACD sombra por tick
+        // Painel F0: mostra o MACD calculado sobre ticks (mid bid/ask) ao lado do M1.
+        // Nao representa ordens: e comparacao visual entre as duas fontes.
+        let macdTickAtivo = true;
+        try { macdTickAtivo = localStorage.getItem("b3_macd_tick_v1") !== "0"; } catch (e) {}
+
+        function atualizarBotaoMacdTick() {
+            const btn = document.getElementById("macd-tick-btn");
+            if (btn) {
+                btn.innerText = macdTickAtivo ? "TICK: ON" : "TICK: OFF";
+                btn.className = macdTickAtivo
+                    ? "px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#38bdf8]/15 text-[#38bdf8] hover:opacity-90 cursor-pointer"
+                    : "px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer";
+            }
+            // display inline evita conflito entre as classes utilitarias block/hidden.
+            const canvas = document.getElementById("macd-tick-canvas");
+            if (canvas) canvas.style.display = macdTickAtivo ? "" : "none";
+            const alca = document.querySelector('[data-ind-resize="tick"]');
+            if (alca) alca.style.display = macdTickAtivo ? "" : "none";
+        }
+
+        function alternarMacdTick() {
+            macdTickAtivo = !macdTickAtivo;
+            try { localStorage.setItem("b3_macd_tick_v1", macdTickAtivo ? "1" : "0"); } catch (e) {}
+            atualizarBotaoMacdTick();
+            atualizarMacdNoGrafico();
+        }
+
+        function atualizarBadgeMacdTick(pronto, comp, amostras) {
+            const badge = document.getElementById("macd-tick-badge");
+            if (badge) {
+                if (pronto) {
+                    badge.innerText = `PRONTO ${Number(amostras) || 0}`;
+                    badge.className = "px-1 py-0.5 rounded text-[9px] font-mono font-bold bg-[#00c805]/15 text-[#00c805]";
+                } else if (Number(amostras) > 0) {
+                    badge.innerText = `ESQUENTANDO ${Number(amostras) || 0}`;
+                    badge.className = "px-1 py-0.5 rounded text-[9px] font-mono font-bold bg-[#fbbf24]/15 text-[#fbbf24]";
+                } else {
+                    badge.innerText = "SEM DADOS";
+                    badge.className = "px-1 py-0.5 rounded text-[9px] font-mono font-bold bg-[#2a2a2a] text-[#9aa0a6]";
+                }
+            }
+            const con = document.getElementById("macd-tick-concordancia");
+            if (!con) return;
+            const seta = (v) => (v > 0 ? "▲" : v < 0 ? "▼" : "·");
+            const ladoM1 = comp ? Number(comp.lado_m1) || 0 : 0;
+            const ladoTick = comp ? Number(comp.lado_tick) || 0 : 0;
+            let rotulo = `M1 ${seta(ladoM1)} · TICK ${seta(ladoTick)}`;
+            let classe = "text-[9px] font-mono text-[#6b7280]";
+            if (comp && comp.concorda) {
+                rotulo += " · OK";
+                classe = "text-[9px] font-mono text-[#00c805]";
+            } else if (comp && ladoM1 !== 0 && ladoTick !== 0 && ladoM1 !== ladoTick) {
+                rotulo += " · DIVERGE";
+                classe = "text-[9px] font-mono text-[#ff3b30]";
+            }
+            con.innerText = rotulo;
+            con.className = classe;
+        }
+
+        // Barras do MACD tick posicionadas pelo tempo real de cada amostra.
+        function desenharMacdTick(canvas) {
+            if (!canvas) return;
+            atualizarBotaoMacdTick();
+            const chart = graficoPrincipal;
+            const yfChart = document.getElementById("yf-chart");
+            const dpr = window.devicePixelRatio || 1;
+            const largura = canvas.clientWidth || 300;
+            const altura = canvas.clientHeight || 110;
+            if (canvas.width !== Math.round(largura * dpr) || canvas.height !== Math.round(altura * dpr)) {
+                canvas.width = Math.round(largura * dpr);
+                canvas.height = Math.round(altura * dpr);
+            }
+            const ctx = canvas.getContext("2d");
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, largura, altura);
+            const histAtivo = historico[ativoSelecionado] || {};
+            const tt = histAtivo.macdTickTempos || [];
+            const hv = histAtivo.macdTick || [];
+            const hp = histAtivo.macdTickPronto || [];
+            const hl = histAtivo.macdTickLinha || [];
+            const hs = histAtivo.macdTickSinal || [];
+            const n = Math.min(tt.length, hv.length);
+            const esperando = (texto) => {
+                ctx.fillStyle = "#9aa0a6";
+                ctx.font = "11px monospace";
+                ctx.fillText(texto, 10, altura / 2);
+            };
+            // Badge usa o estado real da ultima amostra, inclusive nas saidas antecipadas.
+            atualizarBadgeMacdTick(hp.length ? !!hp[hp.length - 1] : false, histAtivo.macdComparacao, histAtivo.macdTickAmostras);
+            if (n < 1) { esperando("MACD sombra: aguardando ticks..."); return; }
+            if (!chart || !yfChart) { esperando("MACD sombra: grafico indisponivel"); return; }
+            const ts = chart.timeScale();
+            const pontos = [];
+            for (let i = 0; i < n; i++) {
+                const v = Number(hv[i]);
+                if (!isFinite(v)) continue;
+                let x = null;
+                try { x = ts.timeToCoordinate(paraTempoGrafico(Number(tt[i]) || 0)); } catch (e) { x = null; }
+                if (x === null || x === undefined) continue;
+                pontos.push({
+                    x,
+                    v,
+                    linha: Number(hl[i]) || 0,
+                    sinal: Number(hs[i]) || 0,
+                    pronto: hp[i] !== false,
+                });
+            }
+            if (!pontos.length) { esperando("MACD sombra: fora da janela visivel"); return; }
+            const maxAbs = Math.max(0.001, ...pontos.map((p) => Math.abs(p.v)));
+            const rectChart = yfChart.getBoundingClientRect();
+            const rectCanvas = canvas.getBoundingClientRect();
+            const offX = rectChart.left - rectCanvas.left;
+            let paneW = rectChart.width;
+            try { paneW = ts.width() || paneW; } catch (e) {}
+            const yZero = altura / 2;
+            const alturaUtil = altura / 2 - 6;
+            const escala = alturaUtil / maxAbs;
+            const limitarH = (h) => Math.max(-alturaUtil, Math.min(alturaUtil, h));
+            desenharEixosMacd(ctx, largura, altura, yZero, escala, maxAbs);
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(offX, 0, paneW, altura);
+            ctx.clip();
+            ctx.strokeStyle = "#3a3a3a";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(offX, yZero);
+            ctx.lineTo(offX + paneW, yZero);
+            ctx.stroke();
+            const visiveis = pontos.filter((p) => p.x >= 0 && p.x <= paneW);
+            if (!visiveis.length) { ctx.restore(); esperando("MACD sombra: fora da janela visivel"); return; }
+            const passoPx = visiveis.length > 1
+                ? (visiveis[visiveis.length - 1].x - visiveis[0].x) / (visiveis.length - 1)
+                : 4;
+            // Pronto = cor cheia; esquentando = cor esmaecida (nao confiavel ainda).
+            const corBarra = (p) => {
+                if (!p.pronto) return p.v >= 0 ? "rgba(0,200,5,0.30)" : "rgba(255,59,48,0.30)";
+                return p.v >= 0 ? MACD_CORES.compra : MACD_CORES.venda;
+            };
+            if (passoPx < 1.2) {
+                const colunas = new Map();
+                visiveis.forEach((p) => colunas.set(Math.round(offX + p.x), p));
+                colunas.forEach((p, x) => {
+                    const h = Math.max(1, limitarH(p.v * escala));
+                    ctx.fillStyle = corBarra(p);
+                    if (p.v >= 0) ctx.fillRect(x, yZero - h, 1, h);
+                    else ctx.fillRect(x, yZero, 1, -h);
+                });
+            } else {
+                const barW = Math.max(1, Math.min(6, passoPx * 0.7));
+                visiveis.forEach((p) => {
+                    const h = Math.max(1, limitarH(p.v * escala));
+                    const x = offX + p.x;
+                    ctx.fillStyle = corBarra(p);
+                    if (p.v >= 0) ctx.fillRect(x - barW / 2, yZero - h, barW, h);
+                    else ctx.fillRect(x - barW / 2, yZero, barW, -h);
+                });
+            }
+            if (macdLinhasAtivas) {
+                const desenharLinha = (seletor, cor, grossura) => {
+                    ctx.strokeStyle = cor;
+                    ctx.lineWidth = grossura;
+                    ctx.beginPath();
+                    let ativa = false;
+                    visiveis.forEach((p) => {
+                        const valor = seletor(p);
+                        if (!isFinite(valor)) { ativa = false; return; }
+                        const y = yZero - limitarH(Number(valor) * escala);
+                        if (!ativa) { ctx.moveTo(offX + p.x, y); ativa = true; }
+                        else ctx.lineTo(offX + p.x, y);
+                    });
+                    ctx.stroke();
+                };
+                desenharLinha((p) => p.sinal, MACD_CORES.sinal, 1.0);
+                desenharLinha((p) => p.linha, MACD_CORES.linha, 1.4);
+            }
+            ctx.restore();
+            const ultimo = pontos[pontos.length - 1];
+            const elVal = document.getElementById("macd-tick-valor");
+            if (elVal) {
+                elVal.innerText = (ultimo.v >= 0 ? "+" : "") + ultimo.v.toFixed(4);
+                elVal.className = `font-bold ${ultimo.v >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
+            }
+            atualizarBadgeMacdTick(!!ultimo.pronto, histAtivo.macdComparacao, histAtivo.macdTickAmostras);
+        }
+
+        function atualizarFrescor() {            const agora = Date.now();
             ORDEM_ATIVOS.forEach((ativo) => {
                 const card = document.getElementById(`card-${ativo}`);
                 if (!card) return;
@@ -1152,7 +1372,7 @@
                 if (dados.tipo === "snapshot") { aplicarSnapshot(dados); return; }
                 if (dados.tipo === "ia") { renderizarIA(dados.ia || {}, true); return; }
                 if (dados.tipo === "executor") { renderizarExecutor(dados.executor); return; }
-                if (dados.tipo === "mt5") { mt5Dados = dados.mt5_posicoes || null; renderizarMt5Posicoes(mt5Dados); renderizarPosicoesSimuladas(posicoesSimuladas); atualizarPnlTopo(); atualizarLinhasOrdensGrafico(); return; }
+                if (dados.tipo === "mt5") { mt5Dados = dados.mt5_posicoes || null; renderizarMt5Posicoes(mt5Dados); renderizarPosicoesSimuladas(posicoesSimuladas); atualizarPnlTopo(); atualizarPnlPorOrigem(); atualizarLinhasOrdensGrafico(); return; }
                 if (dados.tipo === "giro") { renderizarGiro(dados.giro); atualizarPnlTopo(); atualizarLinhasOrdensGrafico(); return; }
                 atualizarInterface(dados);
             };
@@ -1517,6 +1737,7 @@
                     pnlRealizadoUsdTotal = Object.values(porAtivo).reduce((s, g) => s + (Number(g.pnlUsd) || 0), 0);
                 }
                 gainsPorAtivo = porAtivo;
+                atualizarPnlPorOrigem();
                 renderizarExecutor(ultimoExecutor);
                 posicoesSimuladas = dados.abertas || {};
                 renderizarPosicoesSimuladas(posicoesSimuladas);
@@ -2033,6 +2254,11 @@
             if (canvas && canvas.clientWidth > 0 && canvas.clientHeight > 0) desenharMacdGrafico(canvas);
             const canvasAlt = document.getElementById("macd-alt-canvas");
             if (canvasAlt && canvasAlt.clientWidth > 0 && canvasAlt.clientHeight > 0) desenharMacdAlternativo(canvasAlt);
+            atualizarBotaoMacdTick();
+            const canvasTick = document.getElementById("macd-tick-canvas");
+            if (macdTickAtivo && canvasTick && canvasTick.clientWidth > 0 && canvasTick.clientHeight > 0) {
+                desenharMacdTick(canvasTick);
+            }
             const ultimo = serie.length ? serie[serie.length - 1] : 0;
             const el = document.getElementById("macd-valor2");
             if (el) {
@@ -2110,21 +2336,26 @@
 
         // Alturas independentes dos paineis MACD (px). O slider escala os dois juntos;
         // os handles arrastam um painel de cada vez.
-        const MACD_ALTURA_BASE = { principal: 150, alternativo: 132, minPx: 76, maxPx: 390 };
+        const MACD_ALTURA_BASE = { principal: 150, alternativo: 132, tick: 110, minPx: 76, maxPx: 390 };
         let alturaPrincipalPx = MACD_ALTURA_BASE.principal;
         let alturaAltPx = MACD_ALTURA_BASE.alternativo;
+        let alturaTickPx = MACD_ALTURA_BASE.tick;
         try {
             const a = parseFloat(localStorage.getItem("b3_macd_altura_principal_v1") || "");
             const b = parseFloat(localStorage.getItem("b3_macd_altura_alt_v1") || "");
+            const c = parseFloat(localStorage.getItem("b3_macd_altura_tick_v1") || "");
             if (isFinite(a)) alturaPrincipalPx = a;
             if (isFinite(b)) alturaAltPx = b;
+            if (isFinite(c)) alturaTickPx = c;
         } catch (e) {}
         function clampAlturaMacd(v) { return Math.max(MACD_ALTURA_BASE.minPx, Math.min(MACD_ALTURA_BASE.maxPx, Math.round(v))); }
         function aplicarAlturasMacd() {
             alturaPrincipalPx = clampAlturaMacd(alturaPrincipalPx);
             alturaAltPx = clampAlturaMacd(alturaAltPx);
+            alturaTickPx = clampAlturaMacd(alturaTickPx);
             document.documentElement.style.setProperty("--macd-altura-principal", `${alturaPrincipalPx}px`);
             document.documentElement.style.setProperty("--macd-altura-alt", `${alturaAltPx}px`);
+            document.documentElement.style.setProperty("--macd-altura-tick", `${alturaTickPx}px`);
             const pct = Math.max(50, Math.min(260, Math.round((alturaPrincipalPx / MACD_ALTURA_BASE.principal) * 100)));
             const range = document.getElementById("indicadores-altura");
             if (range && Number(range.value) !== pct) range.value = String(pct);
@@ -2138,16 +2369,20 @@
             const pct = Math.max(50, Math.min(260, Math.round(n)));
             alturaPrincipalPx = Math.max(MACD_ALTURA_BASE.minPx, Math.round(MACD_ALTURA_BASE.principal * pct / 100));
             alturaAltPx = Math.max(MACD_ALTURA_BASE.minPx, Math.round(MACD_ALTURA_BASE.alternativo * pct / 100));
+            alturaTickPx = Math.max(MACD_ALTURA_BASE.minPx, Math.round(MACD_ALTURA_BASE.tick * pct / 100));
             try {
                 localStorage.setItem("b3_macd_altura_principal_v1", String(alturaPrincipalPx));
                 localStorage.setItem("b3_macd_altura_alt_v1", String(alturaAltPx));
+                localStorage.setItem("b3_macd_altura_tick_v1", String(alturaTickPx));
             } catch (e) {}
             aplicarAlturasMacd();
         }
         function iniciarAlcasIndicadores() {
             document.querySelectorAll("[data-ind-resize]").forEach((alca) => {
                 const qual = alca.dataset.indResize;
-                const canvasId = qual === "alternativo" ? "macd-alt-canvas" : "macd-grafico-canvas";
+                const canvasId = qual === "alternativo"
+                    ? "macd-alt-canvas"
+                    : (qual === "tick" ? "macd-tick-canvas" : "macd-grafico-canvas");
                 alca.addEventListener("pointerdown", (ev) => {
                     ev.preventDefault();
                     const canvas = document.getElementById(canvasId);
@@ -2158,7 +2393,9 @@
                     const alturaInicial = canvas.getBoundingClientRect().height;
                     const mover = (e2) => {
                         const novaAltura = clampAlturaMacd(alturaInicial + (yInicial - e2.clientY));
-                        if (qual === "alternativo") alturaAltPx = novaAltura; else alturaPrincipalPx = novaAltura;
+                        if (qual === "alternativo") alturaAltPx = novaAltura;
+                        else if (qual === "tick") alturaTickPx = novaAltura;
+                        else alturaPrincipalPx = novaAltura;
                         aplicarAlturasMacd();
                     };
                     const soltar = () => {
@@ -2169,6 +2406,7 @@
                         try {
                             localStorage.setItem("b3_macd_altura_principal_v1", String(alturaPrincipalPx));
                             localStorage.setItem("b3_macd_altura_alt_v1", String(alturaAltPx));
+                            localStorage.setItem("b3_macd_altura_tick_v1", String(alturaTickPx));
                         } catch (e) {}
                     };
                     window.addEventListener("pointermove", mover);
@@ -5202,6 +5440,32 @@
             el.innerText = `PnL: ${r.curto}`;
             el.className = `mt-1 text-[11px] font-mono font-bold ${r.classe}`;
         }
+        function atualizarPnlPorOrigem() {
+            const cx = document.getElementById("pnl-por-origem");
+            if (!cx) return;
+            const diaMt5 = (mt5Dados && mt5Dados.dia && typeof mt5Dados.dia === "object") ? mt5Dados.dia : null;
+            const po = (diaMt5 && diaMt5.por_origem) ? diaMt5.por_origem : {};
+            const moedaMt5 = String((mt5Dados && mt5Dados.moeda) || moedaPerfil()).toUpperCase();
+            const itens = [
+                { chave: "MACD", nome: "MACD", cor: "border-amber-500/40 text-amber-300" },
+                { chave: "TELEMETRIA", nome: "Telemetria", cor: "border-emerald-500/40 text-emerald-300" },
+                { chave: "GIRO", nome: "Giro Hedge", cor: "border-sky-500/40 text-sky-300" },
+                { chave: "MANUAL", nome: "Manual (MT5)", cor: "border-fuchsia-500/40 text-fuchsia-300" },
+            ];
+            cx.innerHTML = itens.map((o) => {
+                const r = po[o.chave] || { fechados: 0, wins: 0, losses: 0, realizado: 0 };
+                const wl = (Number(r.wins) || 0) + (Number(r.losses) || 0);
+                const wr = wl > 0 ? `${((Number(r.wins) / wl) * 100).toFixed(1).replace(".", ",")}%` : "--";
+                const val = Number(r.realizado) || 0;
+                const vCls = val > 0 ? "text-[#00c805]" : val < 0 ? "text-[#ff3b30]" : "text-slate-300";
+                return `<div class="yf-card px-2.5 py-1.5">
+                    <div class="text-[10px] uppercase tracking-wider text-[#9aa0a6] leading-tight">${o.nome}</div>
+                    <div class="text-sm font-mono font-bold ${vCls} leading-tight">${formatarMoeda(val, 2, moedaMt5)}</div>
+                    <div class="text-[10px] font-mono text-[#9aa0a6] leading-tight">${r.fechados || 0} fech. · ${r.wins || 0}W/${r.losses || 0}L · ${wr}</div>
+                </div>`;
+            }).join("");
+        }
+
         function atualizarPnlTopo() {
             const alvo = document.getElementById("pnl-topo");
             if (alvo) {
@@ -5212,6 +5476,7 @@
             atualizarPlacarAcumulado();
             atualizarResumoTelaCheia();
             ORDEM_ATIVOS.forEach((a) => atualizarPnlCard(a));
+            atualizarPnlPorOrigem();
         }
 
         async function carregarEficiencia() {
@@ -5499,6 +5764,8 @@
                 }
                 const config = dados.configuracao_risco;
                 configAtual = config || {};
+                // Ativos padrao do perfil (B3: EXECUTOR_ATIVOS do .env.b3) antes de qualquer config.
+                (Array.isArray(dados.ativos_padrao) ? dados.ativos_padrao : []).forEach((a) => garantirAtivo(a));
                 controleAtivos = dados.controle_ativos || {};
                 if (dados.renko_blocos && typeof dados.renko_blocos === "object") {
                     Object.keys(dados.renko_blocos).forEach((k) => {
@@ -5542,20 +5809,23 @@
             const autorizados = (Array.isArray(config.ativos) && config.ativos.length ? config.ativos : [config.ativo].filter(Boolean))
                 .map((a) => String(a).toUpperCase())
                 .filter((a) => !ATIVOS_OCULTOS.has(a));
-            // Se for perfil B3 (so contratos WIN/WDO), remove o seed Forex da lista da tela
-            if (autorizados.length && autorizados.every((a) => /^(WIN|WDO|BIT)/.test(a))) {
-                ativosConhecidos = autorizados.slice();
+            // No perfil B3 a tela so mostra contratos WIN/WDO: nunca o seed Forex.
+            let autorizadosEfetivos = autorizados;
+            if (ehPerfilB3()) {
+                const autorizadosB3 = autorizados.filter((a) => ehAtivoB3(a));
+                if (autorizadosB3.length) ativosConhecidos = autorizadosB3.slice();
                 ORDEM_ATIVOS = ativosConhecidos;
                 if (!ativosConhecidos.includes(ativoSelecionado)) {
-                    selecionarAtivo(ativosConhecidos[0]);
+                    selecionarAtivo(ativosConhecidos[0] || "");
                 }
                 renderizarSidebar();
                 sincronizarMultiAposAtivos();
+                autorizadosEfetivos = autorizadosB3;
             } else {
                 autorizados.forEach((a) => garantirAtivo(a));
             }
-            autorizadosAtuais = autorizados;
-            renderizarAtivosAutorizados(autorizados);
+            autorizadosAtuais = autorizadosEfetivos;
+            renderizarAtivosAutorizados(autorizadosEfetivos);
             renderizarParametrosAtivos(config.parametros_ativos || {}, config);
         }
         function renderizarParametrosAtivos(parametros, config) {
@@ -5751,7 +6021,7 @@
         renderizarTimeframes();
         renderizarTiposGrafico();
         mostrarPagina("grafico");
-        selecionarAtivo(ativosConhecidos[0] || "USTEC");
+        selecionarAtivo(ativosConhecidos[0] || (ehPerfilB3() ? "" : "USTEC"));
         const elGraficoPrincipal = document.getElementById("yf-chart");
         if (elGraficoPrincipal) elGraficoPrincipal.addEventListener("pointerdown", () => selecionarPainel(-1));
         const elBarraEstudos = document.getElementById("yf-studies-toolbar");

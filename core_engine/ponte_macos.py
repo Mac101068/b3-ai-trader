@@ -50,6 +50,11 @@ try:
 except ImportError:  # executado como modulo (python -m core_engine.ponte_macos)
     from core_engine.caminhos_mt5 import dir_mt5_files
 
+try:
+    from indicadores.macd import MACDCalculator, MACDParams
+except ImportError:  # mesmo fallback de caminhos_mt5
+    from core_engine.indicadores.macd import MACDCalculator, MACDParams
+
 
 def _resolver_env_file() -> Optional[str]:
     for i, arg in enumerate(sys.argv[1:], start=1):
@@ -163,6 +168,20 @@ if _macd_bloq_lista:
 else:
     MACD_BLOQUEAR_ATIVOS = set() if not _macd_bloq_todos else None  # None = todos
 
+# Modo sombra F0: MACD calculado sobre ticks (mid bid/ask) ao lado do M1.
+# HOJE NAO ALIMENTA NENHUMA ORDEM: serve para comparar cruzamentos e latencia.
+# PONTE_MACD_SHADOW_TICKS=0 desliga; estado e snapshot vivem com TTL no Redis.
+MACD_SHADOW_TICKS = (
+    os.getenv("PONTE_MACD_SHADOW_TICKS", "1").strip().lower() not in {"0", "false", "nao", "off", ""}
+)
+MACD_SHADOW_DEADZONE_BPS = float(os.getenv("PONTE_MACD_SHADOW_DEADZONE_BPS", "0.1"))
+MACD_SHADOW_MIN_AMOSTRAS = int(os.getenv("PONTE_MACD_SHADOW_MIN_AMOSTRAS", "60"))
+MACD_SHADOW_MAX_AGE_S = float(os.getenv("PONTE_MACD_SHADOW_MAX_AGE_S", "15.0"))
+MACD_SHADOW_TTL_S = int(os.getenv("PONTE_MACD_SHADOW_TTL_S", "900"))
+MACD_SHADOW_SALVO_S = float(os.getenv("PONTE_MACD_SHADOW_SALVO_S", "5.0"))
+CHAVE_MACD_SHADOW = "b3:indicadores:macd:shadow"
+CHAVE_MACD_SHADOW_STATE = "b3:indicadores:macd:shadow:state"
+
 # Nomes aceitos para o mesmo ativo (o MT5 manda o simbolo cru).
 ALIASES_ATIVOS = {
     "BITCOIN": "BTCUSD",
@@ -249,6 +268,9 @@ class PonteMacOS:
         self._velas_m1: Dict[str, Dict[int, tuple]] = {}
         # EMA do indicador de direcao (estilo MACD) por ativo: fluxo liquido suavizado.
         self._ema_macd: Dict[str, Dict[str, float]] = {}
+        # Modo sombra F0: MACD incremental por tick por ativo, com estado persistido.
+        self._macd_shadow: Dict[str, MACDCalculator] = {}
+        self._macd_shadow_salvo: Dict[str, float] = {}
         # Controle de volume cumulativo legado por ativo: ativo -> (ts_bar1m, vol_anterior)
         self._ultimo_vol_bar: Dict[str, tuple[int, float]] = {}
 
@@ -305,6 +327,71 @@ class PonteMacOS:
         except Exception as exc:
             logger.warning("nao consegui semear velas M1 do Redis: %s", exc)
         logger.info("contexto M1 (EMA/ATR/VWAP) semeado para %d ativo(s)", semeados)
+
+    async def _macd_shadow_calculadora(self, ativo: str) -> MACDCalculator:
+        """Calculadora do MACD sombra (F0); restaura o estado do Redis se houver."""
+        calc = self._macd_shadow.get(ativo)
+        if calc is not None:
+            return calc
+        estado: Dict[str, Any] = {}
+        try:
+            bruto = await self.redis.hget(CHAVE_MACD_SHADOW_STATE, ativo)
+            if bruto:
+                estado = json.loads(bruto)
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            logger.warning("estado MACD shadow corrompido (%s): %s", ativo, exc)
+        if estado:
+            try:
+                calc = MACDCalculator.from_state(estado)
+            except (TypeError, ValueError, KeyError) as exc:
+                logger.warning("falha ao restaurar MACD shadow (%s): %s", ativo, exc)
+                calc = None
+        if calc is None:
+            calc = MACDCalculator(
+                MACDParams(
+                    min_amostras=MACD_SHADOW_MIN_AMOSTRAS,
+                    deadzone_bps=MACD_SHADOW_DEADZONE_BPS,
+                    max_age_s=MACD_SHADOW_MAX_AGE_S,
+                )
+            )
+        self._macd_shadow[ativo] = calc
+        return calc
+
+    async def _macd_shadow_alimentar(
+        self, ativo: str, snapshot: Dict[str, Any], hist_m1: float
+    ) -> Dict[str, Any]:
+        """F0 em sombra: atualiza o MACD por tick e compara com o hist M1.
+
+        Nunca bloqueia a telemetria e nao alimenta decisao de ordem; o resultado
+        fica disponivel no payload e no Redis apenas para observacao.
+        """
+        calc = await self._macd_shadow_calculadora(ativo)
+        bid = float(snapshot.get("bid") or 0.0)
+        ask = float(snapshot.get("ask") or 0.0)
+        preco = (bid + ask) / 2.0 if bid > 0.0 and ask > 0.0 else float(snapshot.get("last") or 0.0)
+        ts = float(snapshot.get("ts_unix") or 0.0) or time.time()
+        snap = calc.atualizar(preco, ts)
+
+        lado_m1 = 1 if hist_m1 > 0.0 else (-1 if hist_m1 < 0.0 else 0)
+        comparacao = {
+            "lado_m1": lado_m1,
+            "lado_tick": snap["lado"],
+            "concorda": bool(snap["pronto"] and lado_m1 != 0 and snap["lado"] == lado_m1),
+        }
+
+        agora = time.monotonic()
+        if agora - self._macd_shadow_salvo.get(ativo, 0.0) >= MACD_SHADOW_SALVO_S:
+            self._macd_shadow_salvo[ativo] = agora
+            try:
+                pipe = self.redis.pipeline()
+                pipe.hset(CHAVE_MACD_SHADOW, ativo, json.dumps(snap))
+                pipe.hset(CHAVE_MACD_SHADOW_STATE, ativo, json.dumps(calc.to_state()))
+                pipe.expire(CHAVE_MACD_SHADOW, MACD_SHADOW_TTL_S)
+                pipe.expire(CHAVE_MACD_SHADOW_STATE, MACD_SHADOW_TTL_S)
+                await pipe.execute()
+            except Exception as exc:
+                logger.debug("falha ao persistir MACD shadow (%s): %s", ativo, exc)
+        return {"tick": snap, "comparacao": comparacao}
 
     def _atualizar_vela_m1(self, ativo: str, bar: Any) -> None:
         if not isinstance(bar, dict):
@@ -1144,6 +1231,17 @@ class PonteMacOS:
         payload["macd"] = _ind["macd"]
         payload["macd_sinal"] = _ind["sinal"]
         payload["direcao_macd"] = _ind["hist"]
+
+        # F0 sombra: MACD por tick paralelo ao M1, somente observacao.
+        if MACD_SHADOW_TICKS:
+            try:
+                sombra = await self._macd_shadow_alimentar(
+                    ativo, snapshot, float(_ind.get("hist") or 0.0)
+                )
+                payload["macd_tick"] = sombra["tick"]
+                payload["macd_comparacao"] = sombra["comparacao"]
+            except Exception as exc:
+                logger.debug("macd shadow indisponivel para %s: %s", ativo, exc)
 
         # Carimbo do servidor: o painel usa isto como frescor do dado.
         payload["recebido_em"] = datetime.now(timezone.utc).isoformat()

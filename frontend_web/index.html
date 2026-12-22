@@ -145,7 +145,7 @@
                         <button id="btn-nav-menu-grafico" type="button" onclick="alternarMenuPaginas()" title="Abrir menu de páginas" class="w-7 h-7 rounded-md bg-[#1e1e1e] hover:bg-[#2a2a2a] border border-[#2a2a2a] text-slate-200 items-center justify-center shrink-0 cursor-pointer">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
                         </button>
-                        <h1 id="yf-ticker" class="text-xl font-bold text-white leading-tight">USTEC</h1>
+                        <h1 id="yf-ticker" class="text-xl font-bold text-white leading-tight">--</h1>
                         <span id="yf-nome" class="text-xs text-[#9aa0a6]">--</span>
                         <span id="yf-exchange" class="text-[11px] text-[#9aa0a6]">--</span>
                         <div id="pnl-topo" class="text-xs font-mono font-bold text-slate-300">PnL do ativo: --</div>
@@ -183,6 +183,9 @@
                         <div id="plac-4-sub" class="text-[10px] font-mono text-[#9aa0a6] leading-tight">--</div>
                     </div>
                 </div>
+
+                <!-- PnL por origem em tempo real -->
+                <div id="pnl-por-origem" class="grid grid-cols-2 lg:grid-cols-4 gap-1.5 mt-1.5"></div>
             </section>
 
             <!-- Chart ocupando 100% do espaco restante sem barra de rolagem -->
@@ -318,6 +321,24 @@
                     </div>
                     <div class="ind-resize-handle" data-ind-resize="alternativo" title="Arraste para ajustar a altura do indicador"></div>
                     <canvas id="macd-alt-canvas" class="w-full shrink-0 rounded bg-[#121212]/60 border border-[#2a2a2a] block"></canvas>
+                    <div id="macd-tick-bloco" class="flex flex-col gap-1 mt-1">
+                        <div class="flex items-center justify-between gap-2 shrink-0 flex-wrap">
+                            <span class="flex items-center gap-2 min-w-0">
+                                <span class="text-[9px] font-mono uppercase tracking-wider text-[#6b7280]">Tick · sombra (F0)</span>
+                                <span id="macd-tick-badge" class="px-1 py-0.5 rounded text-[9px] font-mono font-bold bg-[#2a2a2a] text-[#9aa0a6]">SEM DADOS</span>
+                                <span id="macd-tick-concordancia" class="text-[9px] font-mono text-[#6b7280]">M1 -- · TICK --</span>
+                            </span>
+                            <span class="flex items-center gap-2">
+                                <span class="flex items-center gap-1 text-[10px] font-mono" title="Histograma do MACD calculado sobre ticks (nao alimenta ordens)">
+                                    <span class="text-[#6b7280]">TICK</span>
+                                    <span id="macd-tick-valor" class="font-bold text-slate-300">0.0000</span>
+                                </span>
+                                <button id="macd-tick-btn" type="button" onclick="alternarMacdTick()" title="Mostrar/ocultar o painel sombra do MACD por tick" class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#38bdf8]/15 text-[#38bdf8] hover:opacity-90 cursor-pointer">TICK: ON</button>
+                            </span>
+                        </div>
+                        <div class="ind-resize-handle" data-ind-resize="tick" title="Arraste para ajustar a altura do indicador"></div>
+                        <canvas id="macd-tick-canvas" class="w-full shrink-0 rounded bg-[#121212]/60 border border-[#2a2a2a] block"></canvas>
+                    </div>
                 </div>
             </section>
             </div>

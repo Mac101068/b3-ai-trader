@@ -78,6 +78,7 @@
         /* Indicadores MACD: altura ajustavel (escala + arraste da borda superior) */
         #macd-grafico-canvas { height: var(--macd-altura-principal, 150px); }
         #macd-alt-canvas { height: var(--macd-altura-alt, 132px); }
+        #macd-tick-canvas { height: var(--macd-altura-tick, 110px); }
         .ind-resize-handle {
             height: 10px;
             margin-bottom: 2px;

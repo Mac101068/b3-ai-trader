@@ -50,17 +50,22 @@ Write-Host "  Conta alvo: $contaDemo (DEMO)" -ForegroundColor DarkGray
 Write-Host "  Logs      : $LogsDir" -ForegroundColor DarkGray
 Write-Host ""
 
-# 1. Verifica/abre MetaTrader 5 (Tickmill)
-$mt5Rodando = Get-Process -Name "terminal64" -ErrorAction SilentlyContinue
+# 1. Verifica/abre MetaTrader 5 (Tickmill) - confere o caminho para nao confundir com o MT5 da XP (B3)
+$terminais = Get-CimInstance Win32_Process -Filter "Name = 'terminal64.exe'" -ErrorAction SilentlyContinue
+$mt5Rodando = $terminais | Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq $Mt5Exe) }
+$mt5XpAberto = $terminais | Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ine $Mt5Exe) }
 if ($mt5Rodando) {
-    Write-Host "[OK] MetaTrader 5 ja esta aberto (PID $($mt5Rodando[0].Id))." -ForegroundColor Green
+    Write-Host "[OK] MetaTrader 5 Tickmill ja esta aberto (PID $($mt5Rodando[0].ProcessId))." -ForegroundColor Green
 } elseif (Test-Path $Mt5Exe) {
+    if ($mt5XpAberto) {
+        Write-Host "[INFO] MT5 da XP (B3) esta aberto; abrindo tambem o MT5 Tickmill." -ForegroundColor DarkGray
+    }
     Write-Host "[..] Abrindo Tickmill MetaTrader 5..." -ForegroundColor Yellow
     Start-Process -FilePath $Mt5Exe
     Start-Sleep -Seconds 2
-    Write-Host "[OK] MetaTrader 5 iniciado (confira a conta DEMO $contaDemo e o EA PonteMacB3)." -ForegroundColor Green
+    Write-Host "[OK] MetaTrader 5 Tickmill iniciado (confira a conta DEMO $contaDemo e o EA PonteMacB3)." -ForegroundColor Green
 } else {
-    Write-Host "[AVISO] MetaTrader 5 nao esta aberto e nao foi encontrado em $Mt5Exe" -ForegroundColor Yellow
+    Write-Host "[AVISO] MetaTrader 5 Tickmill nao esta aberto e nao foi encontrado em $Mt5Exe" -ForegroundColor Yellow
 }
 
 # 2. Encerra instancias antigas/duplicadas antes de subir limpo

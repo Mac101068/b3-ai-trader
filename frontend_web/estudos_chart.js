@@ -649,7 +649,7 @@
         // Ordena de cima para baixo para evitar sobreposicao na lateral esquerda
         itens.sort((a, b) => a.y - b.y);
         ctx2d.save();
-        ctx2d.font = "500 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx2d.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
         const colocados = [];
         for (let i = 0; i < itens.length; i++) {
             const it = itens[i];
@@ -662,11 +662,12 @@
             const armadoFechar = podeFechar && state.confirmarFecharKey === chaveItem;
             const txtArmado = it.tipo === "ENTRADA" ? "FECHAR?" : "REMOVER?";
             const closeW = podeFechar ? (armadoFechar ? 52 : 18) : 0;
-            const padL = 7;
+            const padL = 8;
             const padR = 6;
             const h = 18;
+            const triW = 11;
             const txtW = Math.ceil(ctx2d.measureText(it.label).width);
-            const w = txtW + padL + padR + closeW;
+            const w = triW + txtW + padL + padR + closeW;
             const yClamped = Math.max(h / 2 + 2, Math.min(area.plotH - h / 2 - 2, it.y));
             let x = 6;
 
@@ -682,24 +683,70 @@
 
             // Etiqueta discreta: fundo escuro translucido + filete lateral + borda fina + botao X vetorial nitido
             const topY = yClamped - h / 2;
-            ctx2d.fillStyle = "rgba(18, 18, 18, 0.88)";
+            ctx2d.fillStyle = "rgba(10, 10, 10, 0.94)";
             ctx2d.beginPath();
-            if (ctx2d.roundRect) ctx2d.roundRect(x, topY, w, h, 3);
+            if (ctx2d.roundRect) ctx2d.roundRect(x, topY, w, h, 4);
             else ctx2d.rect(x, topY, w, h);
             ctx2d.fill();
 
             ctx2d.strokeStyle = cor;
-            ctx2d.globalAlpha = 0.65;
-            ctx2d.lineWidth = 0.9;
+            ctx2d.globalAlpha = 0.85;
+            ctx2d.lineWidth = 1.1;
             ctx2d.stroke();
 
             ctx2d.globalAlpha = 1;
+
+            // Indicador de lado (estilo Profit Chart): triangulo p/ cima (compra) ou p/ baixo (venda)
+            // apenas em etiquetas de entrada; etiquetas neutras (Stop, TP, PARCIAL, exaustao, BE...)
+            // usam um marcador neutro (ponto). A direcao vem da cor ou do campo explicito de lado.
+            const ladoExplicito = String(it.lado || it.side || "").toUpperCase();
+            const temLadoExplicito = ladoExplicito === "COMPRA" || ladoExplicito === "BUY"
+                || ladoExplicito === "VENDA" || ladoExplicito === "SELL";
+            const corEntrada = cor === "#a3e635" || cor === "#00c805"
+                || cor === "#ef4444" || cor === "#ff3b30";
+            const ehEntrada = it.tipo === "ENTRADA" || corEntrada
+                || (temLadoExplicito && (it.tipo == null || it.tipo === undefined));
+
+            let ehCompra = false;
+            if (temLadoExplicito) {
+                ehCompra = (ladoExplicito === "COMPRA" || ladoExplicito === "BUY");
+            } else if (cor === "#a3e635" || cor === "#00c805") {
+                ehCompra = true;
+            } else if (cor === "#ef4444" || cor === "#ff3b30") {
+                ehCompra = false;
+            } else {
+                const ehVendaTok = /\bV\b|VENDA|SELL/i.test(it.label);
+                const ehCompraTok = /\bC\b|COMPRA|BUY/i.test(it.label);
+                ehCompra = ehCompraTok && !ehVendaTok;
+            }
+
+            const tx = x + 4;
+            const ty = yClamped;
+            const tr = 4;
             ctx2d.fillStyle = cor;
-            ctx2d.fillRect(x, topY + 1, 2.5, h - 2);
+            if (ehEntrada) {
+                ctx2d.beginPath();
+                if (ehCompra) {
+                    ctx2d.moveTo(tx, ty - tr);
+                    ctx2d.lineTo(tx - tr, ty + tr);
+                    ctx2d.lineTo(tx + tr, ty + tr);
+                } else {
+                    ctx2d.moveTo(tx, ty + tr);
+                    ctx2d.lineTo(tx - tr, ty - tr);
+                    ctx2d.lineTo(tx + tr, ty - tr);
+                }
+                ctx2d.closePath();
+                ctx2d.fill();
+            } else {
+                // Marcador neutro (ponto) para etiquetas sem direcao de entrada
+                ctx2d.beginPath();
+                ctx2d.arc(tx, ty, 3, 0, Math.PI * 2);
+                ctx2d.fill();
+            }
 
             ctx2d.fillStyle = cor;
             ctx2d.textBaseline = "middle";
-            ctx2d.fillText(it.label, x + padL, yClamped + 0.5);
+            ctx2d.fillText(it.label, x + triW + padL - 3, yClamped + 0.5);
 
             let closeBox = null;
             if (podeFechar) {
@@ -722,7 +769,7 @@
                     ctx2d.textAlign = "center";
                     ctx2d.fillText(txtArmado, cx + closeW / 2, yClamped + 0.5);
                     ctx2d.textAlign = "left";
-                    ctx2d.font = "500 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+                    ctx2d.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
                 } else {
                     // X vetorial pixel-perfect (nunca falha por fonte)
                     const mxX = cx + closeW / 2;
