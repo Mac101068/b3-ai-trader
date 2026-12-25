@@ -630,6 +630,251 @@
         return null;
     }
 
+    function parseEtiquetaProfit(it) {
+        const raw = String(it.label || "").trim();
+        const corRaw = String(it.color || "").toLowerCase();
+        const ladoExplicito = String(it.lado || it.side || "").toUpperCase();
+        const temLadoExplicito = ladoExplicito === "COMPRA" || ladoExplicito === "BUY"
+            || ladoExplicito === "VENDA" || ladoExplicito === "SELL";
+
+        // Identifica se o label comeca ou e uma ordem pendente
+        const ehPendente = /^(LIM\b|BUY\s+LIMIT|SELL\s+LIMIT|BUY\s+STOP|SELL\s+STOP|PEND\b)/i.test(raw);
+        const ehExaustao = /^EXAUST[ÃA]O/i.test(raw);
+        const ehStop = it.tipo === "SL" || /^(STOP|BE)\b/i.test(raw);
+        const ehTp = it.tipo === "TP" || /^(TP|PARCIAL)\b/i.test(raw);
+
+        const corCompra = corRaw === "#00b84a" || corRaw === "#00c853" || corRaw === "#a3e635" || corRaw === "#00c805";
+        const corVenda = corRaw === "#e03131" || corRaw === "#ef4444" || corRaw === "#ff3b30";
+        const ehEntrada = !ehPendente && !ehExaustao && !ehStop && !ehTp && (
+            it.tipo === "ENTRADA" || corCompra || corVenda
+            || (temLadoExplicito && it.tipo == null)
+        );
+
+        let ehCompra = false;
+        if (temLadoExplicito) {
+            ehCompra = (ladoExplicito === "COMPRA" || ladoExplicito === "BUY");
+        } else if (corCompra) {
+            ehCompra = true;
+        } else if (corVenda) {
+            ehCompra = false;
+        } else {
+            const ehVendaTok = /\bV\b|VENDA|SELL/i.test(raw);
+            const ehCompraTok = /\bC\b|COMPRA|BUY/i.test(raw);
+            ehCompra = ehCompraTok && !ehVendaTok;
+        }
+
+        // Extrai PnL do final entre parenteses: ex. "(+R$ 10,00)", "(-US$ 191,00)"
+        let pnlTxt = "";
+        let pnlSinal = 0;
+        let base = raw;
+        const mPnl = raw.match(/\s*\(([+-]?(?:R\$|US\$|\$)\s*[\d.,]+)\)\s*$/i);
+        if (mPnl) {
+            pnlTxt = mPnl[1].replace(/\s+/g, " ").trim();
+            base = raw.slice(0, mPnl.index).trim();
+            const numStr = pnlTxt.replace(/[^\d.,-]/g, "").replace(/\./g, "").replace(",", ".");
+            const valNum = parseFloat(numStr);
+            if (isFinite(valNum)) {
+                pnlSinal = valNum > 0.0001 ? 1 : (valNum < -0.0001 ? -1 : 0);
+            } else {
+                pnlSinal = pnlTxt.startsWith("-") ? -1 : (pnlTxt.startsWith("+") ? 1 : 0);
+            }
+        }
+
+        if (ehEntrada) {
+            // Remove token redundante de lado " C" / " V" que ja vai no cap ProfitChart
+            let desc = base
+                .replace(/\b(GIRO\+MAN|GIRO|MAN|MACD|MT5|TEL)\s+[CV]\b/i, "$1")
+                .replace(/^(COMPRA|VENDA|BUY|SELL)\b\s*/i, "")
+                .replace(/\s+/g, " ")
+                .trim();
+            if (!desc) desc = ehCompra ? "COMPRA" : "VENDA";
+            return {
+                categoria: ehCompra ? "ENTRADA_C" : "ENTRADA_V",
+                ehEntrada: true,
+                ehCompra,
+                capTxt: ehCompra ? "C" : "V",
+                descTxt: desc,
+                pnlTxt,
+                pnlSinal,
+            };
+        }
+
+        if (ehStop) {
+            const ehBe = /^BE\b/i.test(base);
+            let desc = base.replace(/^STOP\b\s*/i, "").replace(/^BE\b\s*/i, "").trim();
+            if (!desc) desc = ehBe ? "BREAK-EVEN" : "STOP LOSS";
+            return {
+                categoria: "STOP",
+                ehEntrada: false,
+                ehCompra: false,
+                capTxt: ehBe ? "BE" : "SL",
+                descTxt: desc,
+                pnlTxt,
+                pnlSinal,
+            };
+        }
+
+        if (ehTp) {
+            const ehParcial = /^PARCIAL\b/i.test(base);
+            let desc = ehParcial
+                ? base.replace(/^PARCIAL\b\s*/i, "PARC ").trim()
+                : (base.replace(/^TP\b\s*/i, "").trim() || "ALVO");
+            return {
+                categoria: "TP",
+                ehEntrada: false,
+                ehCompra: false,
+                capTxt: "TP",
+                descTxt: desc,
+                pnlTxt,
+                pnlSinal,
+            };
+        }
+
+        if (ehPendente) {
+            return {
+                categoria: ehCompra ? "PEND_C" : "PEND_V",
+                ehEntrada: false,
+                ehCompra,
+                capTxt: ehCompra ? "C" : "V",
+                descTxt: base.replace(/^LIM\s+[CV]\b/i, "LIMITE").trim(),
+                pnlTxt,
+                pnlSinal,
+            };
+        }
+
+        if (ehExaustao) {
+            return {
+                categoria: "EXAUSTAO",
+                ehEntrada: false,
+                ehCompra: false,
+                capTxt: "EX",
+                descTxt: base.replace(/^EXAUST[ÃA]O\b\s*/i, "").trim() || "EXAUSTÃO",
+                pnlTxt,
+                pnlSinal,
+            };
+        }
+
+        return {
+            categoria: "NEUTRO",
+            ehEntrada: false,
+            ehCompra: false,
+            capTxt: "•",
+            descTxt: base,
+            pnlTxt,
+            pnlSinal,
+        };
+    }
+
+    function estiloProfitPorCategoria(cat, corFallback) {
+        // Paleta inspirada no ProfitChart (Nelogica) em tema escuro
+        switch (cat) {
+            case "ENTRADA_C":
+                return {
+                    bodyBg: "rgba(15, 39, 26, 0.96)",
+                    capBg: "#0d8f44",
+                    capFg: "#ffffff",
+                    border: "#16c15f",
+                    textFg: "#f1f5f9",
+                    pnlPosBg: "rgba(0, 200, 83, 0.16)",
+                    pnlNegBg: "rgba(229, 57, 53, 0.20)",
+                    pnlZeroBg: "rgba(148, 163, 184, 0.14)",
+                    pnlPosFg: "#34f58c",
+                    pnlNegFg: "#ff6b6b",
+                    pnlZeroFg: "#e2e8f0",
+                    divCor: "rgba(255, 255, 255, 0.16)",
+                    tri: "UP",
+                };
+            case "ENTRADA_V":
+                return {
+                    bodyBg: "rgba(48, 18, 20, 0.96)",
+                    capBg: "#c92a2a",
+                    capFg: "#ffffff",
+                    border: "#f04747",
+                    textFg: "#f8fafc",
+                    pnlPosBg: "rgba(0, 200, 83, 0.16)",
+                    pnlNegBg: "rgba(229, 57, 53, 0.22)",
+                    pnlZeroBg: "rgba(148, 163, 184, 0.14)",
+                    pnlPosFg: "#34f58c",
+                    pnlNegFg: "#ff7a7a",
+                    pnlZeroFg: "#e2e8f0",
+                    divCor: "rgba(255, 255, 255, 0.16)",
+                    tri: "DOWN",
+                };
+            case "STOP":
+                return {
+                    bodyBg: "rgba(44, 31, 9, 0.96)",
+                    capBg: "#d97706",
+                    capFg: "#ffffff",
+                    border: "#f59e0b",
+                    textFg: "#fef3c7",
+                    pnlPosBg: "rgba(0, 200, 83, 0.16)",
+                    pnlNegBg: "rgba(229, 57, 53, 0.20)",
+                    pnlZeroBg: "rgba(148, 163, 184, 0.14)",
+                    pnlPosFg: "#34f58c",
+                    pnlNegFg: "#ff6b6b",
+                    pnlZeroFg: "#e2e8f0",
+                    divCor: "rgba(255, 255, 255, 0.18)",
+                    tri: null,
+                };
+            case "TP":
+                return {
+                    bodyBg: "rgba(13, 35, 50, 0.96)",
+                    capBg: "#0284c7",
+                    capFg: "#ffffff",
+                    border: "#38bdf8",
+                    textFg: "#e0f2fe",
+                    pnlPosBg: "rgba(0, 200, 83, 0.16)",
+                    pnlNegBg: "rgba(229, 57, 53, 0.20)",
+                    pnlZeroBg: "rgba(148, 163, 184, 0.14)",
+                    pnlPosFg: "#34f58c",
+                    pnlNegFg: "#ff6b6b",
+                    pnlZeroFg: "#e2e8f0",
+                    divCor: "rgba(255, 255, 255, 0.18)",
+                    tri: null,
+                };
+            case "PEND_C":
+                return {
+                    bodyBg: "rgba(14, 30, 22, 0.92)",
+                    capBg: "rgba(13, 143, 68, 0.72)",
+                    capFg: "#e2fbe9",
+                    border: "rgba(22, 193, 95, 0.85)",
+                    textFg: "#d1fae5",
+                    divCor: "rgba(255, 255, 255, 0.14)",
+                    tri: "UP",
+                };
+            case "PEND_V":
+                return {
+                    bodyBg: "rgba(38, 17, 19, 0.92)",
+                    capBg: "rgba(201, 42, 42, 0.72)",
+                    capFg: "#ffe4e6",
+                    border: "rgba(240, 71, 71, 0.85)",
+                    textFg: "#ffe4e6",
+                    divCor: "rgba(255, 255, 255, 0.14)",
+                    tri: "DOWN",
+                };
+            case "EXAUSTAO":
+                return {
+                    bodyBg: "rgba(28, 22, 40, 0.94)",
+                    capBg: corFallback || "#a855f7",
+                    capFg: "#0f172a",
+                    border: corFallback || "#e879f9",
+                    textFg: "#f3e8ff",
+                    divCor: "rgba(255, 255, 255, 0.15)",
+                    tri: null,
+                };
+            default:
+                return {
+                    bodyBg: "rgba(24, 28, 34, 0.95)",
+                    capBg: corFallback || "#475569",
+                    capFg: "#f8fafc",
+                    border: corFallback || "#64748b",
+                    textFg: "#f1f5f9",
+                    divCor: "rgba(255, 255, 255, 0.15)",
+                    tri: null,
+                };
+        }
+    }
+
     function desenharEtiquetasOrdensEsquerda(ctx2d, area) {
         const series = state.getSeries();
         const lista = state.etiquetasOrdens;
@@ -641,19 +886,25 @@
             const it = lista[i];
             if (!it || !it.label || !isFinite(it.price)) continue;
             const y = series.priceToCoordinate(it.price);
-            if (y === null || !isFinite(y) || y < -12 || y > area.plotH + 12) continue;
+            if (y === null || !isFinite(y) || y < -14 || y > area.plotH + 14) continue;
             itens.push({ ...it, y });
         }
         if (!itens.length) return;
 
         // Ordena de cima para baixo para evitar sobreposicao na lateral esquerda
         itens.sort((a, b) => a.y - b.y);
+        const fontCap = '800 10.5px "Segoe UI", "Inter", system-ui, -apple-system, sans-serif';
+        const fontDesc = '600 11px "Segoe UI", "Inter", system-ui, -apple-system, sans-serif';
+        const fontPnl = '700 11px "Segoe UI", "Inter", system-ui, -apple-system, sans-serif';
+        const fontArmado = '700 9.5px "Segoe UI", "Inter", system-ui, -apple-system, sans-serif';
+
         ctx2d.save();
-        ctx2d.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
         const colocados = [];
         for (let i = 0; i < itens.length; i++) {
             const it = itens[i];
-            const cor = it.color || "#a3e635";
+            const cor = it.color || "#00b84a";
+            const info = parseEtiquetaProfit(it);
+            const est = estiloProfitPorCategoria(info.categoria, cor);
             const temTickets = Array.isArray(it.tickets) && it.tickets.length > 0;
             const ehSimulada = Boolean(it.simulada);
             const podeFechar = (temTickets && (it.tipo === "ENTRADA" || it.tipo === "SL" || it.tipo === "TP"))
@@ -661,19 +912,33 @@
             const chaveItem = it.chave || `${it.tipo || ""}-${(it.tickets || []).join(",")}`;
             const armadoFechar = podeFechar && state.confirmarFecharKey === chaveItem;
             const txtArmado = it.tipo === "ENTRADA" ? "FECHAR?" : "REMOVER?";
-            const closeW = podeFechar ? (armadoFechar ? 52 : 18) : 0;
-            const padL = 8;
-            const padR = 6;
-            const h = 18;
-            const triW = 11;
-            const txtW = Math.ceil(ctx2d.measureText(it.label).width);
-            const w = triW + txtW + padL + padR + closeW;
+            const closeW = podeFechar ? (armadoFechar ? 58 : 20) : 0;
+
+            const h = 21;
+            const rad = 3;
+            const triSpace = est.tri ? 10 : 0;
+            ctx2d.font = fontCap;
+            const capTxtW = Math.ceil(ctx2d.measureText(info.capTxt).width);
+            const capW = Math.max(22, capTxtW + triSpace + 11);
+
+            ctx2d.font = fontDesc;
+            const descW = Math.ceil(ctx2d.measureText(info.descTxt).width);
+            const descPadL = 7;
+            const descPadR = info.pnlTxt ? 7 : 8;
+
+            let pnlW = 0;
+            if (info.pnlTxt) {
+                ctx2d.font = fontPnl;
+                pnlW = Math.ceil(ctx2d.measureText(info.pnlTxt).width) + 12;
+            }
+
+            const w = capW + descPadL + descW + descPadR + pnlW + closeW;
             const yClamped = Math.max(h / 2 + 2, Math.min(area.plotH - h / 2 - 2, it.y));
             let x = 6;
 
             for (let j = 0; j < colocados.length; j++) {
                 const c = colocados[j];
-                if (Math.abs(yClamped - c.y) < h + 1 && x < c.x + c.w + 4 && x + w > c.x - 4) {
+                if (Math.abs(yClamped - c.y) < h + 2 && x < c.x + c.w + 4 && x + w > c.x - 4) {
                     x = c.x + c.w + 4;
                 }
             }
@@ -681,101 +946,119 @@
                 x = 6;
             }
 
-            // Etiqueta discreta: fundo escuro translucido + filete lateral + borda fina + botao X vetorial nitido
             const topY = yClamped - h / 2;
-            ctx2d.fillStyle = "rgba(10, 10, 10, 0.94)";
+
+            // Sombra sutil no estilo ProfitChart
+            ctx2d.save();
+            ctx2d.shadowColor = "rgba(0, 0, 0, 0.48)";
+            ctx2d.shadowBlur = 4;
+            ctx2d.shadowOffsetX = 0;
+            ctx2d.shadowOffsetY = 1;
+            ctx2d.fillStyle = est.bodyBg;
             ctx2d.beginPath();
-            if (ctx2d.roundRect) ctx2d.roundRect(x, topY, w, h, 4);
+            if (ctx2d.roundRect) ctx2d.roundRect(x, topY, w, h, rad);
             else ctx2d.rect(x, topY, w, h);
             ctx2d.fill();
+            ctx2d.restore();
 
-            ctx2d.strokeStyle = cor;
-            ctx2d.globalAlpha = 0.85;
-            ctx2d.lineWidth = 1.1;
-            ctx2d.stroke();
+            // Recorte interno para caps, bloco de PnL e botao X respeitarem o border-radius
+            ctx2d.save();
+            ctx2d.beginPath();
+            if (ctx2d.roundRect) ctx2d.roundRect(x, topY, w, h, rad);
+            else ctx2d.rect(x, topY, w, h);
+            ctx2d.clip();
 
-            ctx2d.globalAlpha = 1;
+            // Cap esquerdo solido (C / V / SL / TP / BE / EX)
+            ctx2d.fillStyle = est.capBg;
+            ctx2d.fillRect(x, topY, capW, h);
 
-            // Indicador de lado (estilo Profit Chart): triangulo p/ cima (compra) ou p/ baixo (venda)
-            // apenas em etiquetas de entrada; etiquetas neutras (Stop, TP, PARCIAL, exaustao, BE...)
-            // usam um marcador neutro (ponto). A direcao vem da cor ou do campo explicito de lado.
-            const ladoExplicito = String(it.lado || it.side || "").toUpperCase();
-            const temLadoExplicito = ladoExplicito === "COMPRA" || ladoExplicito === "BUY"
-                || ladoExplicito === "VENDA" || ladoExplicito === "SELL";
-            const corEntrada = cor === "#a3e635" || cor === "#00c805"
-                || cor === "#ef4444" || cor === "#ff3b30";
-            const ehEntrada = it.tipo === "ENTRADA" || corEntrada
-                || (temLadoExplicito && (it.tipo == null || it.tipo === undefined));
-
-            let ehCompra = false;
-            if (temLadoExplicito) {
-                ehCompra = (ladoExplicito === "COMPRA" || ladoExplicito === "BUY");
-            } else if (cor === "#a3e635" || cor === "#00c805") {
-                ehCompra = true;
-            } else if (cor === "#ef4444" || cor === "#ff3b30") {
-                ehCompra = false;
-            } else {
-                const ehVendaTok = /\bV\b|VENDA|SELL/i.test(it.label);
-                const ehCompraTok = /\bC\b|COMPRA|BUY/i.test(it.label);
-                ehCompra = ehCompraTok && !ehVendaTok;
-            }
-
-            const tx = x + 4;
-            const ty = yClamped;
-            const tr = 4;
-            ctx2d.fillStyle = cor;
-            if (ehEntrada) {
+            // Seta + sigla no cap esquerdo
+            ctx2d.fillStyle = est.capFg;
+            ctx2d.textBaseline = "middle";
+            if (est.tri) {
+                const tx = x + 8;
+                const ty = yClamped;
+                const tr = 3.2;
                 ctx2d.beginPath();
-                if (ehCompra) {
+                if (est.tri === "UP") {
                     ctx2d.moveTo(tx, ty - tr);
-                    ctx2d.lineTo(tx - tr, ty + tr);
-                    ctx2d.lineTo(tx + tr, ty + tr);
+                    ctx2d.lineTo(tx - tr, ty + tr - 0.3);
+                    ctx2d.lineTo(tx + tr, ty + tr - 0.3);
                 } else {
                     ctx2d.moveTo(tx, ty + tr);
-                    ctx2d.lineTo(tx - tr, ty - tr);
-                    ctx2d.lineTo(tx + tr, ty - tr);
+                    ctx2d.lineTo(tx - tr, ty - tr + 0.3);
+                    ctx2d.lineTo(tx + tr, ty - tr + 0.3);
                 }
                 ctx2d.closePath();
                 ctx2d.fill();
+
+                ctx2d.font = fontCap;
+                ctx2d.textAlign = "left";
+                ctx2d.fillText(info.capTxt, x + 14.5, yClamped + 0.5);
             } else {
-                // Marcador neutro (ponto) para etiquetas sem direcao de entrada
-                ctx2d.beginPath();
-                ctx2d.arc(tx, ty, 3, 0, Math.PI * 2);
-                ctx2d.fill();
+                ctx2d.font = fontCap;
+                ctx2d.textAlign = "center";
+                ctx2d.fillText(info.capTxt, x + capW / 2, yClamped + 0.5);
+                ctx2d.textAlign = "left";
             }
 
-            ctx2d.fillStyle = cor;
-            ctx2d.textBaseline = "middle";
-            ctx2d.fillText(it.label, x + triW + padL - 3, yClamped + 0.5);
+            // Descricao central (origem / quantidade / PM)
+            ctx2d.font = fontDesc;
+            ctx2d.fillStyle = est.textFg;
+            ctx2d.textAlign = "left";
+            const descX = x + capW + descPadL;
+            ctx2d.fillText(info.descTxt, descX, yClamped + 0.5);
 
+            // Bloco destacado de PnL (padrao ProfitChart: verde vivo / vermelho vivo)
+            if (info.pnlTxt) {
+                const px = x + capW + descPadL + descW + descPadR;
+                ctx2d.fillStyle = info.pnlSinal > 0
+                    ? est.pnlPosBg
+                    : (info.pnlSinal < 0 ? est.pnlNegBg : est.pnlZeroBg);
+                ctx2d.fillRect(px, topY, pnlW, h);
+
+                ctx2d.strokeStyle = est.divCor;
+                ctx2d.lineWidth = 1;
+                ctx2d.beginPath();
+                ctx2d.moveTo(px + 0.5, topY + 2);
+                ctx2d.lineTo(px + 0.5, topY + h - 2);
+                ctx2d.stroke();
+
+                ctx2d.font = fontPnl;
+                ctx2d.fillStyle = info.pnlSinal > 0
+                    ? est.pnlPosFg
+                    : (info.pnlSinal < 0 ? est.pnlNegFg : est.pnlZeroFg);
+                ctx2d.textAlign = "center";
+                ctx2d.fillText(info.pnlTxt, px + pnlW / 2, yClamped + 0.5);
+                ctx2d.textAlign = "left";
+            }
+
+            // Botao X limpo no padrao ProfitChart (confirmacao em 2 cliques preservada)
             let closeBox = null;
             if (podeFechar) {
                 const cx = x + w - closeW;
                 closeBox = { x: cx, y: topY, w: closeW, h };
-                // Fundo vermelho discreto (ou forte quando armado para confirmar)
-                ctx2d.fillStyle = armadoFechar ? "rgba(239, 68, 68, 0.95)" : "rgba(239, 68, 68, 0.24)";
-                ctx2d.fillRect(cx, topY + 0.8, closeW - 0.8, h - 1.6);
-                // Linha divisoria fina antes do X
-                ctx2d.strokeStyle = "rgba(255, 255, 255, 0.22)";
-                ctx2d.lineWidth = 0.8;
+                ctx2d.fillStyle = armadoFechar ? "#dc2626" : "rgba(255, 255, 255, 0.05)";
+                ctx2d.fillRect(cx, topY, closeW, h);
+
+                ctx2d.strokeStyle = est.divCor;
+                ctx2d.lineWidth = 1;
                 ctx2d.beginPath();
-                ctx2d.moveTo(cx, topY + 1);
-                ctx2d.lineTo(cx, topY + h - 1);
+                ctx2d.moveTo(cx + 0.5, topY);
+                ctx2d.lineTo(cx + 0.5, topY + h);
                 ctx2d.stroke();
 
                 if (armadoFechar) {
                     ctx2d.fillStyle = "#ffffff";
-                    ctx2d.font = "700 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+                    ctx2d.font = fontArmado;
                     ctx2d.textAlign = "center";
                     ctx2d.fillText(txtArmado, cx + closeW / 2, yClamped + 0.5);
                     ctx2d.textAlign = "left";
-                    ctx2d.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
                 } else {
-                    // X vetorial pixel-perfect (nunca falha por fonte)
                     const mxX = cx + closeW / 2;
                     const myX = yClamped;
                     const r = 3.5;
-                    ctx2d.strokeStyle = "#fca5a5";
+                    ctx2d.strokeStyle = "#cbd5e1";
                     ctx2d.lineWidth = 1.6;
                     ctx2d.lineCap = "round";
                     ctx2d.beginPath();
@@ -786,7 +1069,15 @@
                     ctx2d.stroke();
                 }
             }
-            ctx2d.globalAlpha = 1;
+            ctx2d.restore();
+
+            // Borda externa nitida
+            ctx2d.strokeStyle = est.border;
+            ctx2d.lineWidth = 1;
+            ctx2d.beginPath();
+            if (ctx2d.roundRect) ctx2d.roundRect(x + 0.5, topY + 0.5, w - 1, h - 1, rad);
+            else ctx2d.rect(x + 0.5, topY + 0.5, w - 1, h - 1);
+            ctx2d.stroke();
 
             colocados.push({ x, y: yClamped, w, h });
             if (temTickets || podeFechar) {
@@ -806,8 +1097,9 @@
         const arr = state.arrasteOrdem;
         if (!arr || !isFinite(arr.yAtual) || !isFinite(arr.precoAtual)) return;
         const series = state.getSeries();
+        const ehPend = arr.alvoTipo === "PENDENTE";
         const ehSl = arr.alvoTipo === "SL";
-        const cor = ehSl ? "#facc15" : "#00c805";
+        const cor = ehPend ? "#a855f7" : (ehSl ? "#f59e0b" : "#38bdf8");
         const y = Math.max(4, Math.min(area.plotH - 4, arr.yAtual));
         const ent = Number(arr.ordem.precoEntrada || arr.ordem.price || 0);
         const ehCompra = String(arr.ordem.lado || "").toUpperCase() === "COMPRA";
@@ -815,10 +1107,10 @@
 
         ctx2d.save();
         // Faixa sutil ligando a entrada ao novo nivel
-        if (series && ent > 0) {
+        if (!ehPend && series && ent > 0) {
             const yEnt = series.priceToCoordinate(ent);
             if (yEnt !== null && isFinite(yEnt)) {
-                ctx2d.fillStyle = ehSl ? "rgba(250, 204, 21, 0.08)" : "rgba(0, 200, 5, 0.08)";
+                ctx2d.fillStyle = ehSl ? "rgba(245, 158, 11, 0.09)" : "rgba(56, 189, 248, 0.09)";
                 ctx2d.fillRect(0, Math.min(yEnt, y), area.plotW, Math.abs(y - yEnt));
             }
         }
@@ -834,35 +1126,36 @@
         ctx2d.setLineDash([]);
 
         // Etiqueta informativa com preco, distancia e financeiro estimado
-        const ptsTxt = ent > 0 ? formatarDistanciaPontos(infoCtx.ativo, deltaFav, infoCtx) : "";
-        const finTxt = ent > 0 ? estimarFinanceiroLote(infoCtx.ativo, deltaFav, arr.ordem.lote, infoCtx) : null;
+        const ptsTxt = !ehPend && ent > 0 ? formatarDistanciaPontos(infoCtx.ativo, deltaFav, infoCtx) : "";
+        const finTxt = !ehPend && ent > 0 ? estimarFinanceiroLote(infoCtx.ativo, deltaFav, arr.ordem.lote, infoCtx) : null;
         const qtdT = (arr.ordem.tickets || []).length;
         const tagQtd = qtdT > 1 ? ` (${qtdT} pernas)` : "";
+        const tituloArr = ehPend ? "MOVER PENDENTE" : (ehSl ? "STOP" : "ALVO (TP)");
         const partes = [
-            `${ehSl ? "STOP" : "ALVO (TP)"}${tagQtd} · ${fmtPreco(arr.precoAtual, infoCtx)}`,
+            `${tituloArr}${tagQtd} · ${fmtPreco(arr.precoAtual, infoCtx)}`,
             ptsTxt,
             finTxt,
             "Solte p/ aplicar · Esc cancela",
         ].filter(Boolean);
         const texto = partes.join("  |  ");
 
-        ctx2d.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
-        const tw = Math.ceil(ctx2d.measureText(texto).width) + 14;
-        const th = 20;
+        ctx2d.font = '700 11px "Segoe UI", "Inter", system-ui, -apple-system, sans-serif';
+        const tw = Math.ceil(ctx2d.measureText(texto).width) + 16;
+        const th = 22;
         const bx = Math.max(8, Math.min(area.plotW - tw - 8, 12));
         const by = y > th + 10 ? (y - th - 4) : (y + 4);
-        ctx2d.fillStyle = "rgba(18, 18, 18, 0.94)";
+        ctx2d.fillStyle = ehSl ? "rgba(44, 31, 9, 0.96)" : "rgba(13, 35, 50, 0.96)";
         ctx2d.strokeStyle = cor;
         ctx2d.lineWidth = 1.2;
         ctx2d.beginPath();
-        if (ctx2d.roundRect) ctx2d.roundRect(bx, by, tw, th, 4);
+        if (ctx2d.roundRect) ctx2d.roundRect(bx, by, tw, th, 3);
         else ctx2d.rect(bx, by, tw, th);
         ctx2d.fill();
         ctx2d.stroke();
 
-        ctx2d.fillStyle = cor;
+        ctx2d.fillStyle = "#f8fafc";
         ctx2d.textBaseline = "middle";
-        ctx2d.fillText(texto, bx + 7, by + th / 2 + 0.5);
+        ctx2d.fillText(texto, bx + 8, by + th / 2 + 0.5);
         ctx2d.restore();
     }
 
@@ -912,6 +1205,10 @@
             desenharEstudo(ctx2d, previa, area, infoCtx, true);
         }
         ctx2d.restore();
+        // Mantem linhas verticais/estudos sincronizados em tempo real na janela do indicador MACD.
+        if (typeof window.redesenharMacdComEstudos === "function") {
+            try { window.redesenharMacdComEstudos(); } catch (e) {}
+        }
     }
 
     // ---------- Hit-test para selecionar/deletar estudo no modo Cursor ----------
@@ -1451,6 +1748,7 @@
     }
 
     function resolverTipoAlvoArraste(ordem, precoAtual) {
+        if (ordem.tipo === "PENDENTE") return "PENDENTE";
         if (ordem.tipo === "SL") return "SL";
         if (ordem.tipo === "TP") return "TP";
         const ent = Number(ordem.precoEntrada || ordem.price || 0);
@@ -1598,7 +1896,8 @@
         if (!ctx2d || !canvas || !yfChart || altura <= 0 || state.oculto) return;
         if (!state.chart || !state.getSeries() || area.plotW <= 0 || area.plotH <= 0) return;
         const lista = listaEstudos();
-        if (!lista.length) return;
+        const temPreviaVline = !!(state.rascunho && state.rascunho.tipo === "vline" && state.hoverPt);
+        if (!lista.length && !temPreviaVline) return;
         const rectChart = yfChart.getBoundingClientRect();
         const rectCanvas = canvas.getBoundingClientRect();
         const offX = rectChart.left - rectCanvas.left;
@@ -1625,8 +1924,8 @@
                 const p = pontoParaTela(pts[0]);
                 if (!p) return;
                 ctx2d.save();
-                ctx2d.setLineDash([4, 4]);
-                ctx2d.lineWidth = sel ? 2 : 1.4;
+                ctx2d.setLineDash([5, 4]);
+                ctx2d.lineWidth = sel ? 2.2 : 1.4;
                 ctx2d.beginPath();
                 ctx2d.moveTo(mx(p.x), 0);
                 ctx2d.lineTo(mx(p.x), altura);
@@ -1722,6 +2021,21 @@
                 });
             }
         });
+        if (temPreviaVline) {
+            const pPrev = pontoParaTela(state.hoverPt);
+            if (pPrev) {
+                ctx2d.save();
+                ctx2d.strokeStyle = state.rascunho.cor || "#38bdf8";
+                ctx2d.globalAlpha = 0.75;
+                ctx2d.setLineDash([4, 4]);
+                ctx2d.lineWidth = 1.4;
+                ctx2d.beginPath();
+                ctx2d.moveTo(mx(pPrev.x), 0);
+                ctx2d.lineTo(mx(pPrev.x), altura);
+                ctx2d.stroke();
+                ctx2d.restore();
+            }
+        }
         ctx2d.restore();
     }
 

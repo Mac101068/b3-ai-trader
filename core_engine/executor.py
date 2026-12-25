@@ -91,10 +91,14 @@ import asyncio
 import json
 import logging
 import os
+
 import sys
+
+import uuid
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
@@ -104,6 +108,13 @@ from dotenv import load_dotenv
 try:
 
     from ativos_comum import CONTRATO_UNIDADES, POINTS_POR_ATIVO
+    from auto_calibrador import (
+        CHAVE_AUTOCAL_CONFIG,
+        CHAVE_AUTOCAL_ESTADO,
+        CHAVE_AUTOCAL_HIST,
+        MAX_HISTORICO_REDIS,
+        AutoCalibrador,
+    )
     from caminhos_mt5 import dir_mt5_files
     from giro_renko import GiroRenko
     from seguranca_usd import calcular_seguranca_usd, normalizar_parametros
@@ -111,6 +122,13 @@ try:
 except ImportError:  # executado como modulo (python -m core_engine.executor)
 
     from core_engine.ativos_comum import CONTRATO_UNIDADES, POINTS_POR_ATIVO
+    from core_engine.auto_calibrador import (
+        CHAVE_AUTOCAL_CONFIG,
+        CHAVE_AUTOCAL_ESTADO,
+        CHAVE_AUTOCAL_HIST,
+        MAX_HISTORICO_REDIS,
+        AutoCalibrador,
+    )
     from core_engine.caminhos_mt5 import dir_mt5_files
     from core_engine.giro_renko import GiroRenko
     from core_engine.seguranca_usd import calcular_seguranca_usd, normalizar_parametros
@@ -181,6 +199,12 @@ INTERVALO_LOG_IGNORADO_S = 10.0
 COOLDOWN_S = float(os.getenv("EXECUTOR_COOLDOWN_S", "120"))
 
 MACD_STOP_ZERO = os.getenv("EXECUTOR_MACD_STOP_ZERO", "1").strip().lower() not in {"0", "false", "nao", "off"}
+
+# Entrada por absorcao/telemetria (1) ou somente MACD_ZERO e Giro (0).
+ABSORCAO_ATIVA = os.getenv("EXECUTOR_ABSORCAO_ATIVA", "1").strip().lower() not in {"0", "false", "nao", "off"}
+
+# Bloqueio de entrada contra o histograma MACD: compra so com hist > 0, venda so com hist < 0.
+MACD_BLOQUEAR_CONTRARIO = os.getenv("PONTE_MACD_BLOQUEAR_CONTRARIO", "1").strip().lower() not in {"0", "false", "nao", "off", ""}
 
 # Entrada propria do MACD pela linha zero (histograma direcao_macd).
 # Lista separada por virgula; vazia desliga. BTCUSD por padrao.
@@ -552,8 +576,9 @@ def _enviar_zerar_mt5(simbodo: str) -> bool:
                     existentes = arq_ant.read().strip()
             except OSError:
                 existentes = ""
-        # Prioriza o ZERAR da ordem mae antes de comandos pendentes do Giro.
-        conteudo = "ZERAR\n" + (existentes + "\n" if existentes else "")
+        # Prioriza o ZERAR da ordem mae antes de comandos pendentes do Giro, sem duplicar ZERAR ja pendente.
+        linhas_exist = [ln.strip() for ln in existentes.splitlines() if ln.strip() and ln.strip().upper() != "ZERAR"]
+        conteudo = "ZERAR\n" + ("\n".join(linhas_exist) + "\n" if linhas_exist else "")
 
         with open(temporario, "w", encoding="utf-8") as arquivo:
 
@@ -580,6 +605,39 @@ def _nome_arquivo_ativo(simbodo: str) -> str:
         s = s.replace(caractere, "_")
 
     return s
+
+
+def _cancelar_comando_pendente_mt5(simbodo: str, comando: str) -> bool:
+    """Remove do arquivo a ordem enviada que ainda nao foi lida pelo EA."""
+    comando_norm = (comando or "").strip()
+    if not comando_norm:
+        return False
+    caminho = os.path.join(DIR_MT5_ARQUIVOS, f"ponte_cmd_{_nome_arquivo_ativo(simbodo)}.txt")
+    temporario = caminho + ".tmp"
+    try:
+        if not os.path.isfile(caminho):
+            return False
+        with open(caminho, "r", encoding="utf-8") as arquivo:
+            linhas = arquivo.read().splitlines()
+        restantes = []
+        removido = False
+        for linha in linhas:
+            if not removido and linha.strip() == comando_norm:
+                removido = True
+                continue
+            restantes.append(linha)
+        if not removido:
+            return False
+        restantes = [l for l in restantes if l.strip()]
+        conteudo = ("\n".join(restantes) + "\n") if restantes else ""
+        with open(temporario, "w", encoding="utf-8") as arquivo:
+            arquivo.write(conteudo)
+        os.replace(temporario, caminho)
+        return True
+    except OSError as exc:
+        logger.warning("nao consegui cancelar comando pendente em %s: %s", caminho, exc)
+        return False
+
 
 def _tick_size_b3(ativo: str) -> float:
 
@@ -687,11 +745,12 @@ def _enviar_ordem_mt5(
 
     lote: Optional[float] = None,
 
-) -> bool:
+) -> Optional[str]:
 
     """Escreve ponte_cmd_<ativo>.txt no formato COMPRA|lotes|stop|gain.
 
     A linha e anexada as comandos pendentes para nunca sobrescrever o Giro.
+    Devolve o comando gravado (str) ou None se a ordem nao foi enviada.
     """
 
     simbolo_norm = (simbodo or "").strip().upper()
@@ -710,7 +769,7 @@ def _enviar_ordem_mt5(
 
         )
 
-        return False
+        return None
 
     if point <= 0:
 
@@ -720,7 +779,7 @@ def _enviar_ordem_mt5(
 
         logger.warning("sem point para %s; ordem nao enviada ao MT5", simbodo)
 
-        return False
+        return None
 
     stop_points = max(1, int(round(stop_bps * preco / 10000.0 / point)))
 
@@ -774,7 +833,7 @@ def _enviar_ordem_mt5(
 
         logger.error("falha ao gravar ordem em %s: %s", caminho, exc)
 
-        return False
+        return None
 
     logger.info(
 
@@ -794,7 +853,7 @@ def _enviar_ordem_mt5(
 
     )
 
-    return True
+    return comando
 
 def url_redis() -> str:
 
@@ -865,6 +924,9 @@ class PosicaoSimulada:
 
     # Motivo da protecao ativa (breakeven/trailing) para registrar a saida.
     motivo_protecao: Optional[str] = None
+
+    # Ticket real da posicao no MT5 (preenchido na confirmacao ou reconciliacao).
+    ticket: Optional[int] = None
 
     def pnl_bps(self, preco: float) -> float:
 
@@ -1135,10 +1197,31 @@ class ExecutorSimulado:
         # Tickets cujo SL/TP foi ajustado manualmente pelo operador no grafico (protege contra sobrescrita do TP PM)
         self._tickets_sltp_manual: "set[int]" = set()
 
+        # Trava anti re-adocao: impede ping-pong (_fechar -> reconciliar -> _fechar) enquanto o MT5 processa o ZERAR
+        self._tickets_fechados_pendentes: Dict[int, float] = {}
+        self._fechamento_recente: Dict[str, float] = {}
+
+        # Auto-Calibrador por regime de frequencia (inicia sempre em SUGERIR = shadow mode seguro)
+        eh_b3_exec = "b3xp" in str(CANAL_COMANDOS).lower() or os.getenv("EXECUTOR_MOEDA", "USD").upper() == "BRL"
+        log_autocal = Path(__file__).resolve().parent.parent / "dados" / (
+            "autocalibrador_log_b3.jsonl" if eh_b3_exec else "autocalibrador_log.jsonl"
+        )
+        self.auto_calibrador = AutoCalibrador(
+            modo_padrao=os.getenv("EXECUTOR_AUTOCAL_MODO", "SUGERIR"),
+            pausar_extremo=os.getenv("EXECUTOR_AUTOCAL_PAUSAR_EXTREMO", "0") == "1",
+            arquivo_log=log_autocal,
+        )
+        self._autocal_seg_override: Dict[str, Dict[str, float]] = {}
+        self._autocal_brick_base: Dict[str, float] = {}
+        self._autocal_ativos_aplicados: "set[str]" = set()
+        self._autocal_pausados_extremo: "set[str]" = set()
+
         # Confirmacao da execucao MT5: uma ordem por vez, espera o resultado da ponte.
         self._ordem_lock = asyncio.Lock()
         self._ordem_futuro: Optional[asyncio.Future] = None
         self._ordem_esperada: Optional[tuple[str, float]] = None
+        # Momento da ultima ordem enviada ao MT5 (evita reconciliar durante a confirmacao).
+        self._ultima_tentativa_ordem: float = 0.0
 
     # ------------------------------------------------------------------ estado
 
@@ -1192,6 +1275,7 @@ class ExecutorSimulado:
                     origem=str(dados.get("origem") or "ABSORCAO"),
                     lote=float(dados["lote"]) if dados.get("lote") else None,
                     motivo_protecao=dados.get("motivo_protecao"),
+                    ticket=int(dados["ticket"]) if dados.get("ticket") else None,
                 )
             except (KeyError, TypeError, ValueError):
                 logger.warning("posicao simulada invalida em %s: %s", ativo, serializado)
@@ -1723,19 +1807,22 @@ class ExecutorSimulado:
 
         mudou, comandos = self.giro.processar(
 
-            ativo, payload, pausado=ativo in self.pausados, seguranca=seguranca_giro
+            ativo,
+            payload,
+            pausado=(ativo in self.pausados) or (ativo in self._autocal_pausados_extremo),
+            seguranca=seguranca_giro,
 
         )
+
+        if mudou:
+
+            await self._salvar_giro()
 
         if comandos and ENVIAR_MT5 and self._conta_giro_ok():
 
             simbodo = str(payload.get("simbodo") or ativo).strip().upper()
 
             self._enviar_comandos_giro_mt5(simbodo, comandos)
-
-        if mudou:
-
-            await self._salvar_giro()
 
     def _conta_giro_ok(self) -> bool:
 
@@ -1807,7 +1894,7 @@ class ExecutorSimulado:
 
             else:
 
-                comandos_arq.append(cmd)
+                comandos_arq.append(cmd + "|ID:" + uuid.uuid4().hex)
 
         for lado_tp, val_tp in ajustes_tp:
 
@@ -1837,6 +1924,8 @@ class ExecutorSimulado:
 
             existentes = ""
 
+            pendentes: set[str] = set()
+
             if os.path.isfile(caminho):
 
                 try:
@@ -1849,7 +1938,47 @@ class ExecutorSimulado:
 
                     existentes = ""
 
-            conteudo = (existentes + "\n" if existentes else "") + "\n".join(comandos_arq) + "\n"
+            for linha_p in (existentes.splitlines() if existentes else []):
+
+                base = linha_p.strip()
+
+                if not base:
+
+                    continue
+
+                if "|ID:" in base:
+
+                    base = base.split("|ID:", 1)[0]
+
+                pendentes.add(base)
+
+            filtrados: list[str] = []
+
+            for cmd in comandos_arq:
+
+                base = cmd.split("|ID:", 1)[0]
+
+                if base in pendentes:
+
+                    logger.info("-> MT5 GIRO %s: comando ja pendente, ignorado: %s", simbodo, base)
+
+                    continue
+
+                pendentes.add(base)
+
+                filtrados.append(cmd)
+
+            comandos_arq = filtrados
+
+            if not comandos_arq and not ajustes_tp:
+
+                return False
+
+            conteudo = (existentes + "\n" if existentes else "")
+
+            if comandos_arq:
+
+                conteudo += "\n".join(comandos_arq) + "\n"
 
             with open(temporario, "w", encoding="utf-8") as arquivo:
 
@@ -2164,7 +2293,7 @@ class ExecutorSimulado:
                     ativo, hist_anterior, hist, MACD_HIST_MAX_BPS,
                 )
             return
-        if ativo in self.abertas or ativo in self.pausados:
+        if ativo in self.abertas or ativo in self.pausados or ativo in self._autocal_pausados_extremo:
             return
         if not payload.get("pode_operar"):
             if self._deve_logar(ativo, "macd_zero_sem_permissao"):
@@ -2299,6 +2428,18 @@ class ExecutorSimulado:
                 return False
         return True
 
+    @staticmethod
+    def _macd_contrario(lado: str, payload: Dict[str, Any]) -> bool:
+        """True se o histograma MACD atual manda o lado oposto ao da entrada."""
+        hist_raw = payload.get("direcao_macd")
+        if hist_raw is None:
+            return False
+        try:
+            hist = float(hist_raw)
+        except (TypeError, ValueError):
+            return False
+        return (lado == "COMPRA" and hist <= 0.0) or (lado == "VENDA" and hist >= 0.0)
+
     async def processar(self, payload: Dict[str, Any]) -> None:
         ativo = str(payload.get("ativo") or "").strip().upper()
         if not ativo:
@@ -2306,13 +2447,15 @@ class ExecutorSimulado:
         if ATIVOS and ativo not in ATIVOS:
             return
         await self._processar_tick(ativo, payload)
+        if not ABSORCAO_ATIVA:
+            return
         absorcao = payload.get("absorcao")
         if not isinstance(absorcao, dict) or not absorcao.get("lado"):
             self._em_absorcao.discard(ativo)
             return
         if ativo in self._em_absorcao:
             return  # ja decidimos nesta absorcao; espera ela sumir e voltar
-        if ativo in self.pausados:
+        if ativo in self.pausados or ativo in self._autocal_pausados_extremo:
             if self._deve_logar(ativo, "pausado_operador"):
                 logger.info("IGNORADO ativo=%s motivo=pausado_operador", ativo)
             return
@@ -2320,6 +2463,13 @@ class ExecutorSimulado:
         lado, invertido = _resolver_lado_execucao(ativo, lado_original)
         contexto = self._montar_contexto(ativo, payload, absorcao, lado, lado_original, invertido)
         features = contexto["features"]
+        if MACD_BLOQUEAR_CONTRARIO and self._macd_contrario(lado, payload):
+            if self._deve_logar(ativo, f"macd_contrario|{lado}"):
+                logger.info(
+                    "IGNORADO ativo=%s lado=%s motivo=macd_contrario hist=%s",
+                    ativo, lado, payload.get("direcao_macd"),
+                )
+            return
         if not payload.get("pode_operar"):
             self._em_absorcao.add(ativo)
             motivo = self._motivo_de_recusa(payload)
@@ -2510,6 +2660,7 @@ class ExecutorSimulado:
                 point = float(payload.get("point") or 0.0)
 
                 lote_mt5 = lote_custom if lote_custom and lote_custom > 0 else await self._lote_para_ativo(simbodo)
+                comando_mt5: Optional[str] = None
 
                 async with self._ordem_lock:
 
@@ -2527,7 +2678,9 @@ class ExecutorSimulado:
 
                     try:
 
-                        enviado_mt5 = _enviar_ordem_mt5(
+                        self._ultima_tentativa_ordem = asyncio.get_running_loop().time()
+
+                        comando_mt5 = _enviar_ordem_mt5(
 
                             simbodo,
 
@@ -2544,6 +2697,8 @@ class ExecutorSimulado:
                             lote=lote_mt5,
 
                         )
+
+                        enviado_mt5 = comando_mt5 is not None
 
                         if enviado_mt5 and MT5_CONFIRMACAO_S > 0:
 
@@ -2565,17 +2720,9 @@ class ExecutorSimulado:
 
                         self._ordem_esperada = None
 
-                if enviado_mt5 and resultado_mt5 is None and MT5_CONFIRMACAO_S > 0:
+                confirmado_mt5 = False
 
-                    logger.warning(
-
-                        "MT5 sem confirmacao de execucao para %s %s em %.1fs; mantendo registro",
-
-                        simbodo, lado, MT5_CONFIRMACAO_S,
-
-                    )
-
-                elif enviado_mt5 and resultado_mt5 is not None:
+                if enviado_mt5 and resultado_mt5 is not None:
 
                     ok_mt5 = resultado_mt5.get("ok") is True or str(resultado_mt5.get("ok")).lower() == "true"
 
@@ -2587,7 +2734,11 @@ class ExecutorSimulado:
 
                         retcode_mt5 = 0
 
-                    if not (ok_mt5 or retcode_mt5 in (10008, 10009)):
+                    if ok_mt5 or retcode_mt5 in (10008, 10009):
+
+                        confirmado_mt5 = True
+
+                    else:
 
                         logger.warning(
 
@@ -2597,7 +2748,45 @@ class ExecutorSimulado:
 
                         )
 
+                        if comando_mt5:
+
+                            _cancelar_comando_pendente_mt5(simbodo, comando_mt5)
+
                         return
+
+                if not confirmado_mt5:
+
+                    if enviado_mt5:
+
+                        logger.warning(
+
+                            "MT5 sem confirmacao de execucao para %s %s em %.1fs; entrada NAO registrada",
+
+                            simbodo, lado, MT5_CONFIRMACAO_S,
+
+                        )
+
+                        if comando_mt5 and _cancelar_comando_pendente_mt5(simbodo, comando_mt5):
+
+                            logger.info("comando pendente removido do arquivo: %s %s", simbodo, comando_mt5)
+
+                    else:
+
+                        logger.warning("ordem para %s %s nao enviada ao MT5; entrada nao registrada", simbodo, lado)
+
+                    return
+
+                try:
+
+                    ticket_mt5 = int(resultado_mt5.get("ticket") or 0) if resultado_mt5 else 0
+
+                except (TypeError, ValueError):
+
+                    ticket_mt5 = 0
+
+                if ticket_mt5 > 0:
+
+                    posicao.ticket = ticket_mt5
 
         self.abertas[ativo] = posicao
 
@@ -3053,7 +3242,9 @@ class ExecutorSimulado:
 
             else:
 
-                await self._fechar(posicao, "ERRO", posicao.stop, "stop")
+                pnl_stop = posicao.pnl_bps(_com_slippage(posicao.lado, posicao.stop if posicao.stop > 0 else preco))
+                res_stop = "ACERTO" if pnl_stop > 0 else ("EXPIRADO" if pnl_stop == 0 else "ERRO")
+                await self._fechar(posicao, res_stop, posicao.stop, "stop")
 
         elif cruzou_zero_macd:
 
@@ -3346,10 +3537,6 @@ class ExecutorSimulado:
 
         """Aplica Break Even por pontos (B3: WIN 100->50 pts, WDO 4->2 pts) e Trailing Stop."""
 
-        if posicao.origem == "MACD_ZERO":
-
-            return False
-
         if posicao.melhor_preco is None:
 
             return False
@@ -3502,14 +3689,18 @@ class ExecutorSimulado:
         return dados
 
     def _seguranca_usd_do_ativo(self, seg_map: Any, ativo: str) -> Dict[str, float]:
-        """Resolve os parametros USD do ativo com os padroes 5 / 10 / 5."""
+        """Resolve os parametros USD/BRL do ativo (camada efetiva AUTO se ativa, senao base)."""
         sym = (ativo or "").strip().upper()
         item = None
         if isinstance(seg_map, dict):
             item = seg_map.get(sym)
             if item is None:
                 item = next((v for k, v in seg_map.items() if str(k).strip().upper() == sym), None)
-        return normalizar_parametros(item)
+        base = normalizar_parametros(item, ativo=sym)
+        ov = self._autocal_seg_override.get(sym)
+        if isinstance(ov, dict) and ov:
+            return normalizar_parametros({**base, **ov}, ativo=sym)
+        return base
 
     def _preco_para_lucro_usd(self, posicao: PosicaoSimulada, alvo_usd: float, lote: float) -> Optional[float]:
         """Converte um lucro desejado em USD para o preco de stop correspondente."""
@@ -3573,8 +3764,7 @@ class ExecutorSimulado:
         seg = self._seguranca_usd_do_ativo(seg_map, posicao.ativo)
         lote = posicao.lote or await self._lote_para_ativo(posicao.ativo)
         alterou = self._atualizar_seguranca_usd(posicao, seg, lote)
-        if posicao.origem != "MACD_ZERO":
-            alterou = self._atualizar_trailing_legado(posicao) or alterou
+        alterou = self._atualizar_trailing_legado(posicao) or alterou
         return alterou
 
     async def _fechar(
@@ -3605,6 +3795,10 @@ class ExecutorSimulado:
             )
 
         agora_mono = asyncio.get_running_loop().time()
+
+        self._fechamento_recente[posicao.ativo] = agora_mono
+        if posicao.ticket and int(posicao.ticket) > 0:
+            self._tickets_fechados_pendentes[int(posicao.ticket)] = agora_mono
 
         self._em_absorcao.add(posicao.ativo)
 
@@ -4115,6 +4309,7 @@ class ExecutorSimulado:
                     "negocios": resumo["negocios"],
                 },
                 "atualizado_em": _agora().isoformat(),
+                "offset_servidor_s": int(offset_srv),
             }
         finally:
             mt5.shutdown()
@@ -4316,6 +4511,506 @@ class ExecutorSimulado:
         finally:
             mt5.shutdown()
 
+    @staticmethod
+    def _normalizar_preco_mt5(val: float, passo: float, digits: int) -> float:
+        if val <= 0:
+            return 0.0
+        if passo > 0:
+            return round(round(val / passo) * passo, digits)
+        return round(val, digits)
+
+    @staticmethod
+    def _normalizar_volume_mt5(vol: float, info: Any) -> float:
+        vmin = float(getattr(info, "volume_min", 0.01) or 0.01) if info else 0.01
+        vmax = float(getattr(info, "volume_max", 100.0) or 100.0) if info else 100.0
+        vstep = float(getattr(info, "volume_step", 0.01) or 0.01) if info else 0.01
+        v = max(vmin, min(vmax, float(vol or 0.0)))
+        if vstep > 0:
+            passos = round((v - vmin) / vstep)
+            v = vmin + passos * vstep
+        casas = 0 if vstep >= 1.0 else (1 if vstep >= 0.1 else (2 if vstep >= 0.01 else 3))
+        return round(max(vmin, min(vmax, v)), casas)
+
+    @staticmethod
+    def _fillings_mt5(mt5: Any, info: Any) -> List[int]:
+        fill_mask = int(getattr(info, "filling_mode", 0) or 0) if info else 0
+        fillings: List[int] = []
+        if (fill_mask & 2) != 0:
+            fillings.append(mt5.ORDER_FILLING_IOC)
+        if (fill_mask & 1) != 0:
+            fillings.append(mt5.ORDER_FILLING_FOK)
+        fillings.append(mt5.ORDER_FILLING_RETURN)
+        return list(dict.fromkeys(fillings + [mt5.ORDER_FILLING_IOC, mt5.ORDER_FILLING_FOK]))
+
+    @staticmethod
+    def _enviar_ordem_manual_mt5_sync(
+        ativo: str,
+        lado: str,
+        volume: float,
+        modo: str = "MERCADO",
+        preco_alvo: float = 0.0,
+        sl_dist: float = 0.0,
+        tp_dist: float = 0.0,
+    ) -> Dict[str, Any]:
+        """Envia ordem MANUAL (magic=0) a mercado ou pendente Limit/Stop no MT5 (100% DEMO)."""
+        sym_up = (ativo or "").strip().upper()
+        lado_up = (lado or "").strip().upper()
+        modo_up = (modo or "MERCADO").strip().upper()
+        if not sym_up or lado_up not in ("COMPRA", "VENDA"):
+            return {"ok": False, "erro": "Ativo ou lado invalido"}
+        try:
+            import MetaTrader5 as mt5
+        except ImportError:
+            return {"ok": False, "erro": "Biblioteca MetaTrader5 indisponivel"}
+
+        mt5_path = ExecutorSimulado._resolver_terminal_mt5()
+        ok_init = mt5.initialize(path=mt5_path) if mt5_path else mt5.initialize()
+        if not ok_init:
+            return {"ok": False, "erro": f"MT5 initialize falhou: {mt5.last_error()}"}
+        try:
+            conta = mt5.account_info()
+            if conta is None:
+                return {"ok": False, "erro": "Conta MT5 indisponivel"}
+            if int(getattr(conta, "trade_mode", 2)) == 2:
+                return {"ok": False, "erro": "BLOQUEADO: conta REAL"}
+            conta_demo = os.getenv("EXECUTOR_CONTA_DEMO", "").strip()
+            if conta_demo and str(conta.login) != conta_demo:
+                return {"ok": False, "erro": f"BLOQUEADO: conta {conta.login} != DEMO {conta_demo}"}
+
+            mt5.symbol_select(sym_up, True)
+            info = mt5.symbol_info(sym_up)
+            tk = mt5.symbol_info_tick(sym_up)
+            if info is None or tk is None:
+                return {"ok": False, "erro": f"Sem dados/cotacao para {sym_up}"}
+
+            digits = int(getattr(info, "digits", 5) or 5)
+            tick_sz = float(getattr(info, "trade_tick_size", 0.0) or 0.0)
+            tick_b3 = _tick_size_b3(sym_up)
+            passo = tick_b3 if tick_b3 > 0 else tick_sz
+            point = float(getattr(info, "point", 0.0) or 0.0)
+            stops_pts = int(getattr(info, "trade_stops_level", 0) or 0)
+            min_dist = stops_pts * point
+            vol = ExecutorSimulado._normalizar_volume_mt5(volume, info)
+            eh_compra = lado_up == "COMPRA"
+            bid = float(tk.bid or 0.0)
+            ask = float(tk.ask or 0.0)
+            ref_px = ask if eh_compra else bid
+            if ref_px <= 0:
+                ref_px = float(tk.last or 0.0)
+            if ref_px <= 0:
+                return {"ok": False, "erro": f"Preco invalido para {sym_up}"}
+
+            sl_d = max(0.0, float(sl_dist or 0.0))
+            tp_d = max(0.0, float(tp_dist or 0.0))
+            sinal = 1.0 if eh_compra else -1.0
+
+            if modo_up == "PENDENTE":
+                px_pend = ExecutorSimulado._normalizar_preco_mt5(float(preco_alvo or 0.0), passo, digits)
+                if px_pend <= 0:
+                    return {"ok": False, "erro": "Informe o preco da ordem pendente"}
+                if eh_compra:
+                    tipo_ord = mt5.ORDER_TYPE_BUY_LIMIT if px_pend < ref_px else mt5.ORDER_TYPE_BUY_STOP
+                else:
+                    tipo_ord = mt5.ORDER_TYPE_SELL_LIMIT if px_pend > ref_px else mt5.ORDER_TYPE_SELL_STOP
+                sl_px = ExecutorSimulado._normalizar_preco_mt5(px_pend - sinal * sl_d, passo, digits) if sl_d > 0 else 0.0
+                tp_px = ExecutorSimulado._normalizar_preco_mt5(px_pend + sinal * tp_d, passo, digits) if tp_d > 0 else 0.0
+                req = {
+                    "action": mt5.TRADE_ACTION_PENDING,
+                    "symbol": str(info.name),
+                    "volume": vol,
+                    "type": tipo_ord,
+                    "price": px_pend,
+                    "sl": sl_px,
+                    "tp": tp_px,
+                    "magic": 0,
+                    "comment": "BoletaManual",
+                    "type_time": mt5.ORDER_TIME_GTC,
+                    "type_filling": ExecutorSimulado._fillings_mt5(mt5, info)[0],
+                }
+                res = mt5.order_send(req)
+                if res is not None and int(getattr(res, "retcode", -1)) in (
+                    mt5.TRADE_RETCODE_DONE,
+                    mt5.TRADE_RETCODE_PLACED,
+                ):
+                    tipo_nome = {
+                        mt5.ORDER_TYPE_BUY_LIMIT: "BUY LIMIT",
+                        mt5.ORDER_TYPE_BUY_STOP: "BUY STOP",
+                        mt5.ORDER_TYPE_SELL_LIMIT: "SELL LIMIT",
+                        mt5.ORDER_TYPE_SELL_STOP: "SELL STOP",
+                    }.get(tipo_ord, "PENDENTE")
+                    logger.info(
+                        "BOLETA MANUAL PENDENTE %s %s %g @ %.5f sl=%.5f tp=%.5f ticket=%s",
+                        sym_up, tipo_nome, vol, px_pend, sl_px, tp_px, getattr(res, "order", 0),
+                    )
+                    return {
+                        "ok": True,
+                        "ativo": sym_up,
+                        "modo": "PENDENTE",
+                        "tipo": tipo_nome,
+                        "volume": vol,
+                        "preco": px_pend,
+                        "sl": sl_px,
+                        "tp": tp_px,
+                        "ticket": int(getattr(res, "order", 0) or 0),
+                    }
+                msg = getattr(res, "comment", None) if res is not None else str(mt5.last_error())
+                ret = int(getattr(res, "retcode", -1)) if res is not None else -1
+                return {"ok": False, "erro": f"{msg} (retcode={ret})"}
+
+            # Ordem a MERCADO (magic=0 -> classificada como MANUAL)
+            px_exec = ExecutorSimulado._normalizar_preco_mt5(ref_px, passo, digits)
+            sl_px = ExecutorSimulado._normalizar_preco_mt5(px_exec - sinal * sl_d, passo, digits) if sl_d > 0 else 0.0
+            tp_px = ExecutorSimulado._normalizar_preco_mt5(px_exec + sinal * tp_d, passo, digits) if tp_d > 0 else 0.0
+            if sl_px > 0 and min_dist > 0:
+                if eh_compra and sl_px >= (bid or px_exec) - min_dist:
+                    sl_px = ExecutorSimulado._normalizar_preco_mt5((bid or px_exec) - min_dist - max(passo, point), passo, digits)
+                if (not eh_compra) and sl_px <= (ask or px_exec) + min_dist:
+                    sl_px = ExecutorSimulado._normalizar_preco_mt5((ask or px_exec) + min_dist + max(passo, point), passo, digits)
+            if tp_px > 0 and min_dist > 0:
+                if eh_compra and tp_px <= (bid or px_exec) + min_dist:
+                    tp_px = ExecutorSimulado._normalizar_preco_mt5((bid or px_exec) + min_dist + max(passo, point), passo, digits)
+                if (not eh_compra) and tp_px >= (ask or px_exec) - min_dist:
+                    tp_px = ExecutorSimulado._normalizar_preco_mt5((ask or px_exec) - min_dist - max(passo, point), passo, digits)
+
+            tipo_ord = mt5.ORDER_TYPE_BUY if eh_compra else mt5.ORDER_TYPE_SELL
+            ultimo_erro = "falha desconhecida"
+            for fill in ExecutorSimulado._fillings_mt5(mt5, info):
+                req = {
+                    "action": mt5.TRADE_ACTION_DEAL,
+                    "symbol": str(info.name),
+                    "volume": vol,
+                    "type": tipo_ord,
+                    "price": px_exec,
+                    "sl": sl_px,
+                    "tp": tp_px,
+                    "deviation": 30,
+                    "magic": 0,
+                    "comment": "BoletaManual",
+                    "type_time": mt5.ORDER_TIME_GTC,
+                    "type_filling": fill,
+                }
+                res = mt5.order_send(req)
+                if res is not None and int(getattr(res, "retcode", -1)) in (
+                    mt5.TRADE_RETCODE_DONE,
+                    mt5.TRADE_RETCODE_DONE_PARTIAL,
+                ):
+                    px_real = float(getattr(res, "price", px_exec) or px_exec)
+                    ticket_real = int(getattr(res, "order", 0) or getattr(res, "deal", 0) or 0)
+                    logger.info(
+                        "BOLETA MANUAL %s %s %g @ %.5f sl=%.5f tp=%.5f ticket=%d",
+                        sym_up, lado_up, vol, px_real, sl_px, tp_px, ticket_real,
+                    )
+                    return {
+                        "ok": True,
+                        "ativo": sym_up,
+                        "modo": "MERCADO",
+                        "lado": lado_up,
+                        "volume": vol,
+                        "preco": px_real,
+                        "sl": sl_px,
+                        "tp": tp_px,
+                        "ticket": ticket_real,
+                    }
+                msg = getattr(res, "comment", None) if res is not None else str(mt5.last_error())
+                ret = int(getattr(res, "retcode", -1)) if res is not None else -1
+                ultimo_erro = f"{msg} (retcode={ret})"
+                if ret not in (10030,):
+                    break
+            return {"ok": False, "erro": ultimo_erro}
+        finally:
+            mt5.shutdown()
+
+    @staticmethod
+    def _zerar_manual_ativo_mt5_sync(ativo: str) -> Dict[str, Any]:
+        """Fecha somente posicoes MANUAL (magic=0) do ativo no MT5 (100% DEMO)."""
+        sym_up = (ativo or "").strip().upper()
+        if not sym_up:
+            return {"ok": False, "erro": "Ativo obrigatorio"}
+        try:
+            import MetaTrader5 as mt5
+        except ImportError:
+            return {"ok": False, "erro": "Biblioteca MetaTrader5 indisponivel"}
+
+        mt5_path = ExecutorSimulado._resolver_terminal_mt5()
+        ok_init = mt5.initialize(path=mt5_path) if mt5_path else mt5.initialize()
+        if not ok_init:
+            return {"ok": False, "erro": f"MT5 initialize falhou: {mt5.last_error()}"}
+        try:
+            conta = mt5.account_info()
+            if conta is None:
+                return {"ok": False, "erro": "Conta MT5 indisponivel"}
+            if int(getattr(conta, "trade_mode", 2)) == 2:
+                return {"ok": False, "erro": "BLOQUEADO: conta REAL"}
+            conta_demo = os.getenv("EXECUTOR_CONTA_DEMO", "").strip()
+            if conta_demo and str(conta.login) != conta_demo:
+                return {"ok": False, "erro": f"BLOQUEADO: conta {conta.login} != DEMO {conta_demo}"}
+
+            posicoes = [
+                p for p in (mt5.positions_get(symbol=sym_up) or [])
+                if int(getattr(p, "magic", -1)) == 0
+                and "giro" not in str(getattr(p, "comment", "") or "").lower()
+                and "pontemacb3" not in str(getattr(p, "comment", "") or "").lower()
+            ]
+            if not posicoes:
+                return {"ok": True, "ativo": sym_up, "fechadas": 0, "msg": "Sem posicoes manuais abertas"}
+
+            info = mt5.symbol_info(sym_up)
+            fillings = ExecutorSimulado._fillings_mt5(mt5, info)
+            fechadas = 0
+            erros: List[str] = []
+            tickets_fechados: List[int] = []
+            for p in posicoes:
+                tk = mt5.symbol_info_tick(str(p.symbol))
+                if tk is None:
+                    erros.append(f"#{p.ticket}: sem cotacao")
+                    continue
+                eh_compra = int(p.type) == 0
+                px = float(tk.bid if eh_compra else tk.ask)
+                tp_fech = mt5.ORDER_TYPE_SELL if eh_compra else mt5.ORDER_TYPE_BUY
+                ok_p = False
+                ult_e = ""
+                for fill in fillings:
+                    req = {
+                        "action": mt5.TRADE_ACTION_DEAL,
+                        "position": int(p.ticket),
+                        "symbol": str(p.symbol),
+                        "volume": float(p.volume),
+                        "type": tp_fech,
+                        "price": px,
+                        "deviation": 30,
+                        "magic": 0,
+                        "comment": "BoletaZerar",
+                        "type_time": mt5.ORDER_TIME_GTC,
+                        "type_filling": fill,
+                    }
+                    res = mt5.order_send(req)
+                    if res is not None and int(getattr(res, "retcode", -1)) in (
+                        mt5.TRADE_RETCODE_DONE,
+                        mt5.TRADE_RETCODE_DONE_PARTIAL,
+                    ):
+                        fechadas += 1
+                        tickets_fechados.append(int(p.ticket))
+                        ok_p = True
+                        break
+                    ult_e = getattr(res, "comment", None) if res is not None else str(mt5.last_error())
+                    if int(getattr(res, "retcode", -1) if res else -1) not in (10030,):
+                        break
+                if not ok_p:
+                    erros.append(f"#{p.ticket}: {ult_e}")
+            logger.info("BOLETA ZERAR MANUAL %s: %d/%d fechada(s)", sym_up, fechadas, len(posicoes))
+            return {
+                "ok": fechadas > 0 or not erros,
+                "ativo": sym_up,
+                "fechadas": fechadas,
+                "tickets": tickets_fechados,
+                "erro": "; ".join(erros) if erros else None,
+            }
+        finally:
+            mt5.shutdown()
+
+    @staticmethod
+    def _inverter_manual_ativo_mt5_sync(ativo: str, volume_padrao: float = 0.0) -> Dict[str, Any]:
+        """Inverte a posicao liquida MANUAL (magic=0) do ativo no MT5 (100% DEMO)."""
+        sym_up = (ativo or "").strip().upper()
+        if not sym_up:
+            return {"ok": False, "erro": "Ativo obrigatorio"}
+        try:
+            import MetaTrader5 as mt5
+        except ImportError:
+            return {"ok": False, "erro": "Biblioteca MetaTrader5 indisponivel"}
+
+        mt5_path = ExecutorSimulado._resolver_terminal_mt5()
+        ok_init = mt5.initialize(path=mt5_path) if mt5_path else mt5.initialize()
+        if not ok_init:
+            return {"ok": False, "erro": f"MT5 initialize falhou: {mt5.last_error()}"}
+        try:
+            conta = mt5.account_info()
+            if conta is None:
+                return {"ok": False, "erro": "Conta MT5 indisponivel"}
+            if int(getattr(conta, "trade_mode", 2)) == 2:
+                return {"ok": False, "erro": "BLOQUEADO: conta REAL"}
+            conta_demo = os.getenv("EXECUTOR_CONTA_DEMO", "").strip()
+            if conta_demo and str(conta.login) != conta_demo:
+                return {"ok": False, "erro": f"BLOQUEADO: conta {conta.login} != DEMO {conta_demo}"}
+
+            posicoes = [
+                p for p in (mt5.positions_get(symbol=sym_up) or [])
+                if int(getattr(p, "magic", -1)) == 0
+                and "giro" not in str(getattr(p, "comment", "") or "").lower()
+                and "pontemacb3" not in str(getattr(p, "comment", "") or "").lower()
+            ]
+            net_vol = 0.0
+            for p in posicoes:
+                net_vol += float(p.volume) if int(p.type) == 0 else -float(p.volume)
+        finally:
+            mt5.shutdown()
+
+        if not posicoes or abs(net_vol) <= 1e-9:
+            return {"ok": False, "erro": "Sem posicao manual liquida para inverter"}
+
+        lado_novo = "VENDA" if net_vol > 0 else "COMPRA"
+        vol_novo = abs(net_vol) if abs(net_vol) > 0 else float(volume_padrao or 0.0)
+        res_z = ExecutorSimulado._zerar_manual_ativo_mt5_sync(sym_up)
+        if not res_z.get("ok"):
+            return res_z
+        res_a = ExecutorSimulado._enviar_ordem_manual_mt5_sync(sym_up, lado_novo, vol_novo, modo="MERCADO")
+        if not res_a.get("ok"):
+            return {"ok": False, "erro": f"Zerou {res_z.get('fechadas')}, mas falhou ao abrir {lado_novo}: {res_a.get('erro')}"}
+        return {
+            "ok": True,
+            "ativo": sym_up,
+            "fechadas": res_z.get("fechadas", 0),
+            "lado": lado_novo,
+            "volume": res_a.get("volume"),
+            "preco": res_a.get("preco"),
+            "ticket": res_a.get("ticket"),
+        }
+
+    @staticmethod
+    def _cancelar_pendentes_manual_mt5_sync(ativo: str, ticket: int = 0) -> Dict[str, Any]:
+        """Cancela ordens pendentes MANUAL (magic=0) do ativo ou por ticket (100% DEMO)."""
+        sym_up = (ativo or "").strip().upper()
+        try:
+            import MetaTrader5 as mt5
+        except ImportError:
+            return {"ok": False, "erro": "Biblioteca MetaTrader5 indisponivel"}
+
+        mt5_path = ExecutorSimulado._resolver_terminal_mt5()
+        ok_init = mt5.initialize(path=mt5_path) if mt5_path else mt5.initialize()
+        if not ok_init:
+            return {"ok": False, "erro": f"MT5 initialize falhou: {mt5.last_error()}"}
+        try:
+            conta = mt5.account_info()
+            if conta is None:
+                return {"ok": False, "erro": "Conta MT5 indisponivel"}
+            if int(getattr(conta, "trade_mode", 2)) == 2:
+                return {"ok": False, "erro": "BLOQUEADO: conta REAL"}
+            conta_demo = os.getenv("EXECUTOR_CONTA_DEMO", "").strip()
+            if conta_demo and str(conta.login) != conta_demo:
+                return {"ok": False, "erro": f"BLOQUEADO: conta {conta.login} != DEMO {conta_demo}"}
+
+            if ticket > 0:
+                ordens = [o for o in (mt5.orders_get(ticket=int(ticket)) or []) if int(getattr(o, "magic", -1)) == 0]
+            else:
+                ordens = [o for o in (mt5.orders_get(symbol=sym_up) or []) if int(getattr(o, "magic", -1)) == 0]
+            if not ordens:
+                return {"ok": True, "ativo": sym_up, "canceladas": 0, "msg": "Sem ordens pendentes manuais"}
+
+            canceladas = 0
+            erros: List[str] = []
+            for o in ordens:
+                res = mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": int(o.ticket)})
+                if res is not None and int(getattr(res, "retcode", -1)) == mt5.TRADE_RETCODE_DONE:
+                    canceladas += 1
+                else:
+                    msg = getattr(res, "comment", None) if res is not None else str(mt5.last_error())
+                    erros.append(f"#{o.ticket}: {msg}")
+            logger.info("BOLETA CANCELAR PEND %s: %d/%d", sym_up or f"#{ticket}", canceladas, len(ordens))
+            return {"ok": canceladas > 0 or not erros, "ativo": sym_up, "canceladas": canceladas, "erro": "; ".join(erros) if erros else None}
+        finally:
+            mt5.shutdown()
+
+    async def _reconciliar_posicoes_executor(self, dados: Dict[str, Any], agora: float) -> None:
+        """Adota posicoes reais do MT5 sem posicao simulada e sincroniza ticket/preco/lote."""
+        posicoes = dados.get("posicoes") or []
+        if not isinstance(posicoes, list):
+            return
+        # Remove da trava tickets que ja sairam do MT5 (ou expiraram apos 300s).
+        if self._tickets_fechados_pendentes:
+            abertos_tickets = {int(px.get("ticket") or 0) for px in posicoes if isinstance(px, dict)}
+            for tk_f, ts_f in list(self._tickets_fechados_pendentes.items()):
+                if tk_f not in abertos_tickets or (agora - ts_f) >= 300.0:
+                    self._tickets_fechados_pendentes.pop(tk_f, None)
+        offset_srv = float(dados.get("offset_servidor_s") or 0.0)
+        for p in posicoes:
+            if not isinstance(p, dict):
+                continue
+            sym = str(p.get("ativo") or p.get("simbolo") or "").strip().upper()
+            if not sym:
+                continue
+            lado = str(p.get("lado") or "").strip().upper()
+            origem_real = str(p.get("origem") or "").strip().upper()
+            if lado not in {"COMPRA", "VENDA"}:
+                continue
+            if origem_real not in {"MACD", "TELEMETRIA"}:
+                continue
+            if ATIVOS and sym not in ATIVOS:
+                continue
+            # Sincroniza simulada casada.
+            sim = self.abertas.get(sym)
+            if sim is not None:
+                if sim.lado != lado:
+                    continue
+                alterou = False
+                ticket_real = int(p.get("ticket") or 0)
+                if ticket_real > 0 and sim.ticket != ticket_real:
+                    sim.ticket = ticket_real
+                    alterou = True
+                preco_real = float(p.get("preco_entrada") or 0.0)
+                if preco_real > 0.0 and abs(preco_real - sim.preco_entrada) > 1e-9:
+                    sim.preco_entrada = preco_real
+                    alterou = True
+                lote_real = float(p.get("lote") or 0.0)
+                if lote_real > 0.0 and (sim.lote is None or abs(lote_real - (sim.lote or 0.0)) > 1e-9):
+                    sim.lote = lote_real
+                    alterou = True
+                if alterou:
+                    logger.info("RECONCILIACAO EXECUTOR MT5: %s %s sincronizada com #%s", sym, lado, ticket_real or sim.ticket or "-")
+                    await self._salvar_abertas()
+                continue
+            # Adota posicao real sem simulada (somente fora da janela de confirmacao e sem fechamento pendente).
+            if self._ordem_futuro is not None:
+                continue
+            if (agora - self._ultima_tentativa_ordem) < 6.0:
+                continue
+            ticket_cand = int(p.get("ticket") or 0)
+            if ticket_cand > 0 and ticket_cand in self._tickets_fechados_pendentes:
+                if self._deve_logar(sym, "reconciliar_ticket_fechado"):
+                    logger.info(
+                        "RECONCILIACAO EXECUTOR MT5: ignorando %s #%d (fechamento ja enviado, aguardando MT5)",
+                        sym, ticket_cand,
+                    )
+                continue
+            if (agora - self._fechamento_recente.get(sym, -1e9)) < 30.0:
+                continue
+            preco = float(p.get("preco_entrada") or 0.0)
+            if preco <= 0.0:
+                continue
+            aberto_ts = float(p.get("aberto_em") or 0.0)
+            aberto_utc = aberto_ts - offset_srv if aberto_ts > 0.0 else 0.0
+            idade = max(0.0, time.time() - aberto_utc) if aberto_utc > 0.0 else 0.0
+            aberto_em = datetime.fromtimestamp(aberto_utc, timezone.utc).isoformat() if aberto_utc > 0.0 else _agora().isoformat()
+            preco_atual = float(p.get("preco_atual") or preco)
+            lote_real = float(p.get("lote") or 0.0)
+            stop_real = float(p.get("stop") or 0.0)
+            stop_no_lucro = stop_real > 0.0 and (
+                (lado == "COMPRA" and stop_real >= preco)
+                or (lado == "VENDA" and stop_real <= preco)
+            )
+            pos_adotada = PosicaoSimulada(
+                ativo=sym,
+                lado=lado,
+                preco_entrada=preco,
+                stop=stop_real,
+                alvo=float(p.get("alvo") or 0.0),
+                aberto_em=aberto_em,
+                aberto_monotonic=agora - idade,
+                delta=0.0,
+                imbalance=0.0,
+                regime=None,
+                preco_ultimo=preco_atual,
+                melhor_preco=preco_atual,
+                pior_preco=preco_atual,
+                origem="MACD_ZERO" if (origem_real == "MACD" and sym in MACD_ZERO_ATIVOS) else "ABSORCAO",
+                lote=lote_real if lote_real > 0 else None,
+                ticket=ticket_cand or None,
+                breakeven_ativo=stop_no_lucro,
+            )
+            self.abertas[sym] = pos_adotada
+            self.ultima_entrada[sym] = pos_adotada.aberto_monotonic
+            logger.info("RECONCILIACAO EXECUTOR MT5: posicao real %s %s #%s adotada (origem=%s entrada=%.2f)", sym, lado, pos_adotada.ticket or "-", origem_real, preco)
+            await self._salvar_abertas()
+
     async def monitorar_mt5(self) -> None:
 
         """Publica no Redis as posicoes reais do MT5 a cada 2 s e reconcilia Giro a cada 10 s."""
@@ -4434,6 +5129,10 @@ class ExecutorSimulado:
                         abertos_set = {int(p.get("ticket") or 0) for p in (dados.get("posicoes") or [])}
                         self._tickets_sltp_manual.intersection_update(abertos_set)
 
+                    # Adota posicoes reais sem posicao simulada (ordem executada apos timeout).
+                    if ENVIAR_MT5 and conta_ok:
+                        await self._reconciliar_posicoes_executor(dados, agora)
+
             except Exception as exc:
 
                 agora = asyncio.get_running_loop().time()
@@ -4506,6 +5205,8 @@ class ExecutorSimulado:
 
                 if brick > 0 and self.giro.definir_bloco(ativo, brick):
 
+                    # Atualiza a base manual protegida para o Auto-Calibrador nunca reverter para valor velho
+                    self._autocal_brick_base[ativo] = brick
                     logger.info("bloco Renko atualizado pelo operador ativo=%s brick=%g", ativo, brick)
 
                     if self.giro.ativo:
@@ -4578,6 +5279,218 @@ class ExecutorSimulado:
                         await self.redis.set(CHAVE_MT5_POSICOES, json.dumps(dados_now))
                 if req_id:
                     await self.redis.set(f"b3:cmd:resp:{req_id}", json.dumps(res_tel), ex=20)
+
+            elif acao == "ORDEM_MANUAL_MT5":
+
+                req_id = str(payload.get("req_id") or "")
+                res_man = await asyncio.to_thread(
+                    self._enviar_ordem_manual_mt5_sync,
+                    ativo,
+                    str(payload.get("lado") or ""),
+                    float(payload.get("volume") or 0.0),
+                    str(payload.get("modo") or "MERCADO"),
+                    float(payload.get("preco") or 0.0),
+                    float(payload.get("sl_dist") or 0.0),
+                    float(payload.get("tp_dist") or 0.0),
+                )
+                if res_man.get("ok"):
+                    dados_now = await asyncio.to_thread(self._ler_mt5)
+                    if dados_now is not None:
+                        await self.redis.set(CHAVE_MT5_POSICOES, json.dumps(dados_now))
+                if req_id:
+                    await self.redis.set(f"b3:cmd:resp:{req_id}", json.dumps(res_man), ex=20)
+
+            elif acao == "ZERAR_MANUAL_MT5":
+
+                req_id = str(payload.get("req_id") or "")
+                res_zm = await asyncio.to_thread(self._zerar_manual_ativo_mt5_sync, ativo)
+                if res_zm.get("ok"):
+                    for tk_f in (res_zm.get("tickets") or []):
+                        self._tickets_sltp_manual.discard(int(tk_f))
+                    dados_now = await asyncio.to_thread(self._ler_mt5)
+                    if dados_now is not None:
+                        await self.redis.set(CHAVE_MT5_POSICOES, json.dumps(dados_now))
+                if req_id:
+                    await self.redis.set(f"b3:cmd:resp:{req_id}", json.dumps(res_zm), ex=20)
+
+            elif acao == "INVERTER_MANUAL_MT5":
+
+                req_id = str(payload.get("req_id") or "")
+                res_inv = await asyncio.to_thread(
+                    self._inverter_manual_ativo_mt5_sync,
+                    ativo,
+                    float(payload.get("volume") or 0.0),
+                )
+                if res_inv.get("ok"):
+                    dados_now = await asyncio.to_thread(self._ler_mt5)
+                    if dados_now is not None:
+                        await self.redis.set(CHAVE_MT5_POSICOES, json.dumps(dados_now))
+                if req_id:
+                    await self.redis.set(f"b3:cmd:resp:{req_id}", json.dumps(res_inv), ex=20)
+
+            elif acao == "CANCELAR_PENDENTE_MT5":
+
+                req_id = str(payload.get("req_id") or "")
+                res_cp = await asyncio.to_thread(
+                    self._cancelar_pendentes_manual_mt5_sync,
+                    ativo,
+                    int(payload.get("ticket") or 0),
+                )
+                if res_cp.get("ok"):
+                    dados_now = await asyncio.to_thread(self._ler_mt5)
+                    if dados_now is not None:
+                        await self.redis.set(CHAVE_MT5_POSICOES, json.dumps(dados_now))
+                if req_id:
+                    await self.redis.set(f"b3:cmd:resp:{req_id}", json.dumps(res_cp), ex=20)
+
+    async def monitorar_autocalibrador(self) -> None:
+        """Avalia periodicamente a frequencia por ativo (padrao seguro: SUGERIR)."""
+        await asyncio.sleep(5.0)
+        while True:
+            try:
+                pipe = self.redis.pipeline()
+                pipe.get(CHAVE_AUTOCAL_CONFIG)
+                pipe.hgetall(CHAVE_CONFIG_RENKO)
+                pipe.hgetall("b3:estado:telemetria")
+                cfg_raw, renko_raw, tele_raw = await pipe.execute()
+
+                if cfg_raw:
+                    try:
+                        cfg_dec = json.loads(cfg_raw)
+                        if isinstance(cfg_dec, dict):
+                            self.auto_calibrador.atualizar_config(cfg_dec)
+                    except Exception:
+                        pass
+
+                renko_map: Dict[str, float] = {}
+                for k, v in (renko_raw or {}).items():
+                    try:
+                        fv = float(v)
+                        if fv > 0:
+                            renko_map[str(k).strip().upper()] = fv
+                    except (TypeError, ValueError):
+                        pass
+
+                tele_map: Dict[str, Dict[str, Any]] = {}
+                for k, v in (tele_raw or {}).items():
+                    try:
+                        dec = json.loads(v)
+                        if isinstance(dec, dict):
+                            tele_map[str(k).strip().upper()] = dec
+                    except Exception:
+                        pass
+
+                ativos_set = set(tele_map.keys()) | set(self.giro.ativos.keys())
+                if self.giro.ativos_permitidos:
+                    ativos_set |= {str(a).strip().upper() for a in self.giro.ativos_permitidos if a}
+                ativos_ord = sorted(a for a in ativos_set if a)
+
+                velas_map: Dict[str, List[Dict[str, Any]]] = {}
+                if ativos_ord:
+                    pv = self.redis.pipeline()
+                    for sym in ativos_ord:
+                        pv.get(f"b3:historico:velas1m:{sym}")
+                    res_v = await pv.execute()
+                    for sym, bruto_v in zip(ativos_ord, res_v):
+                        if bruto_v:
+                            try:
+                                dec_v = json.loads(bruto_v)
+                                if isinstance(dec_v, list):
+                                    velas_map[sym] = dec_v
+                            except Exception:
+                                pass
+
+                seg_map = await self._ler_seguranca_usd()
+                alterou_giro = False
+                for sym in ativos_ord:
+                    if sym not in self._autocal_ativos_aplicados:
+                        bk_env = float(self.giro.blocos_custom.get(sym) or self.giro.hedge_brick_por_ativo.get(sym) or 0.0)
+                        st_g = self.giro.ativos.get(sym) or {}
+                        h_g = st_g.get("hedge") if isinstance(st_g, dict) else None
+                        bk_h = float(h_g.get("brick") or 0.0) if isinstance(h_g, dict) else 0.0
+                        bk_cfg = renko_map.get(sym) or bk_env or bk_h
+                        if bk_cfg > 0:
+                            self._autocal_brick_base[sym] = bk_cfg
+                    elif sym in renko_map and sym not in self._autocal_brick_base:
+                        self._autocal_brick_base[sym] = renko_map[sym]
+
+                    brick_base = float(self._autocal_brick_base.get(sym) or renko_map.get(sym) or 0.0)
+                    espaco_base = float(self.giro.hedge_espaco_por_ativo.get(sym) or self.giro.hedge_espaco_bricks or 2.0)
+
+                    item_seg = seg_map.get(sym) if isinstance(seg_map, dict) else None
+                    seg_base = normalizar_parametros(item_seg, ativo=sym)
+
+                    res = self.auto_calibrador.avaliar_ativo(
+                        ativo=sym,
+                        velas_m1=velas_map.get(sym),
+                        telemetria=tele_map.get(sym),
+                        brick_base=brick_base,
+                        espaco_base=espaco_base,
+                        seg_base=seg_base,
+                    )
+
+                    if res.get("trocou_regime"):
+                        logger.info(
+                            "AUTOCAL [%s] %s -> %s (%s) | brick %g -> %g | esp %g",
+                            res.get("modo"),
+                            sym,
+                            res.get("regime"),
+                            res.get("motivo"),
+                            brick_base,
+                            float((res.get("sugerido") or {}).get("brick") or 0.0),
+                            float((res.get("sugerido") or {}).get("espaco_bricks") or 0.0),
+                        )
+                        if self.auto_calibrador.historico:
+                            ult = self.auto_calibrador.historico[-1]
+                            try:
+                                await self.redis.lpush(CHAVE_AUTOCAL_HIST, json.dumps(ult, ensure_ascii=False))
+                                await self.redis.ltrim(CHAVE_AUTOCAL_HIST, 0, MAX_HISTORICO_REDIS - 1)
+                            except Exception:
+                                pass
+
+                    if res.get("aplicar"):
+                        ef = res.get("efetivo") or {}
+                        bk_novo = float(ef.get("brick") or 0.0)
+                        esp_novo = float(ef.get("espaco_bricks") or 0.0)
+                        seg_novo = ef.get("seguranca")
+                        self._autocal_ativos_aplicados.add(sym)
+                        if bk_novo > 0:
+                            bk_atual = float(self.giro.blocos_custom.get(sym) or 0.0)
+                            if abs(bk_novo - bk_atual) > 1e-9:
+                                self.giro.definir_bloco(sym, bk_novo)
+                                alterou_giro = True
+                        if esp_novo > 0:
+                            self.giro.definir_espaco_dinamico(sym, esp_novo)
+                        if isinstance(seg_novo, dict) and seg_novo.get("break_even_usd", 0) > 0:
+                            self._autocal_seg_override[sym] = dict(seg_novo)
+                        if res.get("pausar_entradas"):
+                            self._autocal_pausados_extremo.add(sym)
+                        else:
+                            self._autocal_pausados_extremo.discard(sym)
+                    else:
+                        if sym in self._autocal_ativos_aplicados:
+                            self._autocal_ativos_aplicados.discard(sym)
+                            self._autocal_seg_override.pop(sym, None)
+                            self._autocal_pausados_extremo.discard(sym)
+                            self.giro.definir_espaco_dinamico(sym, None)
+                            bk_rest = float(self._autocal_brick_base.get(sym) or renko_map.get(sym) or 0.0)
+                            if bk_rest > 0:
+                                self.giro.definir_bloco(sym, bk_rest)
+                                alterou_giro = True
+                            logger.info("AUTOCAL [%s] %s restaurado para base manual (brick=%g)", res.get("modo"), sym, bk_rest)
+
+                if alterou_giro and self.giro.ativo:
+                    await self._salvar_giro()
+
+                await self.redis.set(
+                    CHAVE_AUTOCAL_ESTADO,
+                    json.dumps(self.auto_calibrador.serializar(), ensure_ascii=False),
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("autocalibrador falhou neste ciclo: %s", exc)
+            await asyncio.sleep(30.0)
 
     async def escutar_execucoes(self) -> None:
         """Recebe os resultados de execucao MT5 publicados pela ponte.
@@ -4778,6 +5691,8 @@ async def main() -> None:
             executor.escutar_comandos(),
 
             executor.monitorar_mt5(),
+
+            executor.monitorar_autocalibrador(),
 
         )
 

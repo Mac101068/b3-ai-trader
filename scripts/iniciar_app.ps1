@@ -37,7 +37,7 @@ New-Item -ItemType Directory -Path $RedisDataDir -Force | Out-Null
 # Carrega conta demo do .env apenas para exibir no resumo
 $contaDemo = "?"
 foreach ($linha in Get-Content $EnvFile) {
-    if ($linha -match "^\s*EXECUTOR_CONTA_DEMO\s*=\s*(.+)$") {
+    if ($linha -match "^\\s*EXECUTOR_CONTA_DEMO\s*=\s*(.+)$") {
         $contaDemo = $Matches[1].Trim()
     }
 }
@@ -113,6 +113,32 @@ if ($redisJaRodando) {
     Write-Host "[OK] Redis local pronto (PID $pRedisId, < 1ms, ilimitado)." -ForegroundColor Green
 }
 
+# Rotacao de logs: se passar de 10 MB, move para logs\arquivo\ com data e mantem 5 mais recentes
+function Rotacionar-Log {
+    param(
+        [string]$BaseLog,
+        [string]$PadraoNome
+    )
+    $limiteBytes = 10MB
+    $pastaArquivo = Join-Path $LogsDir "arquivo"
+    New-Item -ItemType Directory -Path $pastaArquivo -Force | Out-Null
+
+    foreach ($arq in @((Join-Path $LogsDir "$BaseLog.log"), (Join-Path $LogsDir "$BaseLog.err.log")) | Where-Object { Test-Path $_ }) {
+        $tamanho = (Get-Item $arq).Length
+        if ($tamanho -gt $limiteBytes) {
+            $data = Get-Date -Format "yyyyMMdd_HHmmss"
+            $nomeBase = [System.IO.Path]::GetFileNameWithoutExtension($arq)
+            $destino = Join-Path $pastaArquivo "${nomeBase}_${data}.log"
+            if (Test-Path $destino) { Remove-Item $destino -Force }
+            Move-Item $arq $destino -Force
+
+            # Mantem apenas os 5 mais recentes de cada nome-base
+            $antigos = Get-ChildItem "$pastaArquivo" | Where-Object { $_.Name -like "${nomeBase}_*" } | Sort-Object LastWriteTime -Descending | Select-Object -Skip 5
+            foreach ($a in $antigos) { Remove-Item $a.FullName -Force }
+        }
+    }
+}
+
 # Helper para iniciar cada servico via WMI Win32_Process.Create:
 # nasce desvinculado do terminal/Job Object (sobrevive apos fechar a janela)
 # e com ShowWindow = 0 (oculto, sem poluir a barra de tarefas).
@@ -122,13 +148,20 @@ function Iniciar-Servico {
         [string]$LogBase,
         [string]$ArgsLinha
     )
+    # Rotacao antes de iniciar
+    Rotacionar-Log -BaseLog $LogBase
     $outLog = Join-Path $LogsDir "$LogBase.log"
     $errLog = Join-Path $LogsDir "$LogBase.err.log"
     if (Test-Path $outLog) { Remove-Item $outLog -Force -ErrorAction SilentlyContinue }
     if (Test-Path $errLog) { Remove-Item $errLog -Force -ErrorAction SilentlyContinue }
 
-    $startup = (Get-CimClass Win32_ProcessStartup).CimClassProperties
+    # Record existing Python PIDs before starting
+    $pidsBefore = @(Get-Process -Name "python" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+
+    # Start process using Win32_Process.Create (process survives terminal close)
     $cfg = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly
+    # Aspas externas: o cmd /c tira a primeira e a ultima aspa quando o comando comeca com aspas.
+    # Sem o par externo, o cmd quebra o comando e o Python nem nasce (morre sem gerar log).
     $cmdLine = "cmd.exe /d /c `"`"$Python`" $ArgsLinha > `"$outLog`" 2> `"$errLog`"`""
 
     $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
@@ -141,17 +174,49 @@ function Iniciar-Servico {
     }
 
     $cmdPid = [int]$res.ProcessId
-    $pyPid = $cmdPid
-    for ($i = 0; $i -lt 20; $i++) {
-        $filho = Get-CimInstance Win32_Process -Filter "ParentProcessId = $cmdPid AND Name like 'python%'" -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($filho) {
-            $pyPid = [int]$filho.ProcessId
+
+    # Wait for a new Python process to appear (up to 5 seconds)
+    $pyPid = $null
+    for ($i = 0; $i -lt 50; $i++) {
+        Start-Sleep -Milliseconds 100
+        $pidsAfter = @(Get-Process -Name "python" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+        $newPids = $pidsAfter | Where-Object { $_ -notin $pidsBefore }
+        if ($newPids) {
+            $pyPid = @($newPids)[0]
             break
         }
-        Start-Sleep -Milliseconds 100
+    }
+
+    # Fallback to cmd.exe PID if no new Python process found
+    if ($null -eq $pyPid) {
+        $pyPid = $cmdPid
     }
 
     return [pscustomobject]@{ Id = $pyPid; WrapperId = $cmdPid }
+}
+
+# Confere se o servico esta vivo: primeiro pelo PID registrado;
+# se o PID nao confere, procura pela linha de comando do Python (perfil Forex = sem .env.b3).
+function Test-ServicoAtivo {
+    param(
+        [int]$Id,
+        [string]$Padrao,
+        [switch]$PerfilB3
+    )
+    if ($Id -gt 0) {
+        $proc = Get-Process -Id $Id -ErrorAction SilentlyContinue
+        if ($proc -and ($proc.ProcessName -like "python*")) { return $Id }
+    }
+    $procs = Get-CimInstance Win32_Process -Filter "Name like 'python%'" -ErrorAction SilentlyContinue
+    foreach ($p in $procs) {
+        $cmd = [string]$p.CommandLine
+        if (-not $cmd) { continue }
+        $ehB3 = $cmd -match "\.env\.b3"
+        if ($PerfilB3 -and -not $ehB3) { continue }
+        if (-not $PerfilB3 -and $ehB3) { continue }
+        if ($cmd -match $Padrao) { return [int]$p.ProcessId }
+    }
+    return 0
 }
 
 Write-Host "[1/4] Iniciando Backend Web + Painel..." -ForegroundColor White
@@ -195,18 +260,26 @@ for ($i = 0; $i -lt 50; $i++) {
 Write-Host ""
 Write-Host "------------------- RESUMO DAS INSTANCIAS ------------------" -ForegroundColor Cyan
 $falhas = 0
+# Redis: basta a porta 6379 estar escutando (Memurai ou redis-server)
+$redisEscutando = [bool](Get-NetTCPConnection -LocalPort 6379 -State Listen -ErrorAction SilentlyContinue)
+if ($redisEscutando) {
+    Write-Host "  [OK]   Redis Local  (127.0.0.1:6379)" -ForegroundColor Green
+} else {
+    $falhas++
+    Write-Host "  [ERRO] Redis Local nao escuta na porta 6379" -ForegroundColor Red
+}
+
 $mapa = @(
-    @{ Nome = "Redis Local"; Id = $pRedisId; Log = "redis" },
-    @{ Nome = "Backend Web"; Id = $pBackend.Id; Log = "backend" },
-    @{ Nome = "Ponte MT5  "; Id = $pPonte.Id; Log = "ponte" },
-    @{ Nome = "Executor   "; Id = $pExecutor.Id; Log = "executor" },
-    @{ Nome = "Agente IA  "; Id = $pIa.Id; Log = "agente_ia" }
+    @{ Nome = "Backend Web"; Id = $pBackend.Id; Log = "backend"; Padrao = "uvicorn.*main:app.*--port\s+8000" }
+    @{ Nome = "Ponte MT5  "; Id = $pPonte.Id; Log = "ponte"; Padrao = "ponte_macos\.py" }
+    @{ Nome = "Executor   "; Id = $pExecutor.Id; Log = "executor"; Padrao = "executor\.py" }
+    @{ Nome = "Agente IA  "; Id = $pIa.Id; Log = "agente_ia"; Padrao = "cam3_gemini_agent\.py" }
 )
 
 foreach ($item in $mapa) {
-    $vivo = Get-Process -Id $item.Id -ErrorAction SilentlyContinue
-    if ($vivo) {
-        Write-Host ("  [OK]   {0}  (PID {1})" -f $item.Nome, $item.Id) -ForegroundColor Green
+    $pidVivo = Test-ServicoAtivo -Id $item.Id -Padrao $item.Padrao
+    if ($pidVivo -gt 0) {
+        Write-Host ("  [OK]   {0}  (PID {1})" -f $item.Nome, $pidVivo) -ForegroundColor Green
     } else {
         $falhas++
         Write-Host ("  [ERRO] {0}  encerrou! Veja logs\{1}.err.log" -f $item.Nome, $item.Log) -ForegroundColor Red
@@ -239,7 +312,7 @@ if ($falhas -eq 0) {
         Start-Sleep -Seconds 5
     }
 } else {
-    Write-Host "Houve $falhas erro(s). Confira as mensagens acima ou a pasta logs\." -ForegroundColor Red
+    Write-Host "Houve $falhas erro(s). Confira as mensagens acima ou a pasta logs\."
     if (-not $SemPausa) {
         Read-Host "Pressione Enter para fechar"
     }

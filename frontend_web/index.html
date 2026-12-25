@@ -10,8 +10,8 @@
     <!-- fallback CDN caso o arquivo local nao exista -->
     <script>if (typeof LightweightCharts === "undefined") { document.write('<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"><\/script>'); }</script>
     <!-- Barra vertical de estudos, regua ponto-a-ponto e arraste SL/TP (Apache 2.0) -->
-    <script src="/estudos_chart.js?v=20261221a"></script>
-    <link rel="stylesheet" href="/app.css?v=20261221a">
+    <script src="/estudos_chart.js?v=20261224d"></script>
+    <link rel="stylesheet" href="/app.css?v=20261224a">
 </head>
 <body class="bg-[#121212] text-slate-100 font-sans min-h-screen">
 
@@ -80,6 +80,13 @@
                     <span class="min-w-0">
                         <span class="block text-xs font-bold leading-tight">Camadas</span>
                         <span class="block text-[10px] text-[#9aa0a6] leading-tight">Pipeline das 7 camadas ao vivo</span>
+                    </span>
+                </button>
+                <button id="nav-item-laboratorio" type="button" onclick="mostrarPagina('laboratorio')" class="yf-nav-item">
+                    <span class="text-base leading-none">🔬</span>
+                    <span class="min-w-0">
+                        <span class="block text-xs font-bold leading-tight">Laboratório</span>
+                        <span class="block text-[10px] text-[#9aa0a6] leading-tight">Regras de saída e medição inicial</span>
                     </span>
                 </button>
             </div>
@@ -209,6 +216,7 @@
 
                             <button id="btn-espelhar-ordens" type="button" onclick="alternarEspelharOrdens()" title="Mostrar/ocultar ordens MT5 e Giro Hedge no gráfico" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#00c805]/20 text-[#00c805] hover:opacity-90 cursor-pointer">Ordens: ON</button>
                             <button id="btn-macd-grafico" type="button" onclick="alternarMacdGrafico()" title="Mostrar/ocultar indicador de direção (MACD) no gráfico" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer">MACD: OFF</button>
+                            <button id="btn-boleta-profit" type="button" onclick="alternarBoletaProfit()" title="Mostrar/ocultar Boleta Chart Trading (ordens manuais padrão ProfitChart)" class="px-2 py-1 text-[11px] font-semibold rounded bg-amber-500/20 text-amber-300 hover:opacity-90 cursor-pointer">Boleta: ON</button>
                             <button id="btn-multi-grafico" type="button" onclick="alternarMultiGrafico()" title="Mostrar ate 4 graficos ao mesmo tempo na tela principal (duplo clique num painel extra leva o ativo para o grafico principal)" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-slate-100 hover:bg-[#3a3a3a] cursor-pointer">⊞</button>
                             <span id="multi-controles" class="hidden items-center gap-1.5 bg-[#121212] border border-[#2a2a2a] rounded-lg px-2 py-1" title="Escala de tamanho do grafico: ajuste a largura da area dos graficos extras ou divida a tela em partes iguais">
                                 <span class="text-[11px] text-[#9aa0a6]">Extra</span>
@@ -279,6 +287,101 @@
                             </button>
                         </div>
                         <div id="yf-chart" class="yf-chart-canvas flex-1 min-w-0"></div>
+                        <aside id="boleta-profitchart" class="boleta-profit" aria-label="Boleta Chart Trading Manual">
+                            <div class="flex items-center justify-between gap-1 border-b border-[#262626] pb-1.5">
+                                <div class="min-w-0">
+                                    <div id="bol-ativo" class="text-xs font-extrabold text-white truncate">--</div>
+                                    <div class="text-[9px] text-amber-300 font-bold tracking-wider">MANUAL · DEMO</div>
+                                </div>
+                                <button type="button" onclick="alternarBoletaProfit(false)" title="Recolher boleta" class="px-1.5 py-0.5 rounded bg-[#222] hover:bg-[#333] text-[#9aa0a6] hover:text-white text-[11px] font-bold cursor-pointer">×</button>
+                            </div>
+
+                            <!-- Compra / Venda a Mercado -->
+                            <div class="grid grid-cols-2 gap-1.5">
+                                <button id="bol-btn-compra" type="button" onclick="boletaEnviarOrdem('COMPRA', 'MERCADO')" class="boleta-btn-c" title="Comprar a mercado (ordem MANUAL magic=0)">
+                                    <div>COMPRA M</div>
+                                    <div id="bol-ask" class="text-[10px] font-normal opacity-95">--</div>
+                                </button>
+                                <button id="bol-btn-venda" type="button" onclick="boletaEnviarOrdem('VENDA', 'MERCADO')" class="boleta-btn-v" title="Vender a mercado (ordem MANUAL magic=0)">
+                                    <div>VENDA M</div>
+                                    <div id="bol-bid" class="text-[10px] font-normal opacity-95">--</div>
+                                </button>
+                            </div>
+                            <div id="bol-spread" class="text-[9px] text-center text-[#9aa0a6]">Spread: --</div>
+
+                            <!-- Quantidade / Lote -->
+                            <div class="space-y-1">
+                                <div class="flex items-center justify-between text-[9px] text-[#9aa0a6] uppercase">
+                                    <span>Qtd / Lote</span>
+                                    <span id="bol-unid-lote">--</span>
+                                </div>
+                                <div class="flex items-center gap-1">
+                                    <button type="button" onclick="ajustarLoteBoleta(-1)" class="boleta-btn-sec px-2">−</button>
+                                    <input id="bol-lote" type="number" step="any" min="0.01" class="boleta-inp flex-1 min-w-0" onchange="definirLoteBoleta(this.value)" />
+                                    <button type="button" onclick="ajustarLoteBoleta(1)" class="boleta-btn-sec px-2">+</button>
+                                </div>
+                                <div id="bol-lotes-rapidos" class="grid grid-cols-4 gap-1"></div>
+                            </div>
+
+                            <!-- Ordem Pendente (Limit / Stop automatico) -->
+                            <div class="space-y-1 border-t border-[#262626] pt-1.5">
+                                <div class="flex items-center justify-between text-[9px] text-[#9aa0a6] uppercase">
+                                    <span>Preço (Pend.)</span>
+                                    <button type="button" onclick="preencherPrecoAtualBoleta()" class="text-sky-300 hover:underline cursor-pointer normal-case">Atual</button>
+                                </div>
+                                <input id="bol-preco" type="number" step="any" placeholder="Preço alvo" class="boleta-inp w-full" />
+                                <div class="grid grid-cols-2 gap-1">
+                                    <button type="button" onclick="boletaEnviarOrdem('COMPRA', 'PENDENTE')" class="boleta-btn-sec text-[#00c805] border-[#00c805]/40" title="Buy Limit se abaixo do Ask; Buy Stop se acima">C LIM/STP</button>
+                                    <button type="button" onclick="boletaEnviarOrdem('VENDA', 'PENDENTE')" class="boleta-btn-sec text-[#ff3b30] border-[#ff3b30]/40" title="Sell Limit se acima do Bid; Sell Stop se abaixo">V LIM/STP</button>
+                                </div>
+                            </div>
+
+                            <!-- Estrategia OCO (Loss / Gain opcional) -->
+                            <div class="space-y-1 border-t border-[#262626] pt-1.5">
+                                <label class="flex items-center justify-between text-[9px] text-[#9aa0a6] uppercase cursor-pointer">
+                                    <span><input id="bol-oco-on" type="checkbox" class="mr-1 accent-[#00c805]" onchange="salvarPrefsBoleta()" />OCO (SL/TP)</span>
+                                    <span id="bol-oco-unid" class="normal-case">pts</span>
+                                </label>
+                                <div class="grid grid-cols-2 gap-1">
+                                    <label class="text-[9px] text-amber-300">Loss
+                                        <input id="bol-sl" type="number" step="any" min="0" value="0" class="boleta-inp w-full mt-0.5" onchange="salvarPrefsBoleta()" />
+                                    </label>
+                                    <label class="text-[9px] text-[#00c805]">Gain
+                                        <input id="bol-tp" type="number" step="any" min="0" value="0" class="boleta-inp w-full mt-0.5" onchange="salvarPrefsBoleta()" />
+                                    </label>
+                                </div>
+                            </div>
+
+                            <!-- Posicao Manual Atual -->
+                            <div class="boleta-pos-box space-y-1">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-[9px] text-[#9aa0a6] uppercase">Pos. Manual</span>
+                                    <span id="bol-pos-qtd" class="text-[10px] font-extrabold text-slate-300">ZERADO</span>
+                                </div>
+                                <div class="flex items-center justify-between text-[10px]">
+                                    <span class="text-[#9aa0a6]">PM</span>
+                                    <span id="bol-pos-pm" class="text-white">--</span>
+                                </div>
+                                <div class="flex items-center justify-between text-[10px]">
+                                    <span class="text-[#9aa0a6]">Result.</span>
+                                    <span id="bol-pos-pnl" class="font-extrabold text-slate-300">--</span>
+                                </div>
+                                <div id="bol-pos-outras" class="text-[9px] text-[#9aa0a6] border-t border-[#222] pt-1 hidden"></div>
+                            </div>
+
+                            <!-- Gerenciamento Rapido -->
+                            <div class="grid grid-cols-2 gap-1">
+                                <button id="bol-btn-inv" type="button" onclick="boletaInverterManual()" class="boleta-btn-sec boleta-btn-inv" title="Fecha posição manual e abre lado oposto no mesmo volume">INVERTER</button>
+                                <button id="bol-btn-zer" type="button" onclick="boletaZerarManual()" class="boleta-btn-sec boleta-btn-zer" title="Zera somente ordens MANUAIS deste ativo (preserva Giro e Telemetria)">ZERAR MAN</button>
+                            </div>
+                            <button id="bol-btn-canc" type="button" onclick="boletaCancelarPendentes(0)" class="boleta-btn-sec w-full" title="Cancela todas as ordens pendentes manuais deste ativo">CANC. PEND (0)</button>
+
+                            <!-- Lista compacta de posicoes e pendentes manuais -->
+                            <div id="bol-lista-abertas" class="space-y-1 max-h-40 overflow-y-auto pr-0.5"></div>
+
+                            <!-- Feedback imediato -->
+                            <div id="bol-status" class="text-[9px] text-center text-[#9aa0a6] min-h-[14px] leading-tight break-words">Pronto (DEMO)</div>
+                        </aside>
                         <div id="yf-multi-col" class="hidden flex-col gap-2 min-h-0 shrink-0"></div>
                     </div>
                 </div>
@@ -685,7 +788,7 @@
                                                 <th class="text-right py-1 pr-2">Tijolos</th>
                                                 <th class="text-right py-1 pr-2">Trades</th>
                                                 <th class="text-right py-1 pr-2">Acertos</th>
-                                                <th class="text-right py-1 pr-2">PnL bps</th>
+                                                <th class="text-right py-1 pr-2">PnL líq bps</th>
                                                 <th class="text-right py-1 pr-2">PF</th>
                                                 <th class="text-right py-1 pr-2">DD bps</th>
                                                 <th class="text-right py-1">Ação</th>
@@ -696,30 +799,33 @@
                                         </tbody>
                                     </table>
                                 </div>
-                                <p class="text-[10px] font-mono text-[#9aa0a6] mt-2">Critério: tijolos Renko a partir dos ticks coletados; MACD 12/26/9 nos fechamentos dos tijolos; entrada na cruzada do histograma pela linha zero; PnL bruto em bps, sem custos. Aplicar altera o brick operacional do robô para o ativo.</p>
+                                <p id="otim-criterio-txt" class="text-[10px] font-mono text-[#9aa0a6] mt-2">Critério: tijolos Renko a partir dos ticks coletados; MACD 12/26/9 nos fechamentos dos tijolos; PnL LÍQUIDO em bps descontando custo round-trip real (spread + comissão + folga); piso econômico de 2,5× custo. Aplicar altera o brick operacional do robô para o ativo.</p>
                             </div>
                             <div class="yf-card p-3 border-l-4 border-amber-400">
                                 <div class="flex flex-wrap items-start justify-between gap-2">
                                     <div class="min-w-0">
-                                        <h3 class="text-xs font-semibold uppercase tracking-wider text-amber-300">Segurança em USD — <span id="otim-seg-ativo">--</span></h3>
-                                        <p class="text-[10px] font-mono text-[#9aa0a6] mt-1">Vale para o MACD e para o Giro Hedge deste ativo. Ao atingir o break-even, o piso de lucro fica positivo. Ao atingir o trailing, o piso segue o pico a uma distância fixa. Uma operação que chegou ao gatilho não fecha no prejuízo.</p>
+                                        <h3 id="otim-seg-titulo" class="text-xs font-semibold uppercase tracking-wider text-amber-300">Segurança — <span id="otim-seg-ativo">--</span></h3>
+                                        <p class="text-[10px] font-mono text-[#9aa0a6] mt-1">Vale para o MACD e para o Giro Hedge deste ativo. Os valores padrão calibrados por ativo são salvos automaticamente ao recarregar a página (sem sobrescrever customizações). Ao atingir o break-even, o piso fica positivo; no trailing, segue o pico a uma distância fixa.</p>
                                     </div>
                                     <span id="otim-seg-status" class="text-[10px] font-mono text-[#9aa0a6]">--</span>
                                 </div>
                                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2">
-                                    <label class="text-[10px] font-mono text-[#9aa0a6] block">Break-even (US$)
+                                    <label class="text-[10px] font-mono text-[#9aa0a6] block"><span id="otim-seg-lbl-be">Break-even</span>
                                         <input id="otim-seg-be" type="number" step="0.5" min="0" value="5" class="w-full mt-0.5 bg-[#1e1e1e] border border-[#333] rounded px-2 py-1 text-xs font-mono text-right text-white" />
                                     </label>
-                                    <label class="text-[10px] font-mono text-[#9aa0a6] block">Trailing gatilho (US$)
+                                    <label class="text-[10px] font-mono text-[#9aa0a6] block"><span id="otim-seg-lbl-gat">Trailing gatilho</span>
                                         <input id="otim-seg-gatilho" type="number" step="0.5" min="0" value="10" class="w-full mt-0.5 bg-[#1e1e1e] border border-[#333] rounded px-2 py-1 text-xs font-mono text-right text-white" />
                                     </label>
-                                    <label class="text-[10px] font-mono text-[#9aa0a6] block">Trailing distância (US$)
-                                        <input id="otim-seg-dist" type="number" step="0.5" min="0.1" value="5" class="w-full mt-0.5 bg-[#1e1e1e] border border-[#333] rounded px-2 py-1 text-xs font-mono text-right text-white" />
+                                    <label class="text-[10px] font-mono text-[#9aa0a6] block"><span id="otim-seg-lbl-dist">Trailing distância</span>
+                                        <input id="otim-seg-dist" type="number" step="0.5" min="0.1" value="4" class="w-full mt-0.5 bg-[#1e1e1e] border border-[#333] rounded px-2 py-1 text-xs font-mono text-right text-white" />
                                     </label>
                                 </div>
                                 <div class="flex flex-wrap items-center justify-between gap-2 mt-2">
                                     <span id="otim-seg-info" class="text-[10px] font-mono text-[#9aa0a6]">--</span>
-                                    <button id="otim-btn-salvar-seg" type="button" onclick="salvarSegurancaOtimizacao()" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/20 text-amber-300 hover:opacity-90 cursor-pointer">Salvar segurança</button>
+                                    <div class="flex items-center gap-1.5">
+                                        <button id="otim-btn-restaurar-seg" type="button" onclick="restaurarSegurancaPadraoAtivo()" class="px-2 py-1 rounded-lg text-[10px] font-semibold bg-[#2a2a2a] text-slate-300 hover:bg-[#3a3a3a] cursor-pointer">Restaurar padrão</button>
+                                        <button id="otim-btn-salvar-seg" type="button" onclick="salvarSegurancaOtimizacao()" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/20 text-amber-300 hover:opacity-90 cursor-pointer">Salvar segurança</button>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -743,6 +849,66 @@
                     </div>
                     <div id="camadas-pipeline" class="space-y-4">
                         <div class="yf-card p-5 text-sm text-[#9aa0a6]">Aguardando telemetria para montar o pipeline por ativo...</div>
+                    </div>
+                </section>
+
+                <!-- ================= ABA LABORATORIO ================= -->
+                <section id="view-laboratorio" class="hidden space-y-4">
+                    <div class="yf-card p-4 border-l-4 border-sky-400">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h2 class="text-base font-bold text-white">Laboratório de Métricas e Regras de Saída (v1)</h2>
+                                <p class="text-xs text-[#9aa0a6] mt-0.5">
+                                    Calibração das regras de saída por ativo com base nas medições iniciais e (no Passo 2) na telemetria ao vivo do Redis.
+                                </p>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <span id="lab-status-fonte" class="text-[11px] font-bold px-2.5 py-1 rounded bg-[#2a2a2a] text-slate-300">sem dados ao vivo</span>
+                                <button type="button" onclick="carregarLaboratorio()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#2a2a2a] hover:bg-[#3a3a3a] text-white cursor-pointer">↻ Atualizar</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="lab-como-funciona" class="yf-card p-4 space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <h3 class="text-xs font-semibold uppercase tracking-wider text-[#9aa0a6]">Como funciona</h3>
+                            <div class="text-xs font-mono font-bold text-emerald-400">medir → calibrar → automatizar</div>
+                        </div>
+                        <div id="lab-regras-gerais" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs"></div>
+                        <div class="bg-amber-500/10 border border-amber-500/30 rounded-lg p-3 text-xs text-amber-200">
+                            <strong>Aviso:</strong> o trailing do <strong>USTEC</strong> (acima de 30 pts) será calibrado pelos dados medidos.
+                        </div>
+                        <div id="lab-observacao-medicao" class="text-[11px] font-mono text-[#9aa0a6]"></div>
+                    </div>
+
+                    <div id="lab-autocal-painel" class="yf-card p-4 border-l-4 border-emerald-400 space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <div class="flex items-center gap-2">
+                                    <h3 class="text-sm font-bold text-white">Auto-Calibrador por Regime de Frequência</h3>
+                                    <span id="autocal-modo-badge" class="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-500/20 text-sky-300">SUGERIR (seguro)</span>
+                                </div>
+                                <p class="text-[11px] text-[#9aa0a6] mt-0.5">
+                                    Mede ATR ratio, tijolos/min e spread em tempo real (histerese 3 min · cooldown 10 min · piso 2.5× custo RT).
+                                    Nunca sobrescreve a base manual — em <strong class="text-sky-300">SUGERIR</strong> apenas recomenda e registra aprendizado.
+                                </p>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <button id="autocal-btn-off" type="button" onclick="salvarAutoCalConfig({modo_global:'OFF'})" class="px-2.5 py-1 rounded text-[11px] font-bold bg-[#2a2a2a] text-slate-300 hover:bg-[#3a3a3a] cursor-pointer">OFF</button>
+                                <button id="autocal-btn-sug" type="button" onclick="salvarAutoCalConfig({modo_global:'SUGERIR'})" class="px-2.5 py-1 rounded text-[11px] font-bold bg-sky-500/25 text-sky-200 border border-sky-400/50 cursor-pointer">SUGERIR</button>
+                                <button id="autocal-btn-auto" type="button" onclick="salvarAutoCalConfig({modo_global:'AUTO'})" class="px-2.5 py-1 rounded text-[11px] font-bold bg-[#2a2a2a] text-slate-300 hover:bg-[#3a3a3a] cursor-pointer">AUTO</button>
+                                <label class="inline-flex items-center gap-1.5 text-[11px] text-amber-200 bg-[#121212] border border-[#2a2a2a] rounded px-2 py-1 ml-1 cursor-pointer">
+                                    <input id="autocal-pausar-extremo" type="checkbox" class="accent-amber-400" onchange="salvarAutoCalConfig({pausar_extremo:this.checked})" />
+                                    Pausar em EXTREMO
+                                </label>
+                            </div>
+                        </div>
+                        <div id="autocal-tabela" class="overflow-x-auto text-xs font-mono text-[#9aa0a6]">Aguardando primeiro ciclo do Auto-Calibrador...</div>
+                        <div id="autocal-hist" class="text-[11px] font-mono text-[#9aa0a6] border-t border-[#2a2a2a] pt-2"></div>
+                    </div>
+
+                    <div id="lab-cards-ativos" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                        <div class="yf-card p-5 text-sm text-[#9aa0a6]">Carregando dados do Laboratório...</div>
                     </div>
                 </section>
 
@@ -795,6 +961,6 @@
         </main>
     </div>
 
-    <script src="/app.js?v=20261222b"></script>
+    <script src="/app.js?v=20261224g"></script>
 </body>
 </html>

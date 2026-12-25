@@ -785,7 +785,19 @@
                 });
             }
             ctx.restore();
+            // Espelha estudos (especialmente linhas verticais) no indicador MACD com o mesmo eixo X.
+            if (window.EstudosChart && typeof window.EstudosChart.desenharSobreposicaoMacd === "function") {
+                try {
+                    window.EstudosChart.desenharSobreposicaoMacd(ctx, { canvas, yfChart, paneW, altura });
+                } catch (e) {}
+            }
         }
+        window.redesenharMacdComEstudos = function () {
+            const painel = document.getElementById("macd-painel");
+            if (!painel || painel.classList.contains("hidden")) return;
+            const canvas = document.getElementById("macd-grafico-canvas");
+            if (canvas && canvas.clientWidth > 0 && canvas.clientHeight > 0) desenharMacdGrafico(canvas);
+        };
 
 
         function atualizarFrescor() {            const agora = Date.now();
@@ -827,7 +839,7 @@
                 if (dados.tipo === "snapshot") { aplicarSnapshot(dados); return; }
                 if (dados.tipo === "ia") { renderizarIA(dados.ia || {}, true); return; }
                 if (dados.tipo === "executor") { renderizarExecutor(dados.executor); return; }
-                if (dados.tipo === "mt5") { mt5Dados = dados.mt5_posicoes || null; renderizarMt5Posicoes(mt5Dados); renderizarPosicoesSimuladas(posicoesSimuladas); atualizarPnlTopo(); atualizarPnlPorOrigem(); atualizarLinhasOrdensGrafico(); return; }
+                if (dados.tipo === "mt5") { mt5Dados = dados.mt5_posicoes || null; renderizarMt5Posicoes(mt5Dados); renderizarPosicoesSimuladas(posicoesSimuladas); atualizarPnlTopo(); atualizarPnlPorOrigem(); atualizarLinhasOrdensGrafico(); if (typeof atualizarBoletaProfit === "function") atualizarBoletaProfit(); return; }
                 if (dados.tipo === "giro") { renderizarGiro(dados.giro); atualizarPnlTopo(); atualizarLinhasOrdensGrafico(); return; }
                 atualizarInterface(dados);
             };
@@ -1192,12 +1204,14 @@
                     pnlRealizadoUsdTotal = Object.values(porAtivo).reduce((s, g) => s + (Number(g.pnlUsd) || 0), 0);
                 }
                 gainsPorAtivo = porAtivo;
+                if (mt5Dados) renderizarMt5Posicoes(mt5Dados);
                 atualizarPnlPorOrigem();
                 renderizarExecutor(ultimoExecutor);
                 posicoesSimuladas = dados.abertas || {};
                 renderizarPosicoesSimuladas(posicoesSimuladas);
                 atualizarPnlTopo();
                 atualizarLinhasOrdensGrafico();
+                if (typeof atualizarBoletaProfit === "function") atualizarBoletaProfit();
                 Object.keys(porAtivo).forEach((ativo) => {
                     const g = porAtivo[ativo];
                     const card = document.getElementById(`card-${ativo}`);
@@ -1343,6 +1357,295 @@
             } catch (erro) { /* silencioso */ }
             renderizarCamadas();
         }
+
+        // ---------- Aba Laboratorio (v1) ----------
+        let ultimoLaboratorio = null;
+        async function carregarLaboratorio() {
+            const badge = document.getElementById("lab-status-fonte");
+            try {
+                const resp = await fetch(`${API_URL}/api/laboratorio`);
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const dados = await resp.json();
+                ultimoLaboratorio = dados;
+                renderizarLaboratorio(dados);
+                carregarAutoCalibrador();
+            } catch (erro) {
+                if (badge) {
+                    badge.innerText = "sem dados ao vivo";
+                    badge.className = "text-[11px] font-bold px-2.5 py-1 rounded bg-amber-500/20 text-amber-300";
+                }
+                if (ultimoLaboratorio) {
+                    renderizarLaboratorio(ultimoLaboratorio);
+                } else {
+                    const caixa = document.getElementById("lab-cards-ativos");
+                    if (caixa) {
+                        caixa.innerHTML = `<div class="yf-card p-5 text-sm text-amber-300 col-span-full">Sem dados ao vivo no momento (endpoint /api/laboratorio indisponível).</div>`;
+                    }
+                }
+            }
+        }
+
+        function renderizarLaboratorio(dados) {
+            if (!dados || typeof dados !== "object") return;
+            const esc = (v) => String(v ?? "—").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+            const fontes = dados.fontes_dados || {};
+            const aoVivo = Boolean(fontes.telemetria_disponivel);
+            const badge = document.getElementById("lab-status-fonte");
+            if (badge) {
+                if (aoVivo) {
+                    badge.innerText = `ao vivo (${fontes.ativos_telemetria || 0} ativo(s))`;
+                    badge.className = "text-[11px] font-bold px-2.5 py-1 rounded bg-[#00c805]/20 text-[#00c805]";
+                } else {
+                    badge.innerText = fontes.status_ao_vivo || "sem dados ao vivo";
+                    badge.className = "text-[11px] font-bold px-2.5 py-1 rounded bg-amber-500/20 text-amber-300";
+                }
+            }
+
+            const regras = dados.regras_gerais || {};
+            const metas = dados.metas || regras.metas || {};
+            const elRegras = document.getElementById("lab-regras-gerais");
+            if (elRegras) {
+                elRegras.innerHTML = `
+                    <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]">
+                        <div class="text-[10px] uppercase tracking-wider text-[#9aa0a6] font-bold mb-1">Breakeven</div>
+                        <div class="text-slate-200">${esc(regras.breakeven)}</div>
+                    </div>
+                    <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]">
+                        <div class="text-[10px] uppercase tracking-wider text-[#9aa0a6] font-bold mb-1">Entrada padrão</div>
+                        <div class="text-slate-200">${esc(regras.entrada_padrao_contratos)} contratos — ${esc(regras.distribuicao_entrada)}</div>
+                    </div>
+                    <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]">
+                        <div class="text-[10px] uppercase tracking-wider text-[#9aa0a6] font-bold mb-1">Metas por operação / contrato</div>
+                        <div class="text-slate-200">Internacional: <strong class="text-emerald-400">${esc(metas.internacional)}</strong> · B3: <strong class="text-emerald-400">${esc(metas.b3)}</strong></div>
+                    </div>
+                `;
+            }
+
+            const obs = document.getElementById("lab-observacao-medicao");
+            if (obs && dados.medicao_inicial && dados.medicao_inicial.observacao) {
+                obs.innerText = `Observação da medição inicial: ${dados.medicao_inicial.observacao}`;
+            }
+
+            const caixa = document.getElementById("lab-cards-ativos");
+            if (!caixa) return;
+            const ativos = Array.isArray(dados.ativos) ? dados.ativos : [];
+            caixa.innerHTML = ativos.map((item) => {
+                const med = item.medicao_inicial || {};
+                const vivo = item.ao_vivo || {};
+                const medBadge = med.disponivel
+                    ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">Medição inicial</span>`
+                    : `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#2a2a2a] text-[#9aa0a6]">Medição ao vivo</span>`;
+                const trailingBadge = item.trailing_a_calibrar
+                    ? `<span class="text-amber-300">${esc(item.trailing)}</span>`
+                    : `<span class="text-emerald-400">${esc(item.trailing)}</span>`;
+                const fmtOpt = (v, suf = "") => (v !== null && v !== undefined && isFinite(Number(v))) ? `${v}${suf}` : "—";
+                const vivoBloco = vivo.disponivel
+                    ? `
+                        <div class="bg-[#0f172a]/50 p-3 rounded-lg border border-sky-500/25 space-y-1">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-[10px] uppercase tracking-wider text-sky-300 font-bold">Medição ao vivo (Redis)</span>
+                                <span class="text-[10px] font-mono text-emerald-400">ativo · ${esc(vivo.velas_m1 || 0)} velas M1</span>
+                            </div>
+                            <div class="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] font-mono">
+                                <div class="flex justify-between"><span class="text-[#9aa0a6]">Last:</span><span class="text-white">${esc(fmtOpt(vivo.last))}</span></div>
+                                <div class="flex justify-between"><span class="text-[#9aa0a6]">Spread:</span><span class="text-slate-200">${esc(fmtOpt(vivo.spread_bps, " bps"))}</span></div>
+                                <div class="flex justify-between"><span class="text-[#9aa0a6]">Delta:</span><span class="text-slate-200">${esc(fmtOpt(vivo.delta))}</span></div>
+                                <div class="flex justify-between"><span class="text-[#9aa0a6]">Bricks (${esc(vivo.brick_ref)}):</span><span class="text-slate-200">${esc(vivo.bricks_medidos || 0)}</span></div>
+                                <div class="flex justify-between"><span class="text-[#9aa0a6]">Conv. Alta:</span><span class="text-emerald-400">${esc(fmtOpt(vivo.conv_alta_pct, "%"))}</span></div>
+                                <div class="flex justify-between"><span class="text-[#9aa0a6]">Conv. Baixa:</span><span class="text-rose-400">${esc(fmtOpt(vivo.conv_baixa_pct, "%"))}</span></div>
+                            </div>
+                            <div class="flex justify-between text-[10px] font-mono text-[#9aa0a6] pt-0.5">
+                                <span>Extensão média perna:</span>
+                                <span class="text-slate-200">${esc(fmtOpt(vivo.extensao_media_pts, " pts"))}</span>
+                            </div>
+                            ${vivo.trailing_sugerido_pts !== null && vivo.trailing_sugerido_pts !== undefined
+                                ? `<div class="text-[11px] font-mono text-amber-300 font-bold pt-0.5">Trailing sugerido (dados): ${esc(vivo.trailing_sugerido_pts)} pts</div>`
+                                : ""}
+                        </div>
+                    `
+                    : `
+                        <div class="flex items-center justify-between text-[10px] font-mono text-[#9aa0a6] pt-1 border-t border-[#2a2a2a]">
+                            <span>Ao vivo (Redis):</span>
+                            <span>sem dados ao vivo nesta instância</span>
+                        </div>
+                    `;
+                return `
+                    <div class="yf-card p-4 flex flex-col justify-between gap-3">
+                        <div>
+                            <div class="flex items-start justify-between gap-2 mb-2">
+                                <div>
+                                    <h4 class="text-base font-bold text-white">${esc(item.ativo)}</h4>
+                                    <div class="text-[11px] text-[#9aa0a6]">${esc(item.nome)}</div>
+                                </div>
+                                <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-[#00c805]/15 text-[#00c805]">${esc(item.meta)}</span>
+                            </div>
+                            <div class="space-y-1.5 text-xs font-mono bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]">
+                                <div class="flex justify-between gap-2"><span class="text-[#9aa0a6]">Posição máxima:</span><span class="text-sky-300 font-bold text-right">${esc(item.posicao_maxima_contratos || 4)} contratos</span></div>
+                                <div class="flex justify-between gap-2"><span class="text-[#9aa0a6]">1ª parcial:</span><span class="text-white text-right">${esc(item.primeira_parcial)}</span></div>
+                                <div class="flex justify-between gap-2"><span class="text-[#9aa0a6]">2ª parcial (+ BE):</span><span class="text-white text-right">${esc(item.segunda_parcial_breakeven)}</span></div>
+                                <div class="flex justify-between gap-2"><span class="text-[#9aa0a6]">Resto:</span><span class="text-slate-200 text-right">${esc(item.resto)}</span></div>
+                                <div class="flex justify-between gap-2"><span class="text-[#9aa0a6]">Trailing:</span><span class="text-right">${trailingBadge}</span></div>
+                            </div>
+                        </div>
+                        <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a] space-y-1">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-[10px] uppercase tracking-wider text-[#9aa0a6] font-bold">Medição inicial</span>
+                                ${medBadge}
+                            </div>
+                            <div class="text-[11px] font-mono text-slate-300">${esc(med.resumo)}</div>
+                            <div class="text-[10px] font-mono text-[#9aa0a6]">Fonte: ${esc(med.fonte)} · Data: ${esc(med.data)}</div>
+                        </div>
+                        ${vivoBloco}
+                    </div>
+                `;
+            }).join("");
+        }
+
+        // ---------- Auto-Calibrador por Regime (aba Laboratorio) ----------
+        async function carregarAutoCalibrador() {
+            try {
+                const resp = await fetch(`${API_URL}/api/autocalibrador`);
+                if (!resp.ok) return;
+                const dados = await resp.json();
+                renderizarAutoCalibrador(dados);
+            } catch (e) {}
+        }
+
+        async function salvarAutoCalConfig(payload) {
+            try {
+                if (payload && (payload.modo_global === "AUTO" || payload.modo === "AUTO")) {
+                    const alvo = payload.ativo ? `o ativo ${payload.ativo}` : "TODOS os ativos";
+                    if (!confirm(`Ativar modo AUTO para ${alvo}?\nOs parâmetros efetivos serão ajustados dentro das travas (sem sobrescrever a base manual).`)) {
+                        return;
+                    }
+                }
+                const resp = await fetch(`${API_URL}/api/autocalibrador/config`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload || {}),
+                });
+                if (!resp.ok) {
+                    const err = await resp.json().catch(() => ({}));
+                    throw new Error(err.detail || `HTTP ${resp.status}`);
+                }
+                adicionarLog("AUTOCAL", `Configuração salva: ${JSON.stringify(payload)}`);
+                await carregarAutoCalibrador();
+            } catch (e) {
+                adicionarLog("AUTOCAL", `Erro ao salvar: ${e && e.message || e}`);
+            }
+        }
+
+        function renderizarAutoCalibrador(dados) {
+            if (!dados || typeof dados !== "object") return;
+            const cfg = dados.config || {};
+            const est = dados.estado || {};
+            const modoGlobal = String(cfg.modo_global || est.modo_global || "SUGERIR").toUpperCase();
+            const porAtivoCfg = cfg.por_ativo || {};
+            const esc = (v) => String(v ?? "—").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+            const badge = document.getElementById("autocal-modo-badge");
+            if (badge) {
+                if (modoGlobal === "AUTO") {
+                    badge.innerText = "AUTO (ativo c/ travas)";
+                    badge.className = "text-[10px] font-bold px-2 py-0.5 rounded bg-[#00c805]/20 text-[#00c805]";
+                } else if (modoGlobal === "OFF") {
+                    badge.innerText = "OFF (manual fixo)";
+                    badge.className = "text-[10px] font-bold px-2 py-0.5 rounded bg-[#2a2a2a] text-slate-300";
+                } else {
+                    badge.innerText = "SUGERIR (seguro)";
+                    badge.className = "text-[10px] font-bold px-2 py-0.5 rounded bg-sky-500/20 text-sky-300";
+                }
+            }
+            const estilizarBtn = (id, ativo, clsOn) => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                el.className = ativo
+                    ? `px-2.5 py-1 rounded text-[11px] font-bold ${clsOn} cursor-pointer`
+                    : "px-2.5 py-1 rounded text-[11px] font-bold bg-[#2a2a2a] text-slate-300 hover:bg-[#3a3a3a] cursor-pointer";
+            };
+            estilizarBtn("autocal-btn-off", modoGlobal === "OFF", "bg-slate-600 text-white border border-slate-400/50");
+            estilizarBtn("autocal-btn-sug", modoGlobal === "SUGERIR", "bg-sky-500/25 text-sky-200 border border-sky-400/50");
+            estilizarBtn("autocal-btn-auto", modoGlobal === "AUTO", "bg-[#00c805]/25 text-[#00c805] border border-[#00c805]/50");
+
+            const chkPausa = document.getElementById("autocal-pausar-extremo");
+            if (chkPausa) chkPausa.checked = Boolean(cfg.pausar_extremo);
+
+            const tbl = document.getElementById("autocal-tabela");
+            const ativosMap = est.ativos || {};
+            const nomes = Object.keys(ativosMap).sort();
+            if (tbl) {
+                if (!nomes.length) {
+                    tbl.innerHTML = `<div class="text-[#9aa0a6] py-2">Aguardando primeiro ciclo do executor (até ~35 s após iniciar).</div>`;
+                } else {
+                    const corRegime = (r) => {
+                        if (r === "EXTREMO") return "bg-red-500/20 text-red-300 border border-red-400/40";
+                        if (r === "ALTA") return "bg-amber-500/20 text-amber-300 border border-amber-400/40";
+                        if (r === "BAIXA") return "bg-sky-500/20 text-sky-300 border border-sky-400/40";
+                        return "bg-[#2a2a2a] text-slate-200";
+                    };
+                    const linhas = nomes.map((sym) => {
+                        const a = ativosMap[sym] || {};
+                        const m = a.metricas || {};
+                        const sug = a.sugerido || {};
+                        const ef = a.efetivo || {};
+                        const segB = sug.seguranca_base || {};
+                        const segS = (a.modo === "AUTO" ? ef.seguranca : sug.seguranca) || {};
+                        const ovAt = porAtivoCfg[sym] || "HERDAR";
+                        const bkBase = Number(sug.brick_base || 0);
+                        const bkAlvo = Number((a.modo === "AUTO" ? ef.brick : sug.brick) || 0);
+                        const espAlvo = Number((a.modo === "AUTO" ? ef.espaco_bricks : sug.espaco_bricks) || 0);
+                        const reg = String(a.regime || "NORMAL");
+                        const cand = String(a.candidato || reg);
+                        const candTxt = cand !== reg ? ` <span class="text-[10px] text-amber-300">→ ${esc(cand)}</span>` : "";
+                        const travaTxt = sug.trava_piso_aplicada ? ' <span class="text-[10px] text-sky-300" title="Piso econômico 2.5× custo RT">(piso)</span>' : "";
+                        return `<tr class="border-b border-[#2a2a2a]/60">
+                            <td class="py-1.5 pr-2 font-bold text-white">${esc(sym)}</td>
+                            <td class="py-1.5 pr-2"><span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${corRegime(reg)}">${esc(reg)}</span>${candTxt}</td>
+                            <td class="py-1.5 pr-2 text-right">${Number(m.atr_ratio || 1).toFixed(2)}× / ${Number(m.freq_score || 1).toFixed(2)}×</td>
+                            <td class="py-1.5 pr-2 text-right">${Number(m.spread_ratio || 0).toFixed(2)}×</td>
+                            <td class="py-1.5 pr-2 text-right">${bkBase > 0 ? bkBase : "—"} → <strong class="${bkAlvo !== bkBase ? "text-amber-300" : "text-slate-200"}">${bkAlvo > 0 ? bkAlvo : "—"}</strong>${travaTxt}</td>
+                            <td class="py-1.5 pr-2 text-right">${Number(sug.espaco_base || 0).toFixed(1)}× → ${espAlvo.toFixed(1)}×</td>
+                            <td class="py-1.5 pr-2 text-right">${Number(segB.break_even_usd || 0)}/${Number(segB.trailing_gatilho_usd || 0)} → ${Number(segS.break_even_usd || 0)}/${Number(segS.trailing_gatilho_usd || 0)}</td>
+                            <td class="py-1.5 text-right">
+                                <select class="bg-[#121212] border border-[#333] rounded px-1.5 py-0.5 text-[10px] text-slate-200" onchange="salvarAutoCalConfig({ativo:'${esc(sym)}',modo:this.value})">
+                                    <option value="HERDAR"${ovAt === "HERDAR" ? " selected" : ""}>Herdar (${esc(modoGlobal)})</option>
+                                    <option value="OFF"${ovAt === "OFF" ? " selected" : ""}>OFF</option>
+                                    <option value="SUGERIR"${ovAt === "SUGERIR" ? " selected" : ""}>SUGERIR</option>
+                                    <option value="AUTO"${ovAt === "AUTO" ? " selected" : ""}>AUTO</option>
+                                </select>
+                            </td>
+                        </tr>`;
+                    }).join("");
+                    tbl.innerHTML = `<table class="w-full text-[11px] font-mono">
+                        <thead class="text-[#9aa0a6] border-b border-[#2a2a2a]">
+                            <tr>
+                                <th class="text-left py-1.5 pr-2">Ativo</th>
+                                <th class="text-left py-1.5 pr-2">Regime</th>
+                                <th class="text-right py-1.5 pr-2">ATR / Freq</th>
+                                <th class="text-right py-1.5 pr-2">Spread/RT</th>
+                                <th class="text-right py-1.5 pr-2">Brick Base → Efet.</th>
+                                <th class="text-right py-1.5 pr-2">Espaço</th>
+                                <th class="text-right py-1.5 pr-2">BE/TS Base → Efet.</th>
+                                <th class="text-right py-1.5">Modo</th>
+                            </tr>
+                        </thead>
+                        <tbody>${linhas}</tbody>
+                    </table>`;
+                }
+            }
+
+            const histEl = document.getElementById("autocal-hist");
+            const hist = Array.isArray(dados.historico) ? dados.historico.slice(0, 8) : [];
+            if (histEl) {
+                if (!hist.length) {
+                    histEl.innerText = "Histórico de trocas: nenhuma mudança de regime confirmada ainda.";
+                } else {
+                    histEl.innerHTML = `<div class="text-[10px] uppercase tracking-wider text-[#9aa0a6] mb-1">Últimas transições de regime</div>` +
+                        hist.map((h) => `<div class="text-[10px] text-slate-300">${esc(horaDe(h.em))} · <strong class="text-white">${esc(h.ativo)}</strong> ${esc(h.de)} → <strong class="text-amber-300">${esc(h.para)}</strong> (${h.aplicado ? "APLICADO" : "SUGERIDO"}) · ${esc(h.motivo)} · brick ${esc(h.brick_base)}→${esc(h.brick_novo)}</div>`).join("");
+                }
+            }
+        }
+
         function renderizarCamadas() {
             const caixa = document.getElementById("camadas-pipeline");
             if (!caixa) return;
@@ -1502,6 +1805,7 @@
             atualizarMetricas();
             atualizarPnlTopo();
             atualizarIndicadorPainel();
+            if (typeof atualizarBoletaProfit === "function") atualizarBoletaProfit();
             fecharSidebar();
         }
 
@@ -1890,15 +2194,17 @@
             };
             // Telemetria real do MT5 (nao Giro e nao Manual)
             const posTeleMt5 = posReaisTodas.filter((p) => !ehPosGiroMt5(p) && !ehPosManualMt5(p));
-            // Manuais sem Giro no mesmo lado (quando ha Giro no lado, a ordem manual entra no PM unificado do Giro)
-            const posManuaisIsoladas = posReaisTodas.filter((p) => ehPosManualMt5(p) && !temGiroLadoMt5[ladoNormMt5(p)]);
+            // Todas as ordens MANUAIS do ativo: sempre visiveis no grafico com etiqueta propria
+            // (quando ha Giro no mesmo lado, o PM/TP PM unificado do Giro continua sendo respeitado,
+            // e a etiqueta MAN mostra o PM/PnL exclusivo das manuais sem duplicar linhas de STOP/TP).
+            const posManuaisTodas = posReaisTodas.filter((p) => ehPosManualMt5(p));
             const posReais = posTeleMt5;
 
-            // Paleta das ordens: compra=verde limao, venda=vermelho, stop=amarelo, parciais/TP=branco
-            const COR_COMPRA = "#a3e635";
-            const COR_VENDA = "#ef4444";
-            const COR_STOP = "#facc15";
-            const COR_PARCIAL = "#f8fafc";
+            // Paleta ProfitChart das ordens: compra=verde, venda=vermelho, stop=ambar, parcial/TP=azul-ciano
+            const COR_COMPRA = "#00b84a";
+            const COR_VENDA = "#e03131";
+            const COR_STOP = "#f59e0b";
+            const COR_PARCIAL = "#38bdf8";
 
             posTeleMt5.forEach((p) => {
                 const entrada = Number(p.preco_entrada);
@@ -1955,10 +2261,11 @@
                 }
             });
 
-            // 1b) Ordens MANUAIS isoladas (sem Giro naquele lado): consolida no Preco Medio (PM) quando >= 2 no mesmo lado
+            // 1b) Ordens MANUAIS da boleta/MT5: sempre visiveis com etiqueta propria (PM quando >= 2 no mesmo lado)
             ["COMPRA", "VENDA"].forEach((ladoMan) => {
-                const grp = posManuaisIsoladas.filter((p) => ladoNormMt5(p) === ladoMan);
+                const grp = posManuaisTodas.filter((p) => ladoNormMt5(p) === ladoMan);
                 if (!grp.length) return;
+                const temGiroMesmoLado = Boolean(temGiroLadoMt5[ladoMan]);
                 const compra = ladoMan === "COMPRA";
                 const corEntrada = compra ? COR_COMPRA : COR_VENDA;
                 const ticketsMan = grp.map((p) => Number(p.ticket)).filter((t) => t > 0);
@@ -1999,13 +2306,13 @@
                         price: pmMan,
                         color: corEntrada,
                         lineWidth: 1,
-                        lineStyle: LS.Solid,
+                        lineStyle: temGiroMesmoLado ? LS.Dashed : LS.Solid,
                         axisLabelVisible: true,
                         title: tituloMan,
                         meta: metaMan ? { ...metaMan, tipo: "ENTRADA", chave: `MAN-ENT-${ladoMan}-${ticketsMan.join("_")}` } : null,
                     });
                 }
-                if (sls.length) {
+                if (!temGiroMesmoLado && sls.length) {
                     const slRef = compra ? Math.max(...sls) : Math.min(...sls);
                     linhas.push({
                         price: slRef,
@@ -2017,7 +2324,7 @@
                         meta: metaMan ? { ...metaMan, tipo: "SL", chave: `MAN-SL-${ladoMan}-${ticketsMan.join("_")}` } : null,
                     });
                 }
-                if (tps.length) {
+                if (!temGiroMesmoLado && tps.length) {
                     const tpRef = compra ? Math.min(...tps) : Math.max(...tps);
                     linhas.push({
                         price: tpRef,
@@ -2038,7 +2345,9 @@
                 const px = Number(o.preco_abertura);
                 const tipoTxt = String(o.tipo || "PEND").toUpperCase();
                 const compra = tipoTxt.includes("BUY") || tipoTxt.includes("COMPRA");
-                const loteTxt = formatarNumero(Number(o.lote) || 0, Number(o.lote) >= 1 ? 0 : 2);
+                const volPend = Number(o.lote) || 0;
+                const tkPend = Number(o.ticket) || 0;
+                const loteTxt = formatarNumero(volPend, volPend >= 1 ? 0 : 2);
                 if (isFinite(px) && px > 0) {
                     linhas.push({
                         price: px,
@@ -2047,6 +2356,16 @@
                         lineStyle: LS.Dotted,
                         axisLabelVisible: true,
                         title: `${tipoTxt} ${loteTxt}`,
+                        meta: tkPend > 0 ? {
+                            tickets: [tkPend],
+                            ativo: sym,
+                            lado: compra ? "COMPRA" : "VENDA",
+                            precoEntrada: px,
+                            lote: volPend,
+                            origem: "MANUAL_PENDENTE",
+                            tipo: "PENDENTE",
+                            chave: `PEND-${tkPend}`,
+                        } : null,
                     });
                 }
             });
@@ -2202,31 +2521,6 @@
                 }
             }
 
-            // 3b) Ultima ordem MACD executada: mantem a etiqueta no grafico mesmo depois do fechamento no zero
-            if (!posReais.length) {
-                const decisoesHist = (typeof ultimasOperacoes !== "undefined" && ultimasOperacoes && ultimasOperacoes.decisoes) || [];
-                const macdRecente = [...decisoesHist].reverse().find((d) =>
-                    String(d.ativo || "").toUpperCase() === sym &&
-                    String(d.origem || "").toUpperCase() === "MACD_ZERO" &&
-                    Number(d.preco_entrada) > 0
-                );
-                if (macdRecente) {
-                    const compraHist = String(macdRecente.lado || "").toUpperCase() === "COMPRA";
-                    const tsHist = Date.parse(macdRecente.ts || "");
-                    const horaHist = isFinite(tsHist)
-                        ? new Date(tsHist).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
-                        : "";
-                    linhas.push({
-                        price: Number(macdRecente.preco_entrada),
-                        color: compraHist ? COR_COMPRA : COR_VENDA,
-                        lineWidth: 1,
-                        lineStyle: LS.Dotted,
-                        axisLabelVisible: true,
-                        title: `MACD ${compraHist ? "C" : "V"}${horaHist ? " " + horaHist : ""}`,
-                    });
-                }
-            }
-
             // 4) Ordem da Telemetria / Absorcao no executor (exibida SEMPRE junto com o Giro quando nao ha ordem MT5 espelhada)
             if (!posReais.length && posicoesSimuladas && posicoesSimuladas[sym]) {
                 const ps = posicoesSimuladas[sym];
@@ -2340,6 +2634,40 @@
             const tickets = Array.isArray(ordem && ordem.tickets) ? ordem.tickets : [];
             if (!tickets.length) return;
             const sym = ordem.ativo || ativoSelecionado;
+            if (alvoTipo === "PENDENTE") {
+                const tk = tickets[0];
+                const vol = Number(ordem.lote) || 0.01;
+                const lado = String(ordem.lado || "COMPRA").toUpperCase();
+                try {
+                    const rCanc = await fetch(`${API_URL}/api/mt5/manual/cancelar`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ ativo: sym, ticket: tk }),
+                    });
+                    const dCanc = await rCanc.json().catch(() => ({}));
+                    if (!rCanc.ok || !dCanc.ok) {
+                        throw new Error(dCanc.detail || dCanc.erro || `HTTP ${rCanc.status}`);
+                    }
+                    const rOrd = await fetch(`${API_URL}/api/mt5/manual/ordem`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ ativo: sym, lado, modo: "PENDENTE", volume: vol, preco }),
+                    });
+                    const dOrd = await rOrd.json().catch(() => ({}));
+                    if (!rOrd.ok || !dOrd.ok) {
+                        throw new Error(dOrd.detail || dOrd.erro || `HTTP ${rOrd.status}`);
+                    }
+                    const msg = `Pendente ${sym} → ${formatarPreco(preco, sym)}`;
+                    mostrarToastGrafico(`✓ ${msg}`, true);
+                    adicionarLog("MT5", `${msg} [arraste no gráfico]`);
+                    await atualizarGainsAtivos();
+                    atualizarLinhasOrdensGrafico(true);
+                } catch (e) {
+                    mostrarToastGrafico(`⚠ ${e.message || "Falha ao mover pendente"}`, false);
+                    adicionarLog("ERRO", `arraste PENDENTE ${sym}: ${e.message}`);
+                }
+                return;
+            }
             const campo = alvoTipo === "SL" ? "sl" : "tp";
             let okCount = 0;
             let ultimoErro = "";
@@ -2398,6 +2726,28 @@
             }
             const tickets = Array.isArray(ordem && ordem.tickets) ? ordem.tickets : [];
             if (!tickets.length) return;
+            if (ordem.tipo === "PENDENTE") {
+                try {
+                    const resp = await fetch(`${API_URL}/api/mt5/manual/cancelar`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ ativo: sym, ticket: tickets[0] }),
+                    });
+                    const dados = await resp.json().catch(() => ({}));
+                    if (resp.ok && dados.ok) {
+                        const msg = `Pendente ${sym} cancelada`;
+                        mostrarToastGrafico(`✓ ${msg}`, true);
+                        adicionarLog("MT5", `${msg} [botão X no gráfico]`);
+                        await atualizarGainsAtivos();
+                        atualizarLinhasOrdensGrafico(true);
+                    } else {
+                        mostrarToastGrafico(`⚠ ${dados.detail || dados.erro || `HTTP ${resp.status}`}`, false);
+                    }
+                } catch (e) {
+                    mostrarToastGrafico(`⚠ ${e.message}`, false);
+                }
+                return;
+            }
             // Se clicou no X de uma linha de STOP ou TP, remove apenas o SL/TP (enviando 0) sem fechar a posicao
             if (ordem.tipo === "SL" || ordem.tipo === "TP") {
                 const campo = ordem.tipo === "SL" ? "sl" : "tp";
@@ -3501,22 +3851,37 @@
             }
             if (nome) nome.innerText = it.ativo;
             if (tag) tag.innerText = `${otimDados && otimDados.fonte || "dados/caminhos"} • ${it.sem_dados ? "sem ticks" : formatarNumero(Number(it.arquivos) || 0) + " arquivo(s)"}`;
-            const seg = it.seguranca || (otimDados && otimDados.seguranca_padrao) || {};
+            const moedaOtim = (otimDados && otimDados.moeda) || moedaPerfil();
+            const simMoedaOtim = (otimDados && otimDados.simbolo_moeda) || simboloMoeda(moedaOtim);
+            const segPadAtivo = it.seguranca_padrao_ativo || (otimDados && otimDados.seguranca_padrao) || {};
+            const seg = it.seguranca || segPadAtivo || {};
             const segBe = Number(seg.break_even_usd ?? 5);
             const segGat = Number(seg.trailing_gatilho_usd ?? 10);
-            const segDist = Number(seg.trailing_distancia_usd ?? 5);
+            const segDist = Number(seg.trailing_distancia_usd ?? 4);
+            const segOrig = it.seguranca_origem || "padrao";
             const segAtivoEl = document.getElementById("otim-seg-ativo");
+            const segTituloEl = document.getElementById("otim-seg-titulo");
+            const segLblBe = document.getElementById("otim-seg-lbl-be");
+            const segLblGat = document.getElementById("otim-seg-lbl-gat");
+            const segLblDist = document.getElementById("otim-seg-lbl-dist");
             const segBeEl = document.getElementById("otim-seg-be");
             const segGatEl = document.getElementById("otim-seg-gatilho");
             const segDistEl = document.getElementById("otim-seg-dist");
             const segInfoEl = document.getElementById("otim-seg-info");
             const segStatusEl = document.getElementById("otim-seg-status");
-            if (segAtivoEl) segAtivoEl.innerText = it.ativo;
+            if (segTituloEl) segTituloEl.innerHTML = `Segurança em ${moedaOtim} — <span id="otim-seg-ativo">${it.ativo}</span>`;
+            else if (segAtivoEl) segAtivoEl.innerText = it.ativo;
+            if (segLblBe) segLblBe.innerText = `Break-even (${simMoedaOtim})`;
+            if (segLblGat) segLblGat.innerText = `Trailing gatilho (${simMoedaOtim})`;
+            if (segLblDist) segLblDist.innerText = `Trailing distância (${simMoedaOtim})`;
             if (segBeEl) segBeEl.value = segBe;
             if (segGatEl) segGatEl.value = segGat;
             if (segDistEl) segDistEl.value = segDist;
-            if (segInfoEl) segInfoEl.innerText = `Piso de lucro positivo após o custo de saída • BE US$ ${formatarNumero(segBe, 2)} • Trailing US$ ${formatarNumero(segGat, 2)} / distância US$ ${formatarNumero(segDist, 2)}`;
-            if (segStatusEl) segStatusEl.innerText = `MACD + Giro Hedge • ${it.ativo}`;
+            if (segInfoEl) segInfoEl.innerText = `Padrão calibrado ${it.ativo}: ${simMoedaOtim} ${formatarNumero(Number(segPadAtivo.break_even_usd ?? segBe), 2)} / ${formatarNumero(Number(segPadAtivo.trailing_gatilho_usd ?? segGat), 2)} / ${formatarNumero(Number(segPadAtivo.trailing_distancia_usd ?? segDist), 2)} • Ativo: BE ${simMoedaOtim} ${formatarNumero(segBe, 2)} • TS ${simMoedaOtim} ${formatarNumero(segGat, 2)} / dist ${simMoedaOtim} ${formatarNumero(segDist, 2)}`;
+            if (segStatusEl) {
+                segStatusEl.innerText = segOrig === "custom" ? `✓ Salvo (custom) • ${it.ativo}` : `✓ Padrão salvo • ${it.ativo}`;
+                segStatusEl.className = `text-[10px] font-mono ${segOrig === "custom" ? "text-[#00c805]" : "text-amber-300"}`;
+            }
             const cur = Number(it.brick_atual) || 0;
             const sug = Number(it.brick_sugerido) || 0;
             if (atualEl) atualEl.innerText = otimFmtBrick(cur, it.ativo);
@@ -3536,7 +3901,12 @@
             }
             if (cobEl) {
                 if (it.sem_dados) cobEl.innerText = "Cobertura: sem ticks coletados";
-                else cobEl.innerText = `Cobertura: ${formatarNumero(Number(it.arquivos) || 0)} arq. • ${formatarNumero(Number(it.pontos) || 0)} ticks • ${formatarNumero(Number(it.duracao_h) || 0, 1)}h (${otimDataHora(it.inicio)} → ${otimDataHora(it.fim)})`;
+                else {
+                    const custoTxt = it.custo_rt_bps !== undefined && it.custo_rt_bps !== null
+                        ? ` • custo RT ${formatarNumero(Number(it.custo_rt_bps), 2)} bps (piso ${formatarNumero(Number(it.brick_min_bps || 0), 2)} bps)`
+                        : "";
+                    cobEl.innerText = `Cobertura: ${formatarNumero(Number(it.arquivos) || 0)} arq. • ${formatarNumero(Number(it.pontos) || 0)} ticks • ${formatarNumero(Number(it.duracao_h) || 0, 1)}h (${otimDataHora(it.inicio)} → ${otimDataHora(it.fim)})${custoTxt}`;
+                }
             }
             const preview = otimPreviewBrickAtual();
             if (prevEl) {
@@ -3554,18 +3924,22 @@
                         const b = Number(c.brick) || 0;
                         const isAtual = cur > 0 && Math.abs(b - cur) <= Math.max(1e-9, (Number(it.point) || 0) * 0.51);
                         const isRec = !!c.recomendado;
-                        const isPrev = Math.abs(b - preview) <= Math.max(1e-9, (Number(it.point) || 0) * 0.51);
+                        const isAbaixo = !!c.abaixo_piso;
+                        const isPrev = Math.abs(b - preview) <= Math.max(1e-9, (Number(it.tick_negociacao || it.point) || 0) * 0.51);
                         const pnl = Number(c.pnl_bps) || 0;
+                        const pnlBruto = Number(c.pnl_bruto_bps ?? pnl);
+                        const custoTot = Number(c.custo_total_bps ?? 0);
                         const corPnl = pnl > 0 ? "text-[#00c805]" : pnl < 0 ? "text-[#ff3b30]" : "text-slate-300";
                         const pf = c.profit_factor === null ? (Number(c.gross_profit_bps) > 0 ? "∞" : "--") : formatarNumero(Number(c.profit_factor) || 0, 2);
-                        const marca = `${isRec ? '<span class="ml-1 px-1 rounded bg-[#00c805]/20 text-[#00c805] text-[9px]">sugerido</span>' : ''}${isAtual ? '<span class="ml-1 px-1 rounded bg-sky-500/20 text-sky-300 text-[9px]">atual</span>' : ''}`;
-                        return `<tr class="border-b border-[#2a2a2a]/60 ${isPrev ? "bg-sky-500/10" : isRec ? "bg-[#00c805]/10" : ""}">
+                        const tipPnl = `Bruto: ${pnlBruto > 0 ? "+" : ""}${formatarNumero(pnlBruto, 2)} bps | Custo: -${formatarNumero(custoTot, 2)} bps | Líquido: ${pnl > 0 ? "+" : ""}${formatarNumero(pnl, 2)} bps`;
+                        const marca = `${isRec ? '<span class="ml-1 px-1 rounded bg-[#00c805]/20 text-[#00c805] text-[9px]">sugerido</span>' : ''}${isAtual ? '<span class="ml-1 px-1 rounded bg-sky-500/20 text-sky-300 text-[9px]">atual</span>' : ''}${isAbaixo ? '<span class="ml-1 px-1 rounded bg-amber-500/20 text-amber-300 text-[9px]" title="Menor que 2,5x o custo round-trip">&lt;piso</span>' : ''}`;
+                        return `<tr class="border-b border-[#2a2a2a]/60 ${isPrev ? "bg-sky-500/10" : isRec ? "bg-[#00c805]/10" : ""} ${isAbaixo ? "opacity-75" : ""}">
                             <td class="py-1 pr-2 font-bold text-white whitespace-nowrap">${otimFmtBrick(b, it.ativo)}${marca}</td>
                             <td class="py-1 pr-2 text-right">${c.brick_bps === null ? "--" : formatarNumero(Number(c.brick_bps), 2)}</td>
                             <td class="py-1 pr-2 text-right">${formatarNumero(Number(c.tijolos) || 0)}</td>
                             <td class="py-1 pr-2 text-right">${formatarNumero(Number(c.trades) || 0)}</td>
                             <td class="py-1 pr-2 text-right">${c.win_rate === null ? "--" : formatarNumero(Number(c.win_rate), 1) + "%"}</td>
-                            <td class="py-1 pr-2 text-right ${corPnl}">${pnl > 0 ? "+" : ""}${formatarNumero(pnl, 2)}</td>
+                            <td class="py-1 pr-2 text-right ${corPnl}" title="${tipPnl}">${pnl > 0 ? "+" : ""}${formatarNumero(pnl, 2)}</td>
                             <td class="py-1 pr-2 text-right">${pf}</td>
                             <td class="py-1 pr-2 text-right">${formatarNumero(Number(c.max_drawdown_bps) || 0, 2)}</td>
                             <td class="py-1 text-right whitespace-nowrap">
@@ -3649,17 +4023,43 @@
                 }
                 const dados = await resp.json();
                 it.seguranca = (dados && dados.seguranca) || { break_even_usd: be, trailing_gatilho_usd: gat, trailing_distancia_usd: dist };
+                it.seguranca_origem = (dados && dados.seguranca_origem) || "custom";
+                const moedaOtim = (otimDados && otimDados.moeda) || moedaPerfil();
+                const simMoedaOtim = (otimDados && otimDados.simbolo_moeda) || simboloMoeda(moedaOtim);
+                const segPadAtivo = it.seguranca_padrao_ativo || {};
                 const infoEl = document.getElementById("otim-seg-info");
-                if (infoEl) infoEl.innerText = `Piso de lucro positivo após o custo de saída • BE US$ ${formatarNumero(be, 2)} • Trailing US$ ${formatarNumero(gat, 2)} / distância US$ ${formatarNumero(dist, 2)}`;
-                if (statusEl) { statusEl.innerText = "✓ Salvo para " + sym; statusEl.className = "text-[10px] font-mono text-[#00c805]"; }
+                if (infoEl) infoEl.innerText = `Padrão calibrado ${sym}: ${simMoedaOtim} ${formatarNumero(Number(segPadAtivo.break_even_usd ?? be), 2)} / ${formatarNumero(Number(segPadAtivo.trailing_gatilho_usd ?? gat), 2)} / ${formatarNumero(Number(segPadAtivo.trailing_distancia_usd ?? dist), 2)} • Ativo: BE ${simMoedaOtim} ${formatarNumero(be, 2)} • TS ${simMoedaOtim} ${formatarNumero(gat, 2)} / dist ${simMoedaOtim} ${formatarNumero(dist, 2)}`;
+                if (statusEl) { statusEl.innerText = `✓ Salvo (${it.seguranca_origem}) • ${sym}`; statusEl.className = "text-[10px] font-mono text-[#00c805]"; }
                 if (btn) btn.innerText = "✓ Salvo";
-                adicionarLog("OTIMIZACAO", `${sym}: segurança USD salva — BE=${be} gatilho=${gat} distância=${dist}`);
+                adicionarLog("OTIMIZACAO", `${sym}: segurança ${moedaOtim} salva — BE=${be} gatilho=${gat} distância=${dist}`);
             } catch (e) {
                 if (statusEl) { statusEl.innerText = `Erro: ${e && e.message || e}`; statusEl.className = "text-[10px] font-mono text-[#ff3b30]"; }
                 if (btn) btn.innerText = "Erro";
                 adicionarLog("OTIMIZACAO", `${sym}: falha ao salvar segurança — ${e && e.message || e}`);
             } finally {
                 if (btn) setTimeout(() => { btn.disabled = false; btn.innerText = txtOrig; }, 1400);
+            }
+        }
+        async function restaurarSegurancaPadraoAtivo() {
+            const sym = otimAtivoSel;
+            const it = otimItemAtivo(sym);
+            if (!sym || !it) return;
+            const statusEl = document.getElementById("otim-seg-status");
+            try {
+                const resp = await fetch("/api/configuracao/ativo", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ ativo: sym, restaurar_seguranca_padrao: true }),
+                });
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const dados = await resp.json();
+                it.seguranca = (dados && dados.seguranca) || it.seguranca_padrao_ativo;
+                it.seguranca_origem = "padrao";
+                renderizarDetalheOtimizacao();
+                adicionarLog("OTIMIZACAO", `${sym}: segurança padrão restaurada e salva`);
+            } catch (e) {
+                if (statusEl) { statusEl.innerText = `Erro: ${e && e.message || e}`; statusEl.className = "text-[10px] font-mono text-[#ff3b30]"; }
+                adicionarLog("OTIMIZACAO", `${sym}: falha ao restaurar segurança padrão — ${e && e.message || e}`);
             }
         }
         function desenharRenkoOtimizacao() {
@@ -3777,8 +4177,9 @@
             eficiencia: { titulo: "Eficiência", sub: "Taxa de acerto, motivos de saída e PnL por ativo" },
             otimizacao: { titulo: "Otimização Renko", sub: "Brick Renko + MACD por ativo com ticks coletados e ativo ao vivo" },
             camadas: { titulo: "Camadas", sub: "Pipeline completo das 7 camadas por ativo" },
+            laboratorio: { titulo: "Laboratório", sub: "Métricas por ativo, regras de saída e medição inicial (v1)" },
         };
-        const PAGINAS_SECUNDARIAS = ["telemetria", "ativos", "painel", "operacoes", "eficiencia", "otimizacao", "camadas"];
+        const PAGINAS_SECUNDARIAS = ["telemetria", "ativos", "painel", "operacoes", "eficiencia", "otimizacao", "camadas", "laboratorio"];
         const ABAS = ["grafico", ...PAGINAS_SECUNDARIAS];
 
         function abrirMenuPaginas() {
@@ -3846,6 +4247,7 @@
                 if (alvo === "eficiencia") carregarEficiencia();
                 if (alvo === "otimizacao") carregarOtimizacaoRenko();
                 if (alvo === "camadas") { carregarControlesAtivos(); carregarCamadas(); }
+                if (alvo === "laboratorio") carregarLaboratorio();
             }
         }
         function mostrarAba(aba) {
@@ -4306,10 +4708,10 @@
                     <td class="py-2 pr-3">${badgeOrigemOperacao(orig)}</td>
                     <td class="py-2 pr-3 ${ladoCls}">${p.lado || "--"}</td>
                     <td class="py-2 pr-3 text-right">${formatarNumero(Number(p.lote), 2)}</td>
-                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.preco_entrada))}</td>
-                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.preco_atual))}</td>
-                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.stop))}</td>
-                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.alvo))}</td>
+                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.preco_entrada), p.ativo || p.simbolo)}</td>
+                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.preco_atual), p.ativo || p.simbolo)}</td>
+                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.stop), p.ativo || p.simbolo)}</td>
+                    <td class="py-2 pr-3 text-right">${formatarPreco(Number(p.alvo), p.ativo || p.simbolo)}</td>
                     <td class="py-2 pr-3 text-right ${cls}">${formatarMoeda(pnl, 2, moedaMt5)}</td>
                     <td class="py-2 text-right text-[#9aa0a6]">#${p.ticket ?? "--"}</td>
                 </tr>`;
@@ -5318,6 +5720,330 @@
             window.location.href = `${proto}//${host}:${portaAlvo}${rotaAlvo}`;
         }
 
+        // ---------- Boleta Chart Trading (padrao ProfitChart · ordens manuais magic=0) ----------
+        let boletaAtiva = (() => {
+            try {
+                const s = localStorage.getItem("b3_boleta_profit_ativa");
+                return s === null ? true : s === "1";
+            } catch (e) { return true; }
+        })();
+        let boletaOcupada = false;
+        let boletaTimerUi = 0;
+        let boletaAtivoRender = null;
+        let boletaPrefs = (() => {
+            try {
+                const raw = localStorage.getItem("b3_boleta_profit_prefs");
+                return raw ? (JSON.parse(raw) || {}) : {};
+            } catch (e) { return {}; }
+        })();
+
+        function boletaConfigAtivo(sym) {
+            const u = String(sym || "").toUpperCase();
+            if (u.startsWith("WIN") || u.startsWith("IND")) {
+                return { min: 1, step: 1, def: 1, atalhos: [1, 2, 5, 10], unidLote: "ctr", ocoUnid: "pts", ocoMult: 1.0, slDef: 150, tpDef: 300, casasLote: 0 };
+            }
+            if (u.startsWith("WDO") || u.startsWith("DOL")) {
+                return { min: 1, step: 1, def: 1, atalhos: [1, 2, 5, 10], unidLote: "ctr", ocoUnid: "pts", ocoMult: 1.0, slDef: 5, tpDef: 10, casasLote: 0 };
+            }
+            if (u === "BTCUSD") {
+                return { min: 0.01, step: 0.01, def: 0.01, atalhos: [0.01, 0.02, 0.05, 0.1], unidLote: "lote", ocoUnid: "US$", ocoMult: 1.0, slDef: 250, tpDef: 500, casasLote: 2 };
+            }
+            if (u === "USTEC" || u === "US500" || u === "HK50") {
+                return { min: 0.01, step: 0.01, def: 0.10, atalhos: [0.05, 0.10, 0.25, 0.50], unidLote: "lote", ocoUnid: "pts", ocoMult: 1.0, slDef: 20, tpDef: 40, casasLote: 2 };
+            }
+            if (u === "XAUUSD") {
+                return { min: 0.01, step: 0.01, def: 0.01, atalhos: [0.01, 0.02, 0.05, 0.10], unidLote: "lote", ocoUnid: "US$", ocoMult: 1.0, slDef: 5, tpDef: 10, casasLote: 2 };
+            }
+            if (u.endsWith("JPY")) {
+                return { min: 0.01, step: 0.01, def: 0.05, atalhos: [0.01, 0.05, 0.10, 0.50], unidLote: "lote", ocoUnid: "pips", ocoMult: 0.01, slDef: 10, tpDef: 20, casasLote: 2 };
+            }
+            return { min: 0.01, step: 0.01, def: 0.05, atalhos: [0.01, 0.05, 0.10, 0.50], unidLote: "lote", ocoUnid: "pips", ocoMult: 0.0001, slDef: 10, tpDef: 20, casasLote: 2 };
+        }
+        function salvarPrefsBoleta() {
+            const sym = String(ativoSelecionado || "").toUpperCase();
+            if (!sym) return;
+            const loteEl = document.getElementById("bol-lote");
+            const ocoEl = document.getElementById("bol-oco-on");
+            const slEl = document.getElementById("bol-sl");
+            const tpEl = document.getElementById("bol-tp");
+            boletaPrefs[sym] = {
+                lote: Number(loteEl ? loteEl.value : 0) || boletaConfigAtivo(sym).def,
+                oco: Boolean(ocoEl && ocoEl.checked),
+                sl: Number(slEl ? slEl.value : 0) || 0,
+                tp: Number(tpEl ? tpEl.value : 0) || 0,
+            };
+            try { localStorage.setItem("b3_boleta_profit_prefs", JSON.stringify(boletaPrefs)); } catch (e) {}
+        }
+        function alternarBoletaProfit(forcar = null) {
+            boletaAtiva = forcar === null ? !boletaAtiva : Boolean(forcar);
+            try { localStorage.setItem("b3_boleta_profit_ativa", boletaAtiva ? "1" : "0"); } catch (e) {}
+            const el = document.getElementById("boleta-profitchart");
+            const btn = document.getElementById("btn-boleta-profit");
+            if (el) el.classList.toggle("hidden", !boletaAtiva);
+            if (btn) {
+                btn.innerText = boletaAtiva ? "Boleta: ON" : "Boleta: OFF";
+                btn.className = boletaAtiva
+                    ? "px-2 py-1 text-[11px] font-semibold rounded bg-amber-500/20 text-amber-300 hover:opacity-90 cursor-pointer"
+                    : "px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer";
+            }
+            if (boletaAtiva) atualizarBoletaProfit();
+            setTimeout(() => {
+                try {
+                    const box = document.getElementById("yf-chart");
+                    if (graficoPrincipal && box) graficoPrincipal.resize(box.clientWidth, box.clientHeight);
+                    if (window.EstudosChart && window.EstudosChart.redesenhar) window.EstudosChart.redesenhar();
+                } catch (e) {}
+            }, 60);
+        }
+        function boletaStatus(txt, corCls = "text-[#9aa0a6]") {
+            const el = document.getElementById("bol-status");
+            if (el) { el.innerText = txt; el.className = `text-[9px] text-center ${corCls} min-h-[14px] leading-tight break-words`; }
+        }
+        function definirLoteBoleta(val) {
+            const sym = String(ativoSelecionado || "").toUpperCase();
+            const cfg = boletaConfigAtivo(sym);
+            const inp = document.getElementById("bol-lote");
+            let v = Number(String(val).replace(",", "."));
+            if (!isFinite(v) || v < cfg.min) v = cfg.min;
+            v = Math.round(v / cfg.step) * cfg.step;
+            if (inp) inp.value = cfg.casasLote === 0 ? String(Math.round(v)) : v.toFixed(cfg.casasLote);
+            salvarPrefsBoleta();
+        }
+        function ajustarLoteBoleta(mult) {
+            const sym = String(ativoSelecionado || "").toUpperCase();
+            const cfg = boletaConfigAtivo(sym);
+            const inp = document.getElementById("bol-lote");
+            const atual = Number(String(inp ? inp.value : cfg.def).replace(",", ".")) || cfg.def;
+            definirLoteBoleta(atual + mult * cfg.step);
+        }
+        function preencherPrecoAtualBoleta() {
+            const sym = String(ativoSelecionado || "").toUpperCase();
+            const d = estado[sym] || {};
+            const px = Number(d.last || d.bid || d.ask || 0);
+            const inp = document.getElementById("bol-preco");
+            if (inp && px > 0) inp.value = px.toFixed(casasDecimais(px));
+        }
+        function atualizarBoletaProfit() {
+            const painel = document.getElementById("boleta-profitchart");
+            if (!painel || !boletaAtiva) return;
+            const sym = String(ativoSelecionado || "").toUpperCase();
+            const cfg = boletaConfigAtivo(sym);
+            const elAt = document.getElementById("bol-ativo");
+            if (elAt) elAt.innerText = sym || "--";
+
+            // Ao trocar de ativo, recarrega lote/OCO/atalhos daquele ativo
+            if (sym && sym !== boletaAtivoRender) {
+                boletaAtivoRender = sym;
+                const pref = boletaPrefs[sym] || {};
+                const inpL = document.getElementById("bol-lote");
+                if (inpL) {
+                    inpL.step = String(cfg.step);
+                    inpL.min = String(cfg.min);
+                    const lv = Number(pref.lote || cfg.def);
+                    inpL.value = cfg.casasLote === 0 ? String(Math.round(lv)) : lv.toFixed(cfg.casasLote);
+                }
+                const unL = document.getElementById("bol-unid-lote");
+                if (unL) unL.innerText = cfg.unidLote;
+                const unOco = document.getElementById("bol-oco-unid");
+                if (unOco) unOco.innerText = cfg.ocoUnid;
+                const ocoEl = document.getElementById("bol-oco-on");
+                if (ocoEl) ocoEl.checked = Boolean(pref.oco);
+                const slEl = document.getElementById("bol-sl");
+                if (slEl) slEl.value = String(pref.sl !== undefined ? pref.sl : cfg.slDef);
+                const tpEl = document.getElementById("bol-tp");
+                if (tpEl) tpEl.value = String(pref.tp !== undefined ? pref.tp : cfg.tpDef);
+                const rap = document.getElementById("bol-lotes-rapidos");
+                if (rap) {
+                    rap.innerHTML = cfg.atalhos.map((v) => {
+                        const lbl = cfg.casasLote === 0 ? String(v) : v.toFixed(cfg.casasLote);
+                        return `<button type="button" onclick="definirLoteBoleta(${v})" class="boleta-btn-sec">${lbl}</button>`;
+                    }).join("");
+                }
+                const pInp = document.getElementById("bol-preco");
+                if (pInp) pInp.value = "";
+            }
+
+            // Cotacao Bid / Ask / Spread ao vivo
+            const d = estado[sym] || {};
+            const bid = Number(d.bid || d.last || 0);
+            const ask = Number(d.ask || d.last || 0);
+            const elAsk = document.getElementById("bol-ask");
+            const elBid = document.getElementById("bol-bid");
+            const elSp = document.getElementById("bol-spread");
+            if (elAsk) elAsk.innerText = ask > 0 ? formatarPreco(ask, sym) : "--";
+            if (elBid) elBid.innerText = bid > 0 ? formatarPreco(bid, sym) : "--";
+            if (elSp) {
+                if (bid > 0 && ask > 0 && ask >= bid) {
+                    const diff = ask - bid;
+                    const div = cfg.ocoMult > 0 ? cfg.ocoMult : 1;
+                    elSp.innerText = `Spread: ${(diff / div).toFixed(div < 1 ? 1 : 2)} ${cfg.ocoUnid}`;
+                } else {
+                    elSp.innerText = "Spread: --";
+                }
+            }
+
+            // Posicao MANUAL (magic === 0) e ordens pendentes manuais no MT5
+            const posTodas = ((mt5Dados && mt5Dados.posicoes) || []).filter((p) => String(p.ativo || p.simbolo || "").toUpperCase() === sym);
+            const posMan = posTodas.filter((p) => String(p.origem || "").toUpperCase() === "MANUAL" || Number(p.magic || 0) === 0);
+            const posOutras = posTodas.filter((p) => !posMan.includes(p));
+            const pendMan = ((mt5Dados && mt5Dados.ordens) || []).filter((o) => String(o.ativo || o.simbolo || "").toUpperCase() === sym && Number(o.magic || 0) === 0);
+
+            let netVol = 0, somaC = 0, volC = 0, somaV = 0, volV = 0, pnlMan = 0;
+            posMan.forEach((p) => {
+                const v = Number(p.lote || 0);
+                const px = Number(p.preco_entrada || 0);
+                pnlMan += Number(p.lucro_usd || 0) + Number(p.swap_usd || 0);
+                if (String(p.lado || "").toUpperCase() === "COMPRA") { netVol += v; volC += v; somaC += px * v; }
+                else { netVol -= v; volV += v; somaV += px * v; }
+            });
+            const elQtd = document.getElementById("bol-pos-qtd");
+            const elPm = document.getElementById("bol-pos-pm");
+            const elPnl = document.getElementById("bol-pos-pnl");
+            const elOutras = document.getElementById("bol-pos-outras");
+            const elCanc = document.getElementById("bol-btn-canc");
+            const moeda = moedaPerfil();
+
+            if (elQtd) {
+                if (Math.abs(netVol) < 1e-6 && !posMan.length) {
+                    elQtd.innerText = "ZERADO";
+                    elQtd.className = "text-[10px] font-extrabold text-slate-400";
+                } else if (netVol > 0) {
+                    elQtd.innerText = `+${netVol.toFixed(cfg.casasLote)} C`;
+                    elQtd.className = "text-[10px] font-extrabold text-[#00c805]";
+                } else if (netVol < 0) {
+                    elQtd.innerText = `${netVol.toFixed(cfg.casasLote)} V`;
+                    elQtd.className = "text-[10px] font-extrabold text-[#ff3b30]";
+                } else {
+                    elQtd.innerText = `HEDGE ${volC.toFixed(cfg.casasLote)}/${volV.toFixed(cfg.casasLote)}`;
+                    elQtd.className = "text-[10px] font-extrabold text-amber-300";
+                }
+            }
+            if (elPm) {
+                if (netVol > 0 && volC > 0) elPm.innerText = formatarPreco(somaC / volC, sym);
+                else if (netVol < 0 && volV > 0) elPm.innerText = formatarPreco(somaV / volV, sym);
+                else elPm.innerText = "--";
+            }
+            if (elPnl) {
+                elPnl.innerText = posMan.length ? formatarMoeda(pnlMan, 2, moeda) : "--";
+                elPnl.className = `font-extrabold ${!posMan.length ? "text-slate-400" : (pnlMan >= 0 ? "text-[#00c805]" : "text-[#ff3b30]")}`;
+            }
+            if (elOutras) {
+                if (posOutras.length) {
+                    const pnlO = posOutras.reduce((a, p) => a + Number(p.lucro_usd || 0) + Number(p.swap_usd || 0), 0);
+                    elOutras.classList.remove("hidden");
+                    elOutras.innerText = `Robôs: ${posOutras.length} pos (${formatarMoeda(pnlO, 2, moeda)})`;
+                } else {
+                    elOutras.classList.add("hidden");
+                }
+            }
+            if (elCanc) {
+                elCanc.innerText = `CANC. PEND (${pendMan.length})`;
+                elCanc.className = pendMan.length
+                    ? "boleta-btn-sec w-full text-amber-300 border-amber-400/40"
+                    : "boleta-btn-sec w-full opacity-60";
+            }
+
+            const listaEl = document.getElementById("bol-lista-abertas");
+            if (listaEl) {
+                const linhas = [];
+                posMan.forEach((p) => {
+                    const c = String(p.lado || "").toUpperCase() === "COMPRA";
+                    const fl = Number(p.lucro_usd || 0) + Number(p.swap_usd || 0);
+                    linhas.push(`<div class="boleta-item-row">
+                        <span class="${c ? "text-[#00c805]" : "text-[#ff3b30]"} font-bold">${c ? "C" : "V"} ${Number(p.lote || 0).toFixed(cfg.casasLote)}</span>
+                        <span class="text-slate-300 truncate">${formatarPreco(Number(p.preco_entrada || 0), sym)}</span>
+                        <span class="${fl >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}">${formatarMoeda(fl, 2, moeda)}</span>
+                        <button type="button" class="boleta-item-x" title="Fechar #${p.ticket}" onclick="boletaFecharTicket(${Number(p.ticket)})">×</button>
+                    </div>`);
+                });
+                pendMan.forEach((o) => {
+                    const c = String(o.tipo || "").toUpperCase().includes("BUY");
+                    linhas.push(`<div class="boleta-item-row border border-dashed border-amber-500/40">
+                        <span class="${c ? "text-[#00c805]" : "text-[#ff3b30]"}">${c ? "PEND C" : "PEND V"}</span>
+                        <span class="text-amber-300 truncate">${formatarPreco(Number(o.preco_abertura || 0), sym)}</span>
+                        <button type="button" class="boleta-item-x" title="Cancelar #${o.ticket}" onclick="boletaCancelarPendentes(${Number(o.ticket)})">×</button>
+                    </div>`);
+                });
+                listaEl.innerHTML = linhas.join("");
+            }
+        }
+        function boletaSetOcupada(on) {
+            boletaOcupada = on;
+            ["bol-btn-compra", "bol-btn-venda", "bol-btn-inv", "bol-btn-zer"].forEach((id) => {
+                const b = document.getElementById(id);
+                if (b) b.disabled = on;
+            });
+        }
+        async function boletaPost(url, payload, msgOk) {
+            if (boletaOcupada) return;
+            boletaSetOcupada(true);
+            boletaStatus("Enviando ao MT5...", "text-amber-300");
+            try {
+                const resp = await fetch(url, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload),
+                });
+                const dados = await resp.json().catch(() => ({}));
+                if (!resp.ok) throw new Error(dados.detail || dados.erro || `HTTP ${resp.status}`);
+                const txt = typeof msgOk === "function" ? msgOk(dados) : msgOk;
+                boletaStatus(txt, "text-[#00c805]");
+                adicionarLog("BOLETA", txt);
+                // Atualiza imediatamente grafico, boleta e tabela Operacoes sem esperar o proximo ciclo do WebSocket
+                if (typeof atualizarGainsAtivos === "function") await atualizarGainsAtivos();
+                else if (typeof atualizarBoletaProfit === "function") atualizarBoletaProfit();
+            } catch (e) {
+                const errTxt = `Erro: ${e && e.message || e}`;
+                boletaStatus(errTxt, "text-[#ff3b30]");
+                adicionarLog("BOLETA", errTxt);
+            } finally {
+                boletaSetOcupada(false);
+            }
+        }
+        async function boletaEnviarOrdem(lado, modo) {
+            const sym = String(ativoSelecionado || "").toUpperCase();
+            if (!sym) return;
+            const cfg = boletaConfigAtivo(sym);
+            const vol = Number(String((document.getElementById("bol-lote") || {}).value || "").replace(",", "."));
+            if (!(vol > 0)) { boletaStatus("Informe um lote válido", "text-[#ff3b30]"); return; }
+            const preco = modo === "PENDENTE"
+                ? Number(String((document.getElementById("bol-preco") || {}).value || "").replace(",", "."))
+                : 0;
+            if (modo === "PENDENTE" && !(preco > 0)) {
+                boletaStatus("Informe o preço pendente", "text-[#ff3b30]");
+                return;
+            }
+            const ocoOn = Boolean((document.getElementById("bol-oco-on") || {}).checked);
+            const slDist = ocoOn ? (Number(String((document.getElementById("bol-sl") || {}).value || "0").replace(",", ".")) || 0) * cfg.ocoMult : 0;
+            const tpDist = ocoOn ? (Number(String((document.getElementById("bol-tp") || {}).value || "0").replace(",", ".")) || 0) * cfg.ocoMult : 0;
+            salvarPrefsBoleta();
+            await boletaPost(
+                "/api/mt5/manual/ordem",
+                { ativo: sym, lado, modo, volume: vol, preco, sl_dist: slDist, tp_dist: tpDist },
+                (d) => `✓ ${d.tipo || d.lado} ${d.volume} @ ${formatarPreco(Number(d.preco || 0), sym)}`
+            );
+        }
+        async function boletaZerarManual() {
+            const sym = String(ativoSelecionado || "").toUpperCase();
+            if (!sym) return;
+            await boletaPost("/api/mt5/manual/zerar", { ativo: sym }, (d) => `✓ Zerado (${d.fechadas || 0} pos. man.)`);
+        }
+        async function boletaInverterManual() {
+            const sym = String(ativoSelecionado || "").toUpperCase();
+            if (!sym) return;
+            const vol = Number(String((document.getElementById("bol-lote") || {}).value || "0").replace(",", ".")) || 0;
+            await boletaPost("/api/mt5/manual/inverter", { ativo: sym, volume: vol }, (d) => `✓ Invertido → ${d.lado} ${d.volume} @ ${formatarPreco(Number(d.preco || 0), sym)}`);
+        }
+        async function boletaCancelarPendentes(ticket = 0) {
+            const sym = String(ativoSelecionado || "").toUpperCase();
+            if (!sym && !ticket) return;
+            await boletaPost("/api/mt5/manual/cancelar", { ativo: sym, ticket: Number(ticket || 0) }, (d) => `✓ Canceladas: ${d.canceladas || 0}`);
+        }
+        async function boletaFecharTicket(ticket) {
+            if (!(ticket > 0)) return;
+            await boletaPost("/api/mt5/posicao/fechar", { ticket: Number(ticket) }, () => `✓ Posição #${ticket} fechada`);
+        }
+
         // ---------- Init ----------
         window.addEventListener("b3-estudos-atualizados", () => {
             if (macdGraficoAtivo) agendarAtualizacaoMacdGrafico();
@@ -5325,6 +6051,7 @@
         atualizarSeletorMercado();
         atualizarBotaoEspelharOrdens();
         atualizarBotaoMacdGrafico();
+        alternarBoletaProfit(boletaAtiva);
         renderizarTimeframes();
         renderizarTiposGrafico();
         mostrarPagina("grafico");
@@ -5336,4 +6063,5 @@
         iniciarMultiGrafico();
         carregarSugestoesRenkoVisual();
         conectarWebSocket();
+        setInterval(() => { if (boletaAtiva) atualizarBoletaProfit(); }, 500);
         setInterval(() => { atualizarFrescor(); atualizarMetricas(); renderizarSidebar(); atualizarGainsAtivos(); carregarAlertas(); if (document.getElementById("view-operacoes") && !document.getElementById("view-operacoes").classList.contains("hidden")) carregarOperacoes(); if (document.getElementById("view-eficiencia") && !document.getElementById("view-eficiencia").classList.contains("hidden")) carregarEficiencia(); if (document.getElementById("view-camadas") && !document.getElementById("view-camadas").classList.contains("hidden")) { carregarControlesAtivos(); carregarCamadas(); } }, 5000);

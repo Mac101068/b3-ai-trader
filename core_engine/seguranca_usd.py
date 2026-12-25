@@ -1,7 +1,8 @@
-"""Regras de trailing stop e break-even em USD por ativo.
+"""Regras de trailing stop e break-even financeiro por ativo (USD no Forex, BRL na B3).
 
 Usado pelo MACD/Telemetria (executor) e pelo Giro Hedge (giro_renko).
-Os valores padrao sao editaveis na aba Otimizacao e ficam em b3:config:seguranca.
+Os valores padrao calibrados por ativo sao auto-persistidos em b3:config:seguranca
+ao carregar a aba Otimizacao e podem ser customizados pelo operador.
 """
 
 from typing import Any, Dict, Optional
@@ -9,15 +10,50 @@ from typing import Any, Dict, Optional
 PADRAO_SEGURANCA_USD: Dict[str, float] = {
     "break_even_usd": 5.0,
     "trailing_gatilho_usd": 10.0,
-    "trailing_distancia_usd": 5.0,
+    "trailing_distancia_usd": 4.0,
+}
+
+# Defaults calibrados por caracteristica real (volatilidade, tick, valor/ponto e lote tipico).
+PADRAO_SEGURANCA_POR_ATIVO: Dict[str, Dict[str, float]] = {
+    # Ouro (lote tipico 0.01-0.02 -> ~US$ 1-2 por dolar de movimento)
+    "XAUUSD": {"break_even_usd": 4.0, "trailing_gatilho_usd": 8.0, "trailing_distancia_usd": 4.0},
+    # Indices EUA (USTEC 0.10 -> US$ 0.10/pt; antes 5/10 exigia 50/100 pts!)
+    "USTEC":  {"break_even_usd": 2.0, "trailing_gatilho_usd": 4.0, "trailing_distancia_usd": 2.0},
+    "US500":  {"break_even_usd": 2.0, "trailing_gatilho_usd": 4.0, "trailing_distancia_usd": 2.0},
+    # Cripto (BTCUSD 0.01 -> US$ 0.01/US$ 1; antes 5/10 exigia US$ 500/1.000!)
+    "BTCUSD": {"break_even_usd": 2.5, "trailing_gatilho_usd": 5.0, "trailing_distancia_usd": 2.5},
+    # Forex majors/crosses (0.06-0.14 lot -> cobre comissao e ruido tipico)
+    "EURUSD": {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 4.0},
+    "GBPUSD": {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 4.0},
+    "AUDUSD": {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 4.0},
+    "AUDCAD": {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 4.0},
+    "USDCAD": {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 4.0},
+    "USDCHF": {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 4.0},
+    "USDJPY": {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 4.0},
+    # B3 (em BRL / R$): WIN 1 ctr = R$ 0,20/pt (100/175/75 pts); WDO 1 ctr = R$ 10/pt (3/5/2 pts)
+    "WIN":    {"break_even_usd": 20.0, "trailing_gatilho_usd": 35.0, "trailing_distancia_usd": 15.0},
+    "WDO":    {"break_even_usd": 30.0, "trailing_gatilho_usd": 50.0, "trailing_distancia_usd": 20.0},
 }
 
 
-def normalizar_parametros(item: Any) -> Dict[str, float]:
-    """Devolve os tres parametros com defaults e nunca negativos."""
-    base = dict(PADRAO_SEGURANCA_USD)
+def padrao_para_ativo(ativo: Optional[str] = None) -> Dict[str, float]:
+    """Devolve os valores padrao calibrados para o ativo informado."""
+    sym = str(ativo or "").strip().upper()
+    if sym in PADRAO_SEGURANCA_POR_ATIVO:
+        return dict(PADRAO_SEGURANCA_POR_ATIVO[sym])
+    if sym.startswith(("WIN", "IND")):
+        return dict(PADRAO_SEGURANCA_POR_ATIVO["WIN"])
+    if sym.startswith(("WDO", "DOL")):
+        return dict(PADRAO_SEGURANCA_POR_ATIVO["WDO"])
+    return dict(PADRAO_SEGURANCA_USD)
+
+
+def normalizar_parametros(item: Any, ativo: Optional[str] = None) -> Dict[str, float]:
+    """Devolve os tres parametros com defaults calibrados por ativo e nunca negativos."""
+    padrao_base = padrao_para_ativo(ativo)
+    base = dict(padrao_base)
     if isinstance(item, dict):
-        for chave, padrao in PADRAO_SEGURANCA_USD.items():
+        for chave, padrao in padrao_base.items():
             try:
                 valor = float(item.get(chave, padrao))
             except (TypeError, ValueError):
@@ -26,7 +62,9 @@ def normalizar_parametros(item: Any) -> Dict[str, float]:
                 valor = padrao
             base[chave] = valor
     if base["trailing_distancia_usd"] <= 0:
-        base["trailing_distancia_usd"] = PADRAO_SEGURANCA_USD["trailing_distancia_usd"]
+        base["trailing_distancia_usd"] = padrao_base["trailing_distancia_usd"]
+    if base["trailing_gatilho_usd"] > 0 and base["trailing_distancia_usd"] > base["trailing_gatilho_usd"]:
+        base["trailing_distancia_usd"] = base["trailing_gatilho_usd"]
     return base
 
 
@@ -36,17 +74,18 @@ def calcular_seguranca_usd(
     piso_usd: float,
     params: Any,
     custo_saida_usd: float = 0.0,
+    ativo: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Calcula o piso de lucro em USD que nunca deve ficar abaixo de zero.
+    """Calcula o piso de lucro que nunca deve ficar abaixo de zero apos o gatilho.
 
     - break_even_usd: ao atingir esse lucro maximo, trava um piso positivo
       (cobre custo de saida e ainda sobra lucro).
     - trailing_gatilho_usd: ao atingir esse lucro maximo, o piso passa a seguir
       o pico a uma distancia de trailing_distancia_usd.
     - acionar=True quando o lucro atual caiu ate o piso; o chamador fecha a
-      operacao/cielo no nivel protegido.
+      operacao/ciclo no nivel protegido.
     """
-    p = normalizar_parametros(params)
+    p = normalizar_parametros(params, ativo=ativo)
     be = p["break_even_usd"]
     gatilho = p["trailing_gatilho_usd"]
     distancia = p["trailing_distancia_usd"]

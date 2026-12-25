@@ -1,0 +1,383 @@
+"""Modulo da aba Laboratorio (v1): regras de saida e medicao inicial por ativo."""
+
+import json
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+
+REGRAS_GERAIS: Dict[str, Any] = {
+    "breakeven": "Acionado sempre na segunda parcial, em todos os ativos.",
+    "entrada_padrao_contratos": 4,
+    "distribuicao_entrada": "2 saem na primeira parcial, 1 na segunda, 1 carrega.",
+    "metas": {
+        "internacional": "+US$ 10 por operacao",
+        "b3": "+R$ 100 por contrato",
+    },
+    "fluxo_trabalho": ["medir", "calibrar", "automatizar"],
+    "aviso_ustec": "O trailing do USTEC sera calibrado pelos dados medidos.",
+}
+
+OBSERVACAO_MEDICAO_INICIAL = (
+    "Fluxo aproximado pelo volume do minuto; o teste decisivo e o agressor por bid/ask em Tick."
+)
+
+BRICK_PADRAO_LAB: Dict[str, float] = {
+    "USTEC": 5.0, "US500": 0.5, "BTCUSD": 15.0, "XAUUSD": 3.5,
+    "USDJPY": 0.09, "AUDJPY": 0.09, "CADJPY": 0.09,
+    "AUDUSD": 0.0004, "AUDCAD": 0.0005, "GBPUSD": 0.0008,
+    "USDCAD": 0.0007, "USDCHF": 0.0005, "EURUSD": 0.0006,
+    "WING27": 75.0, "WDOF27": 3.0, "MNQ": 40.0, "NQ": 40.0,
+}
+
+ATIVOS_LABORATORIO: List[Dict[str, Any]] = [
+    {
+        "ativo": "USTEC",
+        "nome": "USTEC (Nasdaq 100 CFD)",
+        "mercado": "Internacional",
+        "meta": "+US$ 10 por operacao",
+        "posicao_maxima_contratos": 4,
+        "primeira_parcial": "+5 pts, 50% (2 contratos)",
+        "segunda_parcial_breakeven": "+10 pts, 30% (1 contrato)",
+        "resto": "20% carrega (1 contrato)",
+        "trailing": "acima de 30 pts (distancia a calibrar)",
+        "trailing_a_calibrar": True,
+        "medicao_inicial": {
+            "disponivel": True,
+            "fonte": "Kaggle (proxy, volume 1 por tick)",
+            "data": "Medicao inicial",
+            "resumo": "Sem vantagem — so vale a fita real.",
+            "detalhes": [
+                "Proxy com volume 1 por tick nao mostrou vantagem estatistica.",
+                "Validacao definitiva depende da fita real (agressor por bid/ask em Tick).",
+            ],
+        },
+    },
+    {
+        "ativo": "WING27",
+        "nome": "WING27 (WIN - Mini Indice B3)",
+        "mercado": "B3",
+        "meta": "+R$ 100 por contrato",
+        "posicao_maxima_contratos": 4,
+        "primeira_parcial": "+30 pts, 50% (2 contratos)",
+        "segunda_parcial_breakeven": "+50 pts, 30% (1 contrato)",
+        "resto": "1 contrato carrega",
+        "trailing": "+100 pts",
+        "trailing_a_calibrar": False,
+        "medicao_inicial": {
+            "disponivel": False,
+            "fonte": "Pendente (Passo 2 - telemetria ao vivo)",
+            "data": "—",
+            "resumo": "Sem medicao inicial do Kaggle; aguarda ligacao ao vivo com o Redis.",
+            "detalhes": [],
+        },
+    },
+    {
+        "ativo": "WDOF27",
+        "nome": "WDOF27 (WDO - Mini Dolar B3)",
+        "mercado": "B3",
+        "meta": "+R$ 100 por contrato",
+        "posicao_maxima_contratos": 4,
+        "primeira_parcial": "+3 pts, 50% (2 contratos)",
+        "segunda_parcial_breakeven": "+5 pts, 30% (1 contrato)",
+        "resto": "1 contrato carrega",
+        "trailing": "+6 pts",
+        "trailing_a_calibrar": False,
+        "medicao_inicial": {
+            "disponivel": False,
+            "fonte": "Pendente (Passo 2 - telemetria ao vivo)",
+            "data": "—",
+            "resumo": "Sem medicao inicial do Kaggle; aguarda ligacao ao vivo com o Redis.",
+            "detalhes": [],
+        },
+    },
+    {
+        "ativo": "MNQ",
+        "nome": "MNQ (Micro E-mini Nasdaq 100)",
+        "mercado": "Internacional",
+        "meta": "+US$ 10 por operacao",
+        "posicao_maxima_contratos": 4,
+        "primeira_parcial": "Renko 40/50 pts (8R/10R, 1R = 5 pts)",
+        "segunda_parcial_breakeven": "— (2 / 1 / 1 contratos)",
+        "resto": "—",
+        "trailing": "a calibrar",
+        "trailing_a_calibrar": True,
+        "medicao_inicial": {
+            "disponivel": True,
+            "fonte": "Kaggle (volume real)",
+            "data": "17–23/12",
+            "resumo": (
+                "Renko 40/50 pts, volume real: convergencia de alta 66,4% (40 pts) e "
+                "67,1% (50 pts) no proximo brick; convergencia de baixa 57,0% e 58,2%."
+            ),
+            "detalhes": [
+                "MNQ (17–23/12, volume real): alta 66,4% (40 pts) e 67,1% (50 pts); baixa 57,0% e 58,2%.",
+                "NQ x MNQ (21–23/12): convergencia no proximo brick MNQ 53,8–63,9%.",
+            ],
+        },
+    },
+    {
+        "ativo": "NQ",
+        "nome": "NQ (E-mini Nasdaq 100)",
+        "mercado": "Internacional",
+        "meta": "+US$ 10 por operacao",
+        "posicao_maxima_contratos": 4,
+        "primeira_parcial": "Renko 40/50 pts (8R/10R, 1R = 5 pts)",
+        "segunda_parcial_breakeven": "— (2 / 1 / 1 contratos)",
+        "resto": "—",
+        "trailing": "a calibrar",
+        "trailing_a_calibrar": True,
+        "medicao_inicial": {
+            "disponivel": True,
+            "fonte": "Kaggle",
+            "data": "21–23/12",
+            "resumo": (
+                "NQ x MNQ, 21–23/12: convergencia no proximo brick NQ 51,1–60,5% e MNQ 53,8–63,9%."
+            ),
+            "detalhes": [
+                "NQ x MNQ (21–23/12): convergencia no proximo brick NQ 51,1–60,5%.",
+                "Comparativo MNQ no mesmo periodo: 53,8–63,9%.",
+            ],
+        },
+    },
+    *[
+        {
+            "ativo": sym,
+            "nome": desc,
+            "mercado": "Internacional",
+            "meta": "+US$ 10 por operacao",
+            "posicao_maxima_contratos": 4,
+            "primeira_parcial": "a calibrar (2 contratos · 50%)",
+            "segunda_parcial_breakeven": "a calibrar (1 contrato · 30%)",
+            "resto": "a calibrar (1 contrato · 20%)",
+            "trailing": "a calibrar",
+            "trailing_a_calibrar": True,
+            "medicao_inicial": {
+                "disponivel": False,
+                "fonte": "Telemetria MT5 (Passo 2)",
+                "data": "—",
+                "resumo": "Aguardando inicio das medicoes com os dados do painel.",
+                "detalhes": [],
+            },
+        }
+        for sym, desc in [
+            ("US500", "US500 (S&P 500 CFD)"),
+            ("USDJPY", "USDJPY (Dolar / Iene)"),
+            ("BTCUSD", "BTCUSD (Bitcoin / Dolar)"),
+            ("XAUUSD", "XAUUSD (Ouro / Dolar)"),
+            ("EURUSD", "EURUSD (Euro / Dolar)"),
+            ("GBPUSD", "GBPUSD (Libra / Dolar)"),
+            ("AUDUSD", "AUDUSD (Dolar Australiano / Dolar)"),
+            ("USDCAD", "USDCAD (Dolar / Dolar Canadense)"),
+            ("USDCHF", "USDCHF (Dolar / Franco Suico)"),
+            ("AUDJPY", "AUDJPY (Dolar Australiano / Iene)"),
+            ("CADJPY", "CADJPY (Dolar Canadense / Iene)"),
+            ("AUDCAD", "AUDCAD (Dolar Australiano / Canadense)"),
+        ]
+    ],
+]
+
+MEDICOES_INICIAIS: List[Dict[str, Any]] = [
+    {
+        "id": "mnq_volume_real",
+        "ativo": "MNQ",
+        "fonte": "Kaggle (volume real)",
+        "data": "17–23/12",
+        "descricao": (
+            "Renko 40/50 pts, volume real: convergencia de alta 66,4% (40 pts) e "
+            "67,1% (50 pts) no proximo brick; convergencia de baixa 57,0% e 58,2%."
+        ),
+    },
+    {
+        "id": "nq_x_mnq",
+        "ativo": "NQ / MNQ",
+        "fonte": "Kaggle",
+        "data": "21–23/12",
+        "descricao": "Convergencia no proximo brick NQ 51,1–60,5% e MNQ 53,8–63,9%.",
+    },
+    {
+        "id": "ustec_proxy",
+        "ativo": "USTEC",
+        "fonte": "Kaggle (proxy, volume 1 por tick)",
+        "data": "Medicao inicial",
+        "descricao": "Sem vantagem — so vale a fita real.",
+    },
+]
+
+
+def _calcular_metricas_renko_velas(velas: list, brick: float) -> Dict[str, Any]:
+    """Calcula bricks Renko, convergencia de alta/baixa e extensao media a partir das velas M1."""
+    vazio = {"bricks_medidos": 0, "conv_alta_pct": None, "conv_baixa_pct": None, "extensao_media_pts": None}
+    if not velas or brick <= 0:
+        return vazio
+    fechamentos: List[float] = []
+    for v in velas:
+        if isinstance(v, dict) and v.get("c") is not None:
+            try:
+                c = float(v["c"])
+                if c > 0:
+                    fechamentos.append(c)
+            except (TypeError, ValueError):
+                pass
+    if len(fechamentos) < 2:
+        return vazio
+
+    dirs: List[int] = []
+    ref = fechamentos[0]
+    for px in fechamentos[1:]:
+        while px - ref >= brick:
+            ref += brick
+            dirs.append(1)
+        while ref - px >= brick:
+            ref -= brick
+            dirs.append(-1)
+
+    if len(dirs) < 2:
+        return {**vazio, "bricks_medidos": len(dirs)}
+
+    altas_tot = altas_cont = baixas_tot = baixas_cont = 0
+    pernas: List[int] = []
+    run = 1
+    for i in range(1, len(dirs)):
+        if dirs[i - 1] == 1:
+            altas_tot += 1
+            if dirs[i] == 1:
+                altas_cont += 1
+        else:
+            baixas_tot += 1
+            if dirs[i] == -1:
+                baixas_cont += 1
+        if dirs[i] == dirs[i - 1]:
+            run += 1
+        else:
+            pernas.append(run)
+            run = 1
+    pernas.append(run)
+
+    ext_media = round((sum(pernas) / len(pernas)) * brick, 2) if pernas else None
+    return {
+        "bricks_medidos": len(dirs),
+        "conv_alta_pct": round((altas_cont / altas_tot) * 100.0, 1) if altas_tot > 0 else None,
+        "conv_baixa_pct": round((baixas_cont / baixas_tot) * 100.0, 1) if baixas_tot > 0 else None,
+        "extensao_media_pts": ext_media,
+    }
+
+
+async def verificar_fontes_dados(
+    redis: Any = None,
+    chave_telemetria: str = "b3:estado:telemetria",
+) -> Dict[str, Any]:
+    """Verifica disponibilidade do Redis e telemetria sem quebrar quando offline."""
+    redis_ok = False
+    telemetria_ok = False
+    ativos_telemetria = 0
+    erro: Optional[str] = None
+
+    if redis is None:
+        erro = "Cliente Redis nao inicializado"
+    else:
+        try:
+            await redis.ping()
+            redis_ok = True
+            ativos_telemetria = int(await redis.hlen(chave_telemetria) or 0)
+            telemetria_ok = ativos_telemetria > 0
+        except Exception as exc:
+            erro = str(exc)
+
+    return {
+        "redis_disponivel": redis_ok,
+        "telemetria_disponivel": telemetria_ok,
+        "ativos_telemetria": ativos_telemetria,
+        "status_ao_vivo": "conectado" if telemetria_ok else "sem dados ao vivo",
+        "modo": "passo_2_ao_vivo" if telemetria_ok else "v1_medicao_inicial",
+        "detalhe": erro,
+    }
+
+
+async def obter_dados_laboratorio(
+    redis: Any = None,
+    chave_telemetria: str = "b3:estado:telemetria",
+    chave_velas: str = "b3:historico:velas1m",
+    chave_renko: str = "b3:config:renko",
+) -> Dict[str, Any]:
+    """Retorna o payload completo do endpoint GET /api/laboratorio com metricas ao vivo."""
+    fontes = await verificar_fontes_dados(redis=redis, chave_telemetria=chave_telemetria)
+    tele_map: Dict[str, Dict[str, Any]] = {}
+    bricks_cfg: Dict[str, float] = {}
+    velas_map: Dict[str, list] = {}
+
+    if redis is not None and fontes.get("redis_disponivel"):
+        try:
+            pipe = redis.pipeline()
+            pipe.hgetall(chave_telemetria)
+            pipe.hgetall(chave_renko)
+            for item in ATIVOS_LABORATORIO:
+                pipe.get(f"{chave_velas}:{item['ativo']}")
+            res = await pipe.execute()
+            tele_raw = res[0] or {}
+            renko_raw = res[1] or {}
+            for k, v in tele_raw.items():
+                try:
+                    dec = json.loads(v)
+                    if isinstance(dec, dict):
+                        tele_map[str(k).strip().upper()] = dec
+                except Exception:
+                    pass
+            for k, v in renko_raw.items():
+                try:
+                    fv = float(v)
+                    if fv > 0:
+                        bricks_cfg[str(k).strip().upper()] = fv
+                except (TypeError, ValueError):
+                    pass
+            for idx, item in enumerate(ATIVOS_LABORATORIO):
+                bruto_v = res[2 + idx]
+                if bruto_v:
+                    try:
+                        dec_v = json.loads(bruto_v)
+                        if isinstance(dec_v, list):
+                            velas_map[item["ativo"]] = dec_v
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    ativos_out: List[Dict[str, Any]] = []
+    for base in ATIVOS_LABORATORIO:
+        sym = base["ativo"]
+        t = tele_map.get(sym)
+        velas = velas_map.get(sym, [])
+        brick_ref = bricks_cfg.get(sym) or BRICK_PADRAO_LAB.get(sym, 1.0)
+        renko_m = _calcular_metricas_renko_velas(velas, brick_ref)
+        tem_vivo = bool(t) or len(velas) > 0
+        trailing_sug = None
+        if sym == "USTEC" and renko_m.get("extensao_media_pts") is not None:
+            trailing_sug = max(5.0, round(float(renko_m["extensao_media_pts"]) * 0.4, 1))
+
+        ao_vivo = {
+            "disponivel": tem_vivo,
+            "last": t.get("last") if t else None,
+            "bid": t.get("bid") if t else None,
+            "ask": t.get("ask") if t else None,
+            "spread_bps": t.get("spread_bps") if t else None,
+            "delta": t.get("delta") if t else None,
+            "janela_ticks": t.get("janela_ticks") if t else None,
+            "velas_m1": len(velas),
+            "brick_ref": brick_ref,
+            **renko_m,
+            "trailing_sugerido_pts": trailing_sug,
+        }
+        ativos_out.append({**base, "ao_vivo": ao_vivo})
+
+    return {
+        "versao": "passo_2",
+        "regras_gerais": REGRAS_GERAIS,
+        "metas": REGRAS_GERAIS["metas"],
+        "ativos": ativos_out,
+        "medicao_inicial": {
+            "observacao": OBSERVACAO_MEDICAO_INICIAL,
+            "itens": MEDICOES_INICIAIS,
+        },
+        "fontes_dados": fontes,
+        "passo_2": "Motor de metricas ligado ao Redis (telemetria + velas M1).",
+        "atualizado_em": datetime.now(timezone.utc).isoformat(),
+    }

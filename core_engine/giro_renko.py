@@ -86,6 +86,10 @@ class GiroRenko:
         "0", "false", "nao", "no", "off",
     }
     modo = os.getenv("EXECUTOR_GIRO_MODO", "blocos").strip().lower()
+    # Filtro MACD do Giro: compra so com histograma > 0, venda so com histograma < 0.
+    filtro_macd = os.getenv("EXECUTOR_GIRO_MACD_FILTRO", "1").strip().lower() not in {
+        "0", "false", "nao", "no", "off",
+    }
     brick_pontos = _env_float("EXECUTOR_GIRO_BRICK_PONTOS", 10.0, 0.1)
     espaco_pontos = _env_float("EXECUTOR_GIRO_ESPACO_PONTOS", 10.0, 0.1)
     alvo_pontos = _env_float("EXECUTOR_GIRO_ALVO_PONTOS", 20.0, 0.1)
@@ -234,6 +238,7 @@ class GiroRenko:
         self.ativos: Dict[str, Dict[str, Any]] = {}
         self.stats: Dict[str, Any] = self._novo_stats()
         self.blocos_custom: Dict[str, float] = {}
+        self.hedge_espaco_dinamico: Dict[str, float] = {}
         self._ultimo_publish_flut: Dict[str, Tuple[float, float]] = {}
         # Janela movel de topo/fundo por ativo: lista de [bucket_ts, high, low] a cada 5s
         self._faixas: Dict[str, List[List[float]]] = {}
@@ -316,6 +321,24 @@ class GiroRenko:
                         renko["preco_base"] = None
             elif isinstance(renko, dict) and not estado.get("giro"):
                 renko["preco_base"] = None
+        return True
+
+    def definir_espaco_dinamico(self, ativo: str, espaco_bricks: Optional[float]) -> bool:
+        """Define override dinamico temporario de espaco_bricks (None/<=0 restaura base)."""
+        sym = (ativo or "").strip().upper()
+        if not sym:
+            return False
+        if espaco_bricks is None:
+            self.hedge_espaco_dinamico.pop(sym, None)
+            return True
+        try:
+            val = float(espaco_bricks)
+        except (TypeError, ValueError):
+            return False
+        if val <= 0:
+            self.hedge_espaco_dinamico.pop(sym, None)
+            return True
+        self.hedge_espaco_dinamico[sym] = max(1.0, min(4.0, val))
         return True
 
     @staticmethod
@@ -618,7 +641,7 @@ class GiroRenko:
             and giro is None
             and not pausado
             and agora >= float(estado.get("cooldown_ate") or 0.0)
-            and self._macd_permite(sinais[-1][0], payload)
+            and (not self.filtro_macd or self._macd_permite(sinais[-1][0], payload))
         ):
             lado, _ = sinais[-1]
             novo = self._abrir_giro(ativo, estado, lado, ponto, bid, ask, last, agora)
@@ -1154,7 +1177,7 @@ class GiroRenko:
 
         def _abrir_perna(lado_p: str, px_ref: float, origem: str) -> bool:
             nonlocal mudou
-            if not self._macd_permite(lado_p, payload):
+            if self.filtro_macd and not self._macd_permite(lado_p, payload):
                 hist_macd = _float(payload.get("direcao_macd"))
                 chave_bloq = "bloqueios_macd_compra" if lado_p == "COMPRA" else "bloqueios_macd_venda"
                 h[chave_bloq] = int(h.get(chave_bloq) or 0) + 1
@@ -1173,7 +1196,11 @@ class GiroRenko:
                 return False
             ent = _no_ponto(px_ref, tick)
             # Anti-empilhamento: so abre outro contrato do mesmo lado a partir de espaco_bricks * brick
-            espaco_ef = self.hedge_espaco_por_ativo.get(ativo) or self.hedge_espaco_bricks
+            espaco_ef = (
+                self.hedge_espaco_dinamico.get(ativo)
+                or self.hedge_espaco_por_ativo.get(ativo)
+                or self.hedge_espaco_bricks
+            )
             dist_min = brick * max(1.0, float(espaco_ef))
             for x in mesmas:
                 if abs(ent - float(x.get("preco_entrada") or 0.0)) < dist_min - 1e-9:

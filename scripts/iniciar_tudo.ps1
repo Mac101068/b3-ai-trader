@@ -1,7 +1,8 @@
 param(
     [ValidateSet("Forex", "B3", "Ambos")]
     [string]$Modo,
-    [switch]$SemPausa
+    [switch]$SemPausa,
+    [switch]$NaoAbrirNavegador
 )
 
 $ErrorActionPreference = "Stop"
@@ -77,9 +78,11 @@ if ($Modo -eq "B3" -or $Modo -eq "Ambos") {
     }
 }
 
-foreach ($url in $paineis) {
-    Write-Host "[..] Abrindo painel: $url" -ForegroundColor Green
-    Start-Process $url
+if (-not $NaoAbrirNavegador) {
+    foreach ($url in $paineis) {
+        Write-Host "[..] Abrindo painel: $url" -ForegroundColor Green
+        Start-Process $url
+    }
 }
 
 if ($paineis.Count -gt 0) {

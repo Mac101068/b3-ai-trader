@@ -76,6 +76,7 @@ long     g_meuTokenId        = 0;      // identificador unico deste grafico para
 string   g_lockNome          = "";     // GlobalVariable temporaria de posse por simbolo
 string   g_hbNome            = "";     // GlobalVariable temporaria de heartbeat por simbolo
 uint     g_ultimoHbMs        = 0;      // controle de atualizacao do heartbeat no OnTimer
+string   g_cmdsProcessados[];          // IDs de comandos ja executados (dedup)
 
 //+------------------------------------------------------------------+
 //| Formatacao de preco com os digitos do ativo                      |
@@ -1030,6 +1031,40 @@ void ProcessarComando(string linha)
    if(linha == "")
       return;
 
+   // Dedup por ID unico (campo final "|ID:<id>")
+   string partesTmp[];
+   const int nTmp = StringSplit(linha, '|', partesTmp);
+   string idCmd = "";
+   string linhaExec = linha;
+   if(nTmp > 1 && StringFind(partesTmp[nTmp-1], "ID:") == 0)
+     {
+      idCmd = StringSubstr(partesTmp[nTmp-1], 3);
+      // remove o campo ID da linha antes de processar
+      linhaExec = "";
+      for(int i = 0; i < nTmp - 1; i++)
+        {
+         if(i > 0)
+            linhaExec += "|";
+         linhaExec += partesTmp[i];
+        }
+      // verifica se ja processado
+      for(int i = 0; i < ArraySize(g_cmdsProcessados); i++)
+        {
+         if(g_cmdsProcessados[i] == idCmd)
+           {
+            // comando duplicado: ignora
+            return;
+           }
+        }
+      // registra o ID
+      const int sz = ArraySize(g_cmdsProcessados);
+      ArrayResize(g_cmdsProcessados, sz + 1);
+      g_cmdsProcessados[sz] = idCmd;
+     }
+
+   // a partir daqui usa a linha sem o campo ID
+   linha = linhaExec;
+
    g_comandos++;
 
    string partes[];
@@ -1327,8 +1362,7 @@ void OnTimer()
      }
 
    // Canal de comandos por arquivo: independe do socket.
-   if(g_arquivo)
-      LerArquivo();
+   LerArquivo();
 
    if(g_socket == INVALID_HANDLE || !SocketIsConnected(g_socket))
      {

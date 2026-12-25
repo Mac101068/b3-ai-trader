@@ -23,6 +23,29 @@ try:
 except ImportError:
     from backend_api.otimizador_renko import otimizar_renko
 
+try:
+    from laboratorio import obter_dados_laboratorio
+except ImportError:
+    from backend_api.laboratorio import obter_dados_laboratorio
+
+try:
+    from seguranca_usd import PADRAO_SEGURANCA_USD as _SEG_PADRAO_CORE
+    from seguranca_usd import normalizar_parametros as _normalizar_seg_core
+    from seguranca_usd import padrao_para_ativo as _padrao_seg_ativo_core
+except ImportError:
+    try:
+        from core_engine.seguranca_usd import PADRAO_SEGURANCA_USD as _SEG_PADRAO_CORE
+        from core_engine.seguranca_usd import normalizar_parametros as _normalizar_seg_core
+        from core_engine.seguranca_usd import padrao_para_ativo as _padrao_seg_ativo_core
+    except ImportError:
+        import sys as _sys
+        _raiz_core = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "core_engine")
+        if _raiz_core not in _sys.path:
+            _sys.path.insert(0, _raiz_core)
+        from seguranca_usd import PADRAO_SEGURANCA_USD as _SEG_PADRAO_CORE
+        from seguranca_usd import normalizar_parametros as _normalizar_seg_core
+        from seguranca_usd import padrao_para_ativo as _padrao_seg_ativo_core
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("backend_api")
 
@@ -42,30 +65,25 @@ CHAVE_EXECUTOR_DECISOES_ATIVO = "b3:executor:decisoes:ativo:"
 CHAVE_CONTROLE_ATIVOS = "b3:controle:ativos"
 # Hash ativo -> tamanho do bloco Renko em unidade de preco.
 CHAVE_CONFIG_RENKO = "b3:config:renko"
-# Hash ativo -> JSON de trailing stop/break-even em USD (MACD e Giro Hedge).
+# Hash ativo -> JSON de trailing stop/break-even financeiro por ativo (MACD e Giro Hedge).
 CHAVE_CONFIG_SEGURANCA = "b3:config:seguranca"
-SEGURANCA_USD_PADRAO = {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 5.0}
+CHAVE_AUTOCAL_CONFIG = "b3:config:autocalibrador"
+CHAVE_AUTOCAL_ESTADO = "b3:estado:autocalibrador"
+CHAVE_AUTOCAL_HIST = "b3:autocalibrador:historico"
+SEGURANCA_USD_PADRAO = dict(_SEG_PADRAO_CORE)
 
 
-def _normalizar_seguranca_usd(item: Any) -> Dict[str, float]:
-    base = dict(SEGURANCA_USD_PADRAO)
-    if isinstance(item, dict):
-        for chave, padrao in SEGURANCA_USD_PADRAO.items():
-            try:
-                valor = float(item.get(chave, padrao))
-            except (TypeError, ValueError):
-                valor = padrao
-            if valor != valor or valor < 0:
-                valor = padrao
-            base[chave] = valor
-    if base["trailing_distancia_usd"] <= 0:
-        base["trailing_distancia_usd"] = SEGURANCA_USD_PADRAO["trailing_distancia_usd"]
-    return base
+def _padrao_seguranca_ativo(ativo: Optional[str] = None) -> Dict[str, float]:
+    return _padrao_seg_ativo_core(ativo)
+
+
+def _normalizar_seguranca_usd(item: Any, ativo: Optional[str] = None) -> Dict[str, float]:
+    return _normalizar_seg_core(item, ativo=ativo)
 # Posicoes reais do MT5 publicadas pelo executor (host).
 CHAVE_MT5_POSICOES = "b3:mt5:posicoes"
 # Estado do scalper Renko (posicao de giro) publicado pelo executor.
 CHAVE_EXECUTOR_GIRO = "b3:executor:giro"
-CHAVE_CACHE_OTIMIZACAO = "b3:otimizacao:renko:v1"
+CHAVE_CACHE_OTIMIZACAO = "b3:otimizacao:renko:v2"
 CANAL_COMANDOS = os.getenv("REDIS_CANAL_COMANDOS", "b3:canal:comandos")
 CANAL_TELEMETRIA = os.getenv("REDIS_CANAL_TELEMETRIA", "b3:canal:telemetria")
 
@@ -1107,6 +1125,113 @@ async def obter_configuracao_ativos() -> dict:
     }
 
 
+@app.get("/api/laboratorio")
+async def obter_laboratorio() -> dict:
+    """Regras de saida por ativo, medicao inicial, status das fontes e auto-calibrador."""
+    dados = await obter_dados_laboratorio(
+        redis=redis_client,
+        chave_telemetria=CHAVE_ESTADO_TELEMETRIA,
+    )
+    if redis_client is not None:
+        try:
+            bruto_ac = await redis_client.get(CHAVE_AUTOCAL_ESTADO)
+            if bruto_ac:
+                dados["autocalibrador"] = json.loads(bruto_ac)
+        except Exception:
+            pass
+    return dados
+
+
+@app.get("/api/autocalibrador")
+async def obter_autocalibrador() -> dict:
+    """Retorna estado atual, configuracao e historico recente do Auto-Calibrador por regime."""
+    redis = get_redis()
+    pipe = redis.pipeline()
+    pipe.get(CHAVE_AUTOCAL_CONFIG)
+    pipe.get(CHAVE_AUTOCAL_ESTADO)
+    pipe.lrange(CHAVE_AUTOCAL_HIST, 0, 49)
+    cfg_raw, est_raw, hist_raw = await pipe.execute()
+
+    cfg = {"modo_global": "SUGERIR", "pausar_extremo": False, "por_ativo": {}}
+    if cfg_raw:
+        try:
+            dec = json.loads(cfg_raw)
+            if isinstance(dec, dict):
+                cfg.update(dec)
+        except Exception:
+            pass
+
+    estado_ac = None
+    if est_raw:
+        try:
+            dec = json.loads(est_raw)
+            if isinstance(dec, dict):
+                estado_ac = dec
+        except Exception:
+            pass
+
+    historico = []
+    for item in (hist_raw or []):
+        try:
+            historico.append(json.loads(item))
+        except Exception:
+            pass
+
+    return {
+        "config": cfg,
+        "estado": estado_ac,
+        "historico": historico,
+        "atualizado_em": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@app.post("/api/autocalibrador/config")
+async def salvar_autocalibrador_config(corpo: Dict[str, Any] = Body(...)) -> dict:
+    """Atualiza modo do Auto-Calibrador (OFF / SUGERIR / AUTO) sem tocar nas bases manuais."""
+    redis = get_redis()
+    modos_ok = {"OFF", "SUGERIR", "AUTO"}
+    atual = {"modo_global": "SUGERIR", "pausar_extremo": False, "por_ativo": {}}
+    try:
+        bruto = await redis.get(CHAVE_AUTOCAL_CONFIG)
+        if bruto:
+            dec = json.loads(bruto)
+            if isinstance(dec, dict):
+                atual.update(dec)
+    except Exception:
+        pass
+
+    if "modo_global" in corpo and corpo.get("modo_global") is not None:
+        mg = str(corpo.get("modo_global")).strip().upper()
+        if mg not in modos_ok:
+            raise HTTPException(status_code=400, detail="modo_global invalido (OFF, SUGERIR ou AUTO)")
+        atual["modo_global"] = mg
+
+    if "pausar_extremo" in corpo:
+        atual["pausar_extremo"] = bool(corpo.get("pausar_extremo"))
+
+    por_ativo = dict(atual.get("por_ativo") or {})
+    if "ativo" in corpo and corpo.get("ativo"):
+        sym = str(corpo.get("ativo")).strip().upper()
+        mv = str(corpo.get("modo") or "").strip().upper()
+        if mv == "" or mv == "HERDAR":
+            por_ativo.pop(sym, None)
+        elif mv in modos_ok:
+            por_ativo[sym] = mv
+        else:
+            raise HTTPException(status_code=400, detail="modo invalido (OFF, SUGERIR, AUTO ou HERDAR)")
+    if isinstance(corpo.get("por_ativo"), dict):
+        for k, v in corpo["por_ativo"].items():
+            sym = str(k or "").strip().upper()
+            mv = str(v or "").strip().upper()
+            if sym and mv in modos_ok:
+                por_ativo[sym] = mv
+    atual["por_ativo"] = por_ativo
+    atual["atualizado_em"] = datetime.now(timezone.utc).isoformat()
+
+    await redis.set(CHAVE_AUTOCAL_CONFIG, json.dumps(atual, ensure_ascii=False))
+    return {"ok": True, "config": atual}
+
+
 @app.get("/api/otimizacao/renko")
 async def obter_otimizacao_renko(refresh: bool = False) -> dict:
     """Otimiza o brick Renko por ativo usando os ticks ja coletados e MACD 12/26/9."""
@@ -1117,12 +1242,18 @@ async def obter_otimizacao_renko(refresh: bool = False) -> dict:
         pipe.hgetall(CHAVE_CONFIG_RENKO)
         pipe.hgetall(CHAVE_CONFIG_SEGURANCA)
         pipe.hgetall(CHAVE_ESTADO_TELEMETRIA)
-        cfg_raw, renko_raw, seg_raw, tele_raw = await pipe.execute()
+        pipe.get(CHAVE_EXECUTOR_GIRO)
+        cfg_raw, renko_raw, seg_raw, tele_raw, giro_raw = await pipe.execute()
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Falha ao ler dados para otimizacao: {exc}") from exc
 
     cfg = _decodificar(cfg_raw) or {}
     cfg = cfg if isinstance(cfg, dict) else {}
+    giro_dados = _decodificar(giro_raw) or {}
+    giro_dados = giro_dados if isinstance(giro_dados, dict) else {}
+    giro_ativos = giro_dados.get("ativos") if isinstance(giro_dados.get("ativos"), dict) else {}
+    giro_cfg = giro_dados.get("config") if isinstance(giro_dados.get("config"), dict) else {}
+    giro_blocos_custom = giro_cfg.get("blocos_custom") if isinstance(giro_cfg.get("blocos_custom"), dict) else {}
     seg_map: Dict[str, Dict[str, Any]] = {}
     for k, v in (seg_raw or {}).items():
         dec = _decodificar(v)
@@ -1136,6 +1267,26 @@ async def obter_otimizacao_renko(refresh: bool = False) -> dict:
                 bricks[str(k).strip().upper()] = fv
         except (TypeError, ValueError):
             pass
+    # Fallback do brick operacional real vindo do Giro (evita "--" quando ainda nao foi salvo em b3:config:renko)
+    for k, v in giro_blocos_custom.items():
+        sym_k = str(k).strip().upper()
+        if sym_k not in bricks:
+            try:
+                fv = float(v)
+                if fv > 0:
+                    bricks[sym_k] = fv
+            except (TypeError, ValueError):
+                pass
+    for k, st in giro_ativos.items():
+        sym_k = str(k).strip().upper()
+        if sym_k not in bricks and isinstance(st, dict):
+            h_st = st.get("hedge") if isinstance(st.get("hedge"), dict) else {}
+            try:
+                fv = float(h_st.get("brick") or 0.0)
+                if fv > 0:
+                    bricks[sym_k] = fv
+            except (TypeError, ValueError):
+                pass
     tele_map: Dict[str, Dict[str, Any]] = {}
     for k, v in (tele_raw or {}).items():
         dec = _decodificar(v)
@@ -1195,6 +1346,7 @@ async def obter_otimizacao_renko(refresh: bool = False) -> dict:
 
     cache_ativos = cache.get("ativos") if isinstance(cache.get("ativos"), dict) else {}
     itens: List[Dict[str, Any]] = []
+    seg_auto_salvos: List[str] = []
     for sym in ativos_ord:
         item = dict(cache_ativos.get(sym) or {})
         item["ativo"] = sym
@@ -1202,13 +1354,27 @@ async def obter_otimizacao_renko(refresh: bool = False) -> dict:
         item["brick_atual"] = brick_atual
         item["point"] = points.get(sym) or item.get("point") or 0.0
         item["preco_atual"] = precos.get(sym) or item.get("preco_ref") or 0.0
-        item["seguranca"] = _normalizar_seguranca_usd(seg_map.get(sym))
+        padrao_ativo = _padrao_seguranca_ativo(sym)
+        if sym not in seg_map:
+            # Auto-persiste o padrao calibrado do ativo ao carregar a pagina (sem sobrescrever customizacoes).
+            try:
+                await redis.hsetnx(CHAVE_CONFIG_SEGURANCA, sym, json.dumps(padrao_ativo))
+                seg_map[sym] = dict(padrao_ativo)
+                seg_auto_salvos.append(sym)
+            except Exception as exc:
+                logger.warning("falha ao auto-persistir seguranca padrao de %s: %s", sym, exc)
+        seg_ef = _normalizar_seguranca_usd(seg_map.get(sym), sym)
+        eh_padrao = all(abs(seg_ef[k] - padrao_ativo[k]) <= 1e-9 for k in padrao_ativo)
+        item["seguranca"] = seg_ef
+        item["seguranca_padrao_ativo"] = padrao_ativo
+        item["seguranca_origem"] = "padrao" if eh_padrao else "custom"
         candidatos = item.get("candidatos") if isinstance(item.get("candidatos"), list) else []
+        tick_match = float(item.get("tick_negociacao") or item["point"] or 0.0)
         atual = None
         if brick_atual > 0:
             atual = next((c for c in candidatos if abs(float(c.get("brick") or 0.0) - brick_atual) <= 1e-9), None)
             if atual is None:
-                atual = next((c for c in candidatos if abs(float(c.get("brick") or 0.0) - brick_atual) <= max(1e-9, float(item["point"]) * 0.51)), None)
+                atual = next((c for c in candidatos if abs(float(c.get("brick") or 0.0) - brick_atual) <= max(1e-9, tick_match * 0.51)), None)
         item["atual"] = atual
         melhor = item.get("melhor") if isinstance(item.get("melhor"), dict) else None
         if melhor and atual:
@@ -1217,13 +1383,20 @@ async def obter_otimizacao_renko(refresh: bool = False) -> dict:
             item["ganho_bps"] = None
         itens.append(item)
 
+    if seg_auto_salvos:
+        logger.info("seguranca padrao calibrada auto-salva no Redis para: %s", ", ".join(seg_auto_salvos))
+
+    moeda_perfil = _moeda_perfil()
     return {
         "fonte": cache.get("fonte") or pasta_rel,
-        "metodo": cache.get("metodo") or "Renko + MACD 12/26/9 (ticks coletados)",
+        "metodo": cache.get("metodo") or "Renko + MACD 12/26/9 liquido (spread + comissao reais por ativo)",
         "gerado_em": cache.get("gerado_em"),
         "servido_em": datetime.now(timezone.utc).isoformat(),
         "cache": usado_cache,
+        "moeda": moeda_perfil,
+        "simbolo_moeda": _simbolo_moeda(moeda_perfil),
         "seguranca_padrao": dict(SEGURANCA_USD_PADRAO),
+        "seguranca_auto_salvos": seg_auto_salvos,
         "total_ativos": len(itens),
         "com_dados": sum(1 for it in itens if not it.get("sem_dados")),
         "ativos": itens,
@@ -1284,14 +1457,19 @@ async def salvar_configuracao_ativo(corpo: Dict[str, Any] = Body(...)) -> dict:
         await redis.publish(CANAL_COMANDOS, cmd_c.model_dump_json())
         resultados["parametros_risco"] = atual
 
-    # 3) Seguranca em USD por ativo: trailing stop e break-even (MACD + Giro Hedge)
+    # 3) Seguranca financeira por ativo: trailing stop e break-even (MACD + Giro Hedge)
     campos_seg = ("break_even_usd", "trailing_gatilho_usd", "trailing_distancia_usd")
-    if any(k in corpo for k in campos_seg):
+    if corpo.get("restaurar_seguranca_padrao"):
+        dados_seg = SegurancaUSDAtivo(**_padrao_seguranca_ativo(sym)).model_dump()
+        await redis.hset(CHAVE_CONFIG_SEGURANCA, sym, json.dumps(dados_seg))
+        resultados["seguranca"] = dados_seg
+        resultados["seguranca_origem"] = "padrao"
+    elif any(k in corpo for k in campos_seg):
         atual_raw = await redis.hget(CHAVE_CONFIG_SEGURANCA, sym)
         atual = _decodificar(atual_raw) or {}
         if not isinstance(atual, dict):
             atual = {}
-        dados_seg = _normalizar_seguranca_usd(atual)
+        dados_seg = _normalizar_seguranca_usd(atual, sym)
         try:
             for campo in campos_seg:
                 if corpo.get(campo) is not None:
@@ -1307,7 +1485,10 @@ async def salvar_configuracao_ativo(corpo: Dict[str, Any] = Body(...)) -> dict:
         modelo_seg = SegurancaUSDAtivo(**dados_seg)
         dados_seg = modelo_seg.model_dump()
         await redis.hset(CHAVE_CONFIG_SEGURANCA, sym, json.dumps(dados_seg))
+        padrao_at = _padrao_seguranca_ativo(sym)
+        eh_pad = all(abs(dados_seg[k] - padrao_at[k]) <= 1e-9 for k in padrao_at)
         resultados["seguranca"] = dados_seg
+        resultados["seguranca_origem"] = "padrao" if eh_pad else "custom"
 
     logger.info("configuracao individual salva: %s", resultados)
     return {"status": "salvo", **resultados}
@@ -1494,6 +1675,96 @@ async def fechar_posicao_telemetria(corpo: Dict[str, Any] = Body(...)) -> dict:
     res = await _executar_comando_mt5_com_resposta(redis, {"acao": "FECHAR_TELEMETRIA", "ativo": sym})
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("erro") or "Falha ao encerrar telemetria")
+    return res
+
+
+@app.post("/api/mt5/manual/ordem")
+async def enviar_ordem_manual_mt5(corpo: Dict[str, Any] = Body(...)) -> dict:
+    """Envia ordem MANUAL (magic=0) via boleta ProfitChart (mercado ou pendente — 100% DEMO)."""
+    redis = get_redis()
+    sym = str(corpo.get("ativo") or "").strip().upper()
+    lado = str(corpo.get("lado") or "").strip().upper()
+    modo = str(corpo.get("modo") or "MERCADO").strip().upper()
+    if not sym or lado not in ("COMPRA", "VENDA"):
+        raise HTTPException(status_code=400, detail="Informe ativo e lado (COMPRA ou VENDA)")
+    try:
+        volume = float(corpo.get("volume") or 0.0)
+        preco = float(corpo.get("preco") or 0.0)
+        sl_dist = float(corpo.get("sl_dist") or 0.0)
+        tp_dist = float(corpo.get("tp_dist") or 0.0)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Parametros numericos invalidos") from exc
+    if volume <= 0:
+        raise HTTPException(status_code=400, detail="Volume deve ser > 0")
+    if modo == "PENDENTE" and preco <= 0:
+        raise HTTPException(status_code=400, detail="Informe o preco para ordem pendente")
+
+    res = await _executar_comando_mt5_com_resposta(
+        redis,
+        {
+            "acao": "ORDEM_MANUAL_MT5",
+            "ativo": sym,
+            "lado": lado,
+            "modo": modo,
+            "volume": volume,
+            "preco": preco,
+            "sl_dist": max(0.0, sl_dist),
+            "tp_dist": max(0.0, tp_dist),
+        },
+        timeout_s=6.0,
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("erro") or "Falha ao enviar ordem manual")
+    return res
+
+
+@app.post("/api/mt5/manual/zerar")
+async def zerar_manual_mt5(corpo: Dict[str, Any] = Body(...)) -> dict:
+    """Fecha somente posicoes MANUAL (magic=0) do ativo (100% DEMO)."""
+    redis = get_redis()
+    sym = str(corpo.get("ativo") or "").strip().upper()
+    if not sym:
+        raise HTTPException(status_code=400, detail="Campo 'ativo' obrigatorio")
+    res = await _executar_comando_mt5_com_resposta(
+        redis, {"acao": "ZERAR_MANUAL_MT5", "ativo": sym}, timeout_s=6.0
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("erro") or "Falha ao zerar posicoes manuais")
+    return res
+
+
+@app.post("/api/mt5/manual/inverter")
+async def inverter_manual_mt5(corpo: Dict[str, Any] = Body(...)) -> dict:
+    """Inverte a posicao liquida MANUAL (magic=0) do ativo (100% DEMO)."""
+    redis = get_redis()
+    sym = str(corpo.get("ativo") or "").strip().upper()
+    if not sym:
+        raise HTTPException(status_code=400, detail="Campo 'ativo' obrigatorio")
+    volume = float(corpo.get("volume") or 0.0)
+    res = await _executar_comando_mt5_com_resposta(
+        redis, {"acao": "INVERTER_MANUAL_MT5", "ativo": sym, "volume": volume}, timeout_s=7.0
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("erro") or "Falha ao inverter posicao manual")
+    return res
+
+
+@app.post("/api/mt5/manual/cancelar")
+async def cancelar_pendente_manual_mt5(corpo: Dict[str, Any] = Body(...)) -> dict:
+    """Cancela ordens pendentes MANUAL (magic=0) do ativo ou por ticket (100% DEMO)."""
+    redis = get_redis()
+    sym = str(corpo.get("ativo") or "").strip().upper()
+    try:
+        ticket = int(corpo.get("ticket") or 0)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Ticket invalido") from exc
+    if not sym and ticket <= 0:
+        raise HTTPException(status_code=400, detail="Informe ativo ou ticket")
+    res = await _executar_comando_mt5_com_resposta(
+        redis, {"acao": "CANCELAR_PENDENTE_MT5", "ativo": sym, "ticket": ticket}, timeout_s=6.0
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("erro") or "Falha ao cancelar ordem pendente")
     return res
 
 

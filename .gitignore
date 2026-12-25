@@ -14,6 +14,8 @@ __pycache__/
 dados/caminhos/
 dados/caminhos_b3/
 dados/historico_pnl_diario*.json
+dados/autocalibrador_log*.jsonl
+dados/laboratorio.csv
 .export_tmp/
 logs/
 tools/

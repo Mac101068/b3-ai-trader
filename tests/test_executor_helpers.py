@@ -57,6 +57,15 @@ def test_arredondar_tick_b3() -> None:
     assert executor._arredondar_tick_b3("WING27", 103.0) == pytest.approx(105.0)
 
 
+def test_macd_contrario_bloqueia_lado_oposto_ao_histograma() -> None:
+    assert executor.ExecutorSimulado._macd_contrario("COMPRA", {"direcao_macd": -0.5}) is True
+    assert executor.ExecutorSimulado._macd_contrario("VENDA", {"direcao_macd": 0.5}) is True
+    assert executor.ExecutorSimulado._macd_contrario("COMPRA", {"direcao_macd": 0.5}) is False
+    assert executor.ExecutorSimulado._macd_contrario("VENDA", {"direcao_macd": -0.5}) is False
+    assert executor.ExecutorSimulado._macd_contrario("COMPRA", {"direcao_macd": 0.0}) is True
+    assert executor.ExecutorSimulado._macd_contrario("COMPRA", {}) is False
+
+
 def test_resolver_lado_execucao_sem_inversao() -> None:
     executor.ATIVOS_INVERTER_SINAL.clear()
     lado, invertido = executor._resolver_lado_execucao("BTCUSD", "COMPRA")
