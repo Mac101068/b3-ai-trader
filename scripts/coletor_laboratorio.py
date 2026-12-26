@@ -39,10 +39,21 @@ COLUNAS = [
 ]
 
 REGRAS_SAIDA = {
-    "USTEC": {"p1": 5.0, "p2": 10.0, "trailing_gatilho": 30.0, "trailing_dist": 10.0, "stop": 20.0},
-    "US500": {"p1": 5.0, "p2": 10.0, "trailing_gatilho": 30.0, "trailing_dist": 10.0, "stop": 20.0},
-    "WING27": {"p1": 30.0, "p2": 50.0, "trailing_gatilho": 100.0, "trailing_dist": None, "stop": None},
-    "WDOF27": {"p1": 3.0, "p2": 5.0, "trailing_gatilho": 6.0, "trailing_dist": None, "stop": None},
+    "USTEC": {"p1": 5.0, "p2": 10.0, "trailing_gatilho": 25.0, "trailing_dist": 8.0, "stop": 20.0},
+    "US500": {"p1": 3.0, "p2": 6.0, "trailing_gatilho": 12.0, "trailing_dist": 4.0, "stop": 10.0},
+    "WING27": {"p1": 60.0, "p2": 120.0, "trailing_gatilho": 200.0, "trailing_dist": 75.0, "stop": 200.0},
+    "WDOF27": {"p1": 3.0, "p2": 5.0, "trailing_gatilho": 6.0, "trailing_dist": 2.0, "stop": 5.0},
+    "BTCUSD": {"p1": 50.0, "p2": 100.0, "trailing_gatilho": 200.0, "trailing_dist": 75.0, "stop": 180.0},
+    "XAUUSD": {"p1": 1.5, "p2": 3.0, "trailing_gatilho": 5.0, "trailing_dist": 1.5, "stop": 4.0},
+    "EURUSD": {"p1": 0.0003, "p2": 0.0006, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0008},
+    "GBPUSD": {"p1": 0.0003, "p2": 0.0006, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0008},
+    "AUDUSD": {"p1": 0.0003, "p2": 0.0006, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0008},
+    "USDCAD": {"p1": 0.0003, "p2": 0.0006, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0008},
+    "USDCHF": {"p1": 0.0003, "p2": 0.0006, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0008},
+    "AUDCAD": {"p1": 0.0003, "p2": 0.0006, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0008},
+    "USDJPY": {"p1": 0.025, "p2": 0.050, "trailing_gatilho": 0.080, "trailing_dist": 0.025, "stop": 0.060},
+    "AUDJPY": {"p1": 0.025, "p2": 0.050, "trailing_gatilho": 0.080, "trailing_dist": 0.025, "stop": 0.060},
+    "CADJPY": {"p1": 0.025, "p2": 0.050, "trailing_gatilho": 0.080, "trailing_dist": 0.025, "stop": 0.060},
 }
 
 
@@ -213,11 +224,11 @@ def _processar_arquivo(caminho: str):
     }
 
 
-def main() -> None:
+def main(reprocessar: bool = False) -> None:
     os.makedirs(os.path.dirname(CSV_PATH), exist_ok=True)
     existentes = set()
     total_existente = 0
-    arquivo_existe = os.path.isfile(CSV_PATH) and os.path.getsize(CSV_PATH) > 0
+    arquivo_existe = (not reprocessar) and os.path.isfile(CSV_PATH) and os.path.getsize(CSV_PATH) > 0
 
     if arquivo_existe:
         with open(CSV_PATH, "r", encoding="utf-8-sig", newline="") as f:
@@ -256,4 +267,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    main(reprocessar=("--reprocessar" in sys.argv[1:]))

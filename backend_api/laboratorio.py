@@ -1,8 +1,14 @@
 """Modulo da aba Laboratorio (v1): regras de saida e medicao inicial por ativo."""
 
+import csv
 import json
+import os
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+
+_RAIZ_LAB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_CSV_LAB_PATH = os.path.join(_RAIZ_LAB, "dados", "laboratorio.csv")
+_CACHE_CSV_RESUMO: Dict[str, Any] = {"mtime": None, "dados": {}}
 
 
 REGRAS_GERAIS: Dict[str, Any] = {
@@ -38,9 +44,9 @@ ATIVOS_LABORATORIO: List[Dict[str, Any]] = [
         "posicao_maxima_contratos": 4,
         "primeira_parcial": "+5 pts, 50% (2 contratos)",
         "segunda_parcial_breakeven": "+10 pts, 30% (1 contrato)",
-        "resto": "20% carrega (1 contrato)",
-        "trailing": "acima de 30 pts (distancia a calibrar)",
-        "trailing_a_calibrar": True,
+        "resto": "20% carrega (1 contrato) · Stop 20 pts",
+        "trailing": "+25 pts (distância 8 pts)",
+        "trailing_a_calibrar": False,
         "medicao_inicial": {
             "disponivel": True,
             "fonte": "Kaggle (proxy, volume 1 por tick)",
@@ -58,10 +64,10 @@ ATIVOS_LABORATORIO: List[Dict[str, Any]] = [
         "mercado": "B3",
         "meta": "+R$ 100 por contrato",
         "posicao_maxima_contratos": 4,
-        "primeira_parcial": "+30 pts, 50% (2 contratos)",
-        "segunda_parcial_breakeven": "+50 pts, 30% (1 contrato)",
-        "resto": "1 contrato carrega",
-        "trailing": "+100 pts",
+        "primeira_parcial": "+60 pts, 50% (2 contratos)",
+        "segunda_parcial_breakeven": "+120 pts, 30% (1 contrato)",
+        "resto": "1 contrato carrega · Stop 200 pts",
+        "trailing": "+200 pts (distância 75 pts)",
         "trailing_a_calibrar": False,
         "medicao_inicial": {
             "disponivel": False,
@@ -79,8 +85,8 @@ ATIVOS_LABORATORIO: List[Dict[str, Any]] = [
         "posicao_maxima_contratos": 4,
         "primeira_parcial": "+3 pts, 50% (2 contratos)",
         "segunda_parcial_breakeven": "+5 pts, 30% (1 contrato)",
-        "resto": "1 contrato carrega",
-        "trailing": "+6 pts",
+        "resto": "1 contrato carrega · Stop 5 pts",
+        "trailing": "+6 pts (distância 2 pts)",
         "trailing_a_calibrar": False,
         "medicao_inicial": {
             "disponivel": False,
@@ -146,32 +152,32 @@ ATIVOS_LABORATORIO: List[Dict[str, Any]] = [
             "mercado": "Internacional",
             "meta": "+US$ 10 por operacao",
             "posicao_maxima_contratos": 4,
-            "primeira_parcial": "a calibrar (2 contratos · 50%)",
-            "segunda_parcial_breakeven": "a calibrar (1 contrato · 30%)",
-            "resto": "a calibrar (1 contrato · 20%)",
-            "trailing": "a calibrar",
-            "trailing_a_calibrar": True,
+            "primeira_parcial": p1_txt,
+            "segunda_parcial_breakeven": p2_txt,
+            "resto": resto_txt,
+            "trailing": ts_txt,
+            "trailing_a_calibrar": False,
             "medicao_inicial": {
                 "disponivel": False,
-                "fonte": "Telemetria MT5 (Passo 2)",
+                "fonte": "Telemetria MT5 + CSV (Passo 2)",
                 "data": "—",
-                "resumo": "Aguardando inicio das medicoes com os dados do painel.",
+                "resumo": "Regras calibradas pela amostra historica do laboratorio.",
                 "detalhes": [],
             },
         }
-        for sym, desc in [
-            ("US500", "US500 (S&P 500 CFD)"),
-            ("USDJPY", "USDJPY (Dolar / Iene)"),
-            ("BTCUSD", "BTCUSD (Bitcoin / Dolar)"),
-            ("XAUUSD", "XAUUSD (Ouro / Dolar)"),
-            ("EURUSD", "EURUSD (Euro / Dolar)"),
-            ("GBPUSD", "GBPUSD (Libra / Dolar)"),
-            ("AUDUSD", "AUDUSD (Dolar Australiano / Dolar)"),
-            ("USDCAD", "USDCAD (Dolar / Dolar Canadense)"),
-            ("USDCHF", "USDCHF (Dolar / Franco Suico)"),
-            ("AUDJPY", "AUDJPY (Dolar Australiano / Iene)"),
-            ("CADJPY", "CADJPY (Dolar Canadense / Iene)"),
-            ("AUDCAD", "AUDCAD (Dolar Australiano / Canadense)"),
+        for sym, desc, p1_txt, p2_txt, resto_txt, ts_txt in [
+            ("US500", "US500 (S&P 500 CFD)", "+3 pts, 50% (2 contratos)", "+6 pts, 30% (1 contrato)", "1 carrega · Stop 10 pts", "+12 pts (dist. 4 pts)"),
+            ("USDJPY", "USDJPY (Dolar / Iene)", "+0.025, 50% (2 contratos)", "+0.050, 30% (1 contrato)", "1 carrega · Stop 0.060", "+0.080 (dist. 0.025)"),
+            ("BTCUSD", "BTCUSD (Bitcoin / Dolar)", "+50 pts, 50% (2 contratos)", "+100 pts, 30% (1 contrato)", "1 carrega · Stop 180 pts", "+200 pts (dist. 75 pts)"),
+            ("XAUUSD", "XAUUSD (Ouro / Dolar)", "+1.5 pts, 50% (2 contratos)", "+3.0 pts, 30% (1 contrato)", "1 carrega · Stop 4.0 pts", "+5.0 pts (dist. 1.5 pts)"),
+            ("EURUSD", "EURUSD (Euro / Dolar)", "+0.0003, 50% (2 contratos)", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0008", "+0.0010 (dist. 0.0003)"),
+            ("GBPUSD", "GBPUSD (Libra / Dolar)", "+0.0003, 50% (2 contratos)", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0008", "+0.0010 (dist. 0.0003)"),
+            ("AUDUSD", "AUDUSD (Dolar Australiano / Dolar)", "+0.0003, 50% (2 contratos)", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0008", "+0.0010 (dist. 0.0003)"),
+            ("USDCAD", "USDCAD (Dolar / Dolar Canadense)", "+0.0003, 50% (2 contratos)", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0008", "+0.0010 (dist. 0.0003)"),
+            ("USDCHF", "USDCHF (Dolar / Franco Suico)", "+0.0003, 50% (2 contratos)", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0008", "+0.0010 (dist. 0.0003)"),
+            ("AUDJPY", "AUDJPY (Dolar Australiano / Iene)", "+0.025, 50% (2 contratos)", "+0.050, 30% (1 contrato)", "1 carrega · Stop 0.060", "+0.080 (dist. 0.025)"),
+            ("CADJPY", "CADJPY (Dolar Canadense / Iene)", "+0.025, 50% (2 contratos)", "+0.050, 30% (1 contrato)", "1 carrega · Stop 0.060", "+0.080 (dist. 0.025)"),
+            ("AUDCAD", "AUDCAD (Dolar Australiano / Canadense)", "+0.0003, 50% (2 contratos)", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0008", "+0.0010 (dist. 0.0003)"),
         ]
     ],
 ]
@@ -262,6 +268,74 @@ def _calcular_metricas_renko_velas(velas: list, brick: float) -> Dict[str, Any]:
     }
 
 
+def carregar_resumo_csv_laboratorio(csv_path: str = _CSV_LAB_PATH) -> Dict[str, Dict[str, Any]]:
+    """Agrega metricas reais de dados/laboratorio.csv por ativo (com cache por mtime)."""
+    if not csv_path or not os.path.isfile(csv_path):
+        return {}
+    try:
+        mtime = os.path.getmtime(csv_path)
+    except OSError:
+        return {}
+    if csv_path == _CSV_LAB_PATH and _CACHE_CSV_RESUMO.get("mtime") == mtime:
+        return dict(_CACHE_CSV_RESUMO.get("dados") or {})
+
+    acum: Dict[str, Dict[str, Any]] = {}
+    try:
+        with open(csv_path, "r", encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                sym = str(row.get("ativo") or "").strip().upper()
+                if not sym:
+                    continue
+                b = acum.setdefault(sym, {
+                    "n": 0, "p1": 0, "p2": 0, "be": 0, "ts": 0,
+                    "mfe": [], "mae": [], "pnl_real": [], "pnl_reg": [],
+                })
+                b["n"] += 1
+                if str(row.get("p1_hit") or "").strip() in ("1", "True", "true"):
+                    b["p1"] += 1
+                if str(row.get("p2_hit") or "").strip() in ("1", "True", "true"):
+                    b["p2"] += 1
+                if str(row.get("be_hit") or "").strip() in ("1", "True", "true"):
+                    b["be"] += 1
+                if str(row.get("trailing_hit") or "").strip() in ("1", "True", "true"):
+                    b["ts"] += 1
+                for col, dest in (("mfe_pts", "mfe"), ("mae_pts", "mae"), ("pnl_real_pts", "pnl_real"), ("pnl_regras_pts", "pnl_reg")):
+                    val = row.get(col)
+                    if val not in (None, ""):
+                        try:
+                            b[dest].append(float(val))
+                        except (TypeError, ValueError):
+                            pass
+    except Exception:
+        return {}
+
+    out: Dict[str, Dict[str, Any]] = {}
+    for sym, b in acum.items():
+        n = b["n"]
+        if n <= 0:
+            continue
+        pnls = b["pnl_real"]
+        regs = b["pnl_reg"]
+        wr_real = round((sum(1 for p in pnls if p > 0) / len(pnls)) * 100.0, 1) if pnls else None
+        out[sym] = {
+            "n": n,
+            "p1_pct": round((b["p1"] / n) * 100.0, 1),
+            "p2_pct": round((b["p2"] / n) * 100.0, 1),
+            "be_pct": round((b["be"] / n) * 100.0, 1),
+            "trailing_pct": round((b["ts"] / n) * 100.0, 1),
+            "mfe_medio": round(sum(b["mfe"]) / len(b["mfe"]), 4) if b["mfe"] else None,
+            "mae_medio": round(sum(b["mae"]) / len(b["mae"]), 4) if b["mae"] else None,
+            "pnl_real_medio": round(sum(pnls) / len(pnls), 4) if pnls else None,
+            "pnl_regras_medio": round(sum(regs) / len(regs), 4) if regs else None,
+            "win_rate_real_pct": wr_real,
+        }
+
+    if csv_path == _CSV_LAB_PATH:
+        _CACHE_CSV_RESUMO["mtime"] = mtime
+        _CACHE_CSV_RESUMO["dados"] = out
+    return out
+
+
 async def verificar_fontes_dados(
     redis: Any = None,
     chave_telemetria: str = "b3:estado:telemetria",
@@ -341,6 +415,7 @@ async def obter_dados_laboratorio(
         except Exception:
             pass
 
+    resumo_csv = carregar_resumo_csv_laboratorio()
     ativos_out: List[Dict[str, Any]] = []
     for base in ATIVOS_LABORATORIO:
         sym = base["ativo"]
@@ -366,7 +441,11 @@ async def obter_dados_laboratorio(
             **renko_m,
             "trailing_sugerido_pts": trailing_sug,
         }
-        ativos_out.append({**base, "ao_vivo": ao_vivo})
+        ativos_out.append({
+            **base,
+            "ao_vivo": ao_vivo,
+            "estatisticas_csv": resumo_csv.get(sym),
+        })
 
     return {
         "versao": "passo_2",

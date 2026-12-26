@@ -377,6 +377,8 @@ Arquivos modificados nesta consolidação, ainda sem commit antes desta atualiza
   - `HANDOFF_DADOS_MERCADO.md`
   - `HANDOFF_EVOLUCOES_17_12_2026.md`
   - `HANDOFF_OTIMIZACAO_ESTRATEGIAS_18_12_2026.md`
+  - `HANDOFF_ESTRATEGIAS_22_12_2026.md`
+  - `HANDOFF_AUDITORIA_PARCIAIS_PNL_25_12_2026.md`
   - `CHANGES.md`
   - `CONVERSA.md`
 - **Código principal**:
@@ -385,9 +387,28 @@ Arquivos modificados nesta consolidação, ainda sem commit antes desta atualiza
   - `core_engine/giro_renko.py`
   - `mql5_bridge/PonteMacB3.mq5`
   - `backend_api/main.py`
+  - `backend_api/laboratorio.py`
   - `frontend_web/index.html`
+  - `frontend_web/app.js`
+  - `frontend_web/estudos_chart.js`
 - **Operação**:
   - `scripts/iniciar_app.ps1`, `scripts/parar_app.ps1`
   - `scripts/iniciar_b3.ps1`, `scripts/parar_b3.ps1`
+  - `scripts/coletor_laboratorio.py`
   - `scripts/rodar_no_kaggle.py`
 - **Repositório**: `https://github.com/Mac101068/b3-ai-trader`
+
+---
+
+## 16. Atualização de 24–25/12/2026 — Aba Laboratório, Coletor e Melhorias no Gráfico
+
+- **Aba "Laboratório" (`backend_api/laboratorio.py`, `backend_api/main.py`, `frontend_web/index.html`, `frontend_web/app.js`):**
+  - Endpoint `GET /api/laboratorio` com as regras de saída por ativo (`4` contratos máx., parciais `2 / 1 / 1` + breakeven, metas `+US$ 10` e `+R$ 100` por contrato), medição inicial do Kaggle (`MNQ`, `NQ`, `USTEC`) e cobertura dos 17 ativos do painel.
+  - Passo 2 conectado ao Redis (`b3:estado:telemetria`, `b3:historico:velas1m:<ATIVO>`, `b3:config:renko`), calculando bricks Renko, convergência de alta/baixa (%), extensão média das pernas e sugestão de trailing do `USTEC`.
+- **Coletor incremental do Laboratório (`scripts/coletor_laboratorio.py`, `dados/laboratorio.csv`):**
+  - Converte `dados/caminhos/*.json` e `dados/caminhos_b3/*.json` (`MIN_PONTOS = 10`, leitura `utf-8-sig`) para o CSV com 21 colunas, validado sem duplicação e com reposição incremental (`2.676` operações após o seed de `1.905`).
+- **Gráfico e ordens (`frontend_web/estudos_chart.js`, `frontend_web/app.js`):**
+  - Arraste de ordens (`ENTRADA`, `SL`, `TP`, `PENDENTE`) com envio paralelo em múltiplas pernas, snap de precisão/tick e correção de captura de ponteiro (`pointerup`/`mouseup` com `capture: true`).
+  - Linha de entrada `MAN` sempre sólida (`LS.Solid`) mesmo com Giro no mesmo lado.
+  - Linha vertical do cursor (`crosshair`) espelhada na janela do indicador MACD (`desenharSobreposicaoMacd`).
+  - Próxima etapa registrada em `HANDOFF_AUDITORIA_PARCIAIS_PNL_25_12_2026.md`: auditoria completa das parciais e do PnL.

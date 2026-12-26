@@ -54,6 +54,7 @@
         etiquetasOrdens: [],
         caixasEtiquetas: [],
         arrasteOrdem: null,       // { ordem, yIni, yAtual, precoAtual, alvoTipo }
+        hoverOrdemChave: null,
         arrasteEstudo: null,      // { id, modo, pontoIdx, ... } ajuste de vline/estudos com o mouse
         confirmarFecharKey: null, // chave da etiqueta armada para fechar no 2o clique
         confirmarFecharTimer: null,
@@ -61,6 +62,7 @@
         rascunho: null,     // desenho em andamento { tipo, cor, pontos: [...] }
         reguaFixa: null,    // última medição concluída (temporária na tela)
         hoverPt: null,      // ponto atual sob o mouse { x, y, time, logical, price }
+        cursorX: null,      // coordenada X do crosshair no grafico principal
         selecionadoId: null,
         rafPendente: false,
         vinculado: false,
@@ -638,7 +640,7 @@
             || ladoExplicito === "VENDA" || ladoExplicito === "SELL";
 
         // Identifica se o label comeca ou e uma ordem pendente
-        const ehPendente = /^(LIM\b|BUY\s+LIMIT|SELL\s+LIMIT|BUY\s+STOP|SELL\s+STOP|PEND\b)/i.test(raw);
+        const ehPendente = /^(LIM\b|BUY[\s_]+LIMIT|SELL[\s_]+LIMIT|BUY[\s_]+STOP|SELL[\s_]+STOP|PEND\b)/i.test(raw);
         const ehExaustao = /^EXAUST[ÃA]O/i.test(raw);
         const ehStop = it.tipo === "SL" || /^(STOP|BE)\b/i.test(raw);
         const ehTp = it.tipo === "TP" || /^(TP|PARCIAL)\b/i.test(raw);
@@ -907,7 +909,7 @@
             const est = estiloProfitPorCategoria(info.categoria, cor);
             const temTickets = Array.isArray(it.tickets) && it.tickets.length > 0;
             const ehSimulada = Boolean(it.simulada);
-            const podeFechar = (temTickets && (it.tipo === "ENTRADA" || it.tipo === "SL" || it.tipo === "TP"))
+            const podeFechar = (temTickets && (it.tipo === "ENTRADA" || it.tipo === "SL" || it.tipo === "TP" || it.tipo === "PENDENTE"))
                 || (ehSimulada && it.tipo === "ENTRADA");
             const chaveItem = it.chave || `${it.tipo || ""}-${(it.tickets || []).join(",")}`;
             const armadoFechar = podeFechar && state.confirmarFecharKey === chaveItem;
@@ -1072,8 +1074,9 @@
             ctx2d.restore();
 
             // Borda externa nitida
-            ctx2d.strokeStyle = est.border;
-            ctx2d.lineWidth = 1;
+            const emHover = Boolean(state.hoverOrdemChave && state.hoverOrdemChave === chaveItem);
+            ctx2d.strokeStyle = emHover ? "#ffffff" : est.border;
+            ctx2d.lineWidth = emHover ? 1.6 : 1;
             ctx2d.beginPath();
             if (ctx2d.roundRect) ctx2d.roundRect(x + 0.5, topY + 0.5, w - 1, h - 1, rad);
             else ctx2d.rect(x + 0.5, topY + 0.5, w - 1, h - 1);
@@ -1532,15 +1535,26 @@
 
     function lidarMovimentoGrafico(param) {
         if (!param || !param.point) {
+            if (state.cursorX !== null) {
+                state.cursorX = null;
+                if (typeof window.redesenharMacdComEstudos === "function") {
+                    try { window.redesenharMacdComEstudos(); } catch (e) {}
+                }
+            }
             if (state.rascunho) agendarRedesenho();
             return;
         }
+        state.cursorX = Number(param.point.x);
         if (state.rascunho) {
             const pt = capturarPonto(param.point.x, param.point.y, param);
             if (pt) {
                 state.hoverPt = pt;
                 agendarRedesenho();
+                return;
             }
+        }
+        if (typeof window.redesenharMacdComEstudos === "function") {
+            try { window.redesenharMacdComEstudos(); } catch (e) {}
         }
     }
 
@@ -1731,9 +1745,9 @@
                 return { tipoHit: "DRAG", caixa: c };
             }
         }
-        // 3) Clique sobre a linha horizontal da ordem (±6 px em Y)
+        // 3) Clique sobre a linha horizontal da ordem (±8 px em Y)
         let melhor = null;
-        let melhorDist = 7;
+        let melhorDist = 8;
         for (let i = 0; i < state.caixasEtiquetas.length; i++) {
             const c = state.caixasEtiquetas[i];
             if (!c.podeArrastar) continue;
@@ -1757,6 +1771,19 @@
         return precoAtual > ent ? "SL" : "TP";
     }
 
+    function ajustarPrecoTick(preco) {
+        const num = Number(preco);
+        if (!isFinite(num)) return num;
+        const ctx = typeof state.getContext === "function" ? (state.getContext() || {}) : {};
+        const prec = Number.isInteger(ctx.precision) && ctx.precision >= 0 ? ctx.precision : 2;
+        const pt = Number(ctx.point) || 0;
+        let ajustado = num;
+        if (pt > 0 && pt < Math.abs(num)) {
+            ajustado = Math.round(num / pt) * pt;
+        }
+        return Number(ajustado.toFixed(prec));
+    }
+
     function instalarArrasteOrdens(container) {
         if (!container) return;
 
@@ -1765,11 +1792,24 @@
             return { mx: ev.clientX - r.left, my: ev.clientY - r.top };
         };
 
-        container.addEventListener("pointerdown", (ev) => {
-            if (ev.button !== 0 || state.ferramenta !== "cursor") return;
+        // Bloqueia mousedown do LightweightCharts quando o ponteiro acerta uma etiqueta/linha de ordem
+        container.addEventListener("mousedown", (ev) => {
+            if (ev.button !== 0) return;
             const { mx, my } = coordsLocais(ev);
             const hit = hitTestOrdem(mx, my);
+            if (!hit) return;
+            if (state.ferramenta === "cursor" || hit.tipoHit === "CLOSE" || (mx >= hit.caixa.x && mx <= hit.caixa.x + hit.caixa.w)) {
+                ev.stopPropagation();
+            }
+        }, { capture: true });
+
+        container.addEventListener("pointerdown", (ev) => {
+            if (ev.button !== 0) return;
+            const { mx, my } = coordsLocais(ev);
+            const hit = hitTestOrdem(mx, my);
+            const naEtiqueta = Boolean(hit && mx >= hit.caixa.x && mx <= hit.caixa.x + hit.caixa.w);
             if (!hit) {
+                if (state.ferramenta !== "cursor") return;
                 if (state.confirmarFecharKey) {
                     state.confirmarFecharKey = null;
                     agendarRedesenho();
@@ -1778,6 +1818,7 @@
                 if (alvoEstudo) iniciarArrasteEstudo(alvoEstudo, mx, my, ev);
                 return;
             }
+            if (state.ferramenta !== "cursor" && hit.tipoHit !== "CLOSE" && !naEtiqueta) return;
             ev.stopPropagation();
             ev.preventDefault();
 
@@ -1807,12 +1848,13 @@
             if (!series) return;
             const precoIni = series.coordinateToPrice(my);
             if (precoIni === null || !isFinite(precoIni)) return;
+            const precoAjustado = ajustarPrecoTick(precoIni);
             state.arrasteOrdem = {
                 ordem: hit.caixa.item,
                 yIni: my,
                 yAtual: my,
-                precoAtual: Number(precoIni),
-                alvoTipo: resolverTipoAlvoArraste(hit.caixa.item, Number(precoIni)),
+                precoAtual: precoAjustado,
+                alvoTipo: resolverTipoAlvoArraste(hit.caixa.item, precoAjustado),
             };
             if (state.chart) {
                 state.chart.applyOptions({
@@ -1824,13 +1866,21 @@
         }, { capture: true });
 
         container.addEventListener("pointermove", (ev) => {
-            if (state.arrasteOrdem || state.arrasteEstudo || state.ferramenta !== "cursor") return;
+            if (state.arrasteOrdem || state.arrasteEstudo) return;
             const { mx, my } = coordsLocais(ev);
             const hit = hitTestOrdem(mx, my);
-            if (hit) {
-                container.style.cursor = hit.tipoHit === "CLOSE" ? "pointer" : "ns-resize";
-                return;
+            const novaChave = hit ? hit.caixa.chave : null;
+            if (novaChave !== state.hoverOrdemChave) {
+                state.hoverOrdemChave = novaChave;
+                agendarRedesenho();
             }
+            if (hit) {
+                if (state.ferramenta === "cursor" || hit.tipoHit === "CLOSE" || (mx >= hit.caixa.x && mx <= hit.caixa.x + hit.caixa.w)) {
+                    container.style.cursor = hit.tipoHit === "CLOSE" ? "pointer" : "ns-resize";
+                    return;
+                }
+            }
+            if (state.ferramenta !== "cursor") return;
             const alvo = alvoArrasteEstudo(mx, my);
             container.style.cursor = alvo ? cursorParaAlvoEstudo(alvo) : "";
         });
@@ -1854,7 +1904,7 @@
             agendarRedesenho();
         });
 
-        window.addEventListener("pointermove", (ev) => {
+        const atualizarArrasteOrdemEv = (ev) => {
             if (!state.arrasteOrdem) return;
             const series = state.getSeries();
             if (!series) return;
@@ -1863,13 +1913,25 @@
             const yClamped = Math.max(4, Math.min(area.plotH - 4, my));
             const preco = series.coordinateToPrice(yClamped);
             if (preco === null || !isFinite(preco)) return;
+            const precoAjustado = ajustarPrecoTick(preco);
             state.arrasteOrdem.yAtual = yClamped;
-            state.arrasteOrdem.precoAtual = Number(preco);
-            state.arrasteOrdem.alvoTipo = resolverTipoAlvoArraste(state.arrasteOrdem.ordem, Number(preco));
+            state.arrasteOrdem.precoAtual = precoAjustado;
+            state.arrasteOrdem.alvoTipo = resolverTipoAlvoArraste(state.arrasteOrdem.ordem, precoAjustado);
             agendarRedesenho();
-        });
+        };
+        window.addEventListener("pointermove", atualizarArrasteOrdemEv, { capture: true });
+        window.addEventListener("mousemove", atualizarArrasteOrdemEv, { capture: true });
 
-        window.addEventListener("pointerup", () => {
+        const cancelarArrasteOrdemLimpo = () => {
+            if (!state.arrasteOrdem) return;
+            state.arrasteOrdem = null;
+            aplicarModoInteracaoChart();
+            agendarRedesenho();
+        };
+        window.addEventListener("pointercancel", cancelarArrasteOrdemLimpo);
+        window.addEventListener("blur", cancelarArrasteOrdemLimpo);
+
+        const finalizarArrasteOrdemEv = () => {
             if (!state.arrasteOrdem) return;
             const arr = state.arrasteOrdem;
             state.arrasteOrdem = null;
@@ -1884,7 +1946,9 @@
                     preco: arr.precoAtual,
                 });
             }
-        });
+        };
+        window.addEventListener("pointerup", finalizarArrasteOrdemEv, { capture: true });
+        window.addEventListener("mouseup", finalizarArrasteOrdemEv, { capture: true });
     }
 
     // ---------- Sobreposição dos estudos na janela dedicada do MACD ----------
@@ -1893,11 +1957,12 @@
         const canvas = opts && opts.canvas;
         const yfChart = opts && opts.yfChart;
         const altura = Number(opts && opts.altura) || 0;
-        if (!ctx2d || !canvas || !yfChart || altura <= 0 || state.oculto) return;
+        if (!ctx2d || !canvas || !yfChart || altura <= 0) return;
         if (!state.chart || !state.getSeries() || area.plotW <= 0 || area.plotH <= 0) return;
-        const lista = listaEstudos();
+        const lista = state.oculto ? [] : listaEstudos();
         const temPreviaVline = !!(state.rascunho && state.rascunho.tipo === "vline" && state.hoverPt);
-        if (!lista.length && !temPreviaVline) return;
+        const temCursor = isFinite(state.cursorX) && state.cursorX !== null && state.cursorX >= 0 && state.cursorX <= area.plotW;
+        if (!lista.length && !temPreviaVline && !temCursor) return;
         const rectChart = yfChart.getBoundingClientRect();
         const rectCanvas = canvas.getBoundingClientRect();
         const offX = rectChart.left - rectCanvas.left;
@@ -2035,6 +2100,17 @@
                 ctx2d.stroke();
                 ctx2d.restore();
             }
+        }
+        if (temCursor) {
+            ctx2d.save();
+            ctx2d.strokeStyle = "rgba(148, 163, 184, 0.55)";
+            ctx2d.setLineDash([4, 4]);
+            ctx2d.lineWidth = 1;
+            ctx2d.beginPath();
+            ctx2d.moveTo(mx(state.cursorX), 0);
+            ctx2d.lineTo(mx(state.cursorX), altura);
+            ctx2d.stroke();
+            ctx2d.restore();
         }
         ctx2d.restore();
     }

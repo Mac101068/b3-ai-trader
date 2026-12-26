@@ -1603,11 +1603,21 @@ async def _executar_comando_mt5_com_resposta(redis: aioredis.Redis, payload: Dic
     """Publica um comando para o executor e aguarda a resposta real do MT5 via Redis."""
     req_id = f"{int(time.time() * 1000)}-{os.getpid()}-{id(payload) % 10000}"
     chave_resp = f"b3:cmd:resp:{req_id}"
+    chave_lista = f"b3:cmd:resp_list:{req_id}"
     msg = dict(payload)
     msg["req_id"] = req_id
     assinantes = await redis.publish(CANAL_COMANDOS, json.dumps(msg))
     if not assinantes:
         raise HTTPException(status_code=503, detail="Executor nao conectado ao canal de comandos")
+    if hasattr(redis, "blpop"):
+        try:
+            item = await redis.blpop(chave_lista, timeout=max(1, int(timeout_s) + 1))
+            if item and len(item) >= 2:
+                await redis.delete(chave_resp)
+                dec = _decodificar(item[1])
+                return dec if isinstance(dec, dict) else {"ok": False, "erro": "Resposta invalida do executor"}
+        except Exception:
+            pass
     fim = time.monotonic() + timeout_s
     while time.monotonic() < fim:
         bruto = await redis.get(chave_resp)
@@ -1615,7 +1625,7 @@ async def _executar_comando_mt5_com_resposta(redis: aioredis.Redis, payload: Dic
             await redis.delete(chave_resp)
             dec = _decodificar(bruto)
             return dec if isinstance(dec, dict) else {"ok": False, "erro": "Resposta invalida do executor"}
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.01)
     raise HTTPException(status_code=504, detail="Tempo esgotado aguardando confirmacao do MT5")
 
 

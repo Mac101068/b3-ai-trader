@@ -1432,6 +1432,7 @@
             caixa.innerHTML = ativos.map((item) => {
                 const med = item.medicao_inicial || {};
                 const vivo = item.ao_vivo || {};
+                const csvEst = item.estatisticas_csv || null;
                 const medBadge = med.disponivel
                     ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">Medição inicial</span>`
                     : `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#2a2a2a] text-[#9aa0a6]">Medição ao vivo</span>`;
@@ -1439,6 +1440,24 @@
                     ? `<span class="text-amber-300">${esc(item.trailing)}</span>`
                     : `<span class="text-emerald-400">${esc(item.trailing)}</span>`;
                 const fmtOpt = (v, suf = "") => (v !== null && v !== undefined && isFinite(Number(v))) ? `${v}${suf}` : "—";
+                const csvBloco = csvEst && csvEst.n > 0
+                    ? `
+                        <div class="bg-[#121212]/70 p-3 rounded-lg border border-emerald-500/25 space-y-1">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-[10px] uppercase tracking-wider text-emerald-400 font-bold">Histórico Real (CSV)</span>
+                                <span class="text-[10px] font-mono text-slate-300">${esc(csvEst.n)} trades</span>
+                            </div>
+                            <div class="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] font-mono">
+                                <div class="flex justify-between"><span class="text-[#9aa0a6]">MFE méd:</span><span class="text-emerald-400">${esc(fmtOpt(csvEst.mfe_medio))}</span></div>
+                                <div class="flex justify-between"><span class="text-[#9aa0a6]">MAE méd:</span><span class="text-rose-400">${esc(fmtOpt(csvEst.mae_medio))}</span></div>
+                                <div class="flex justify-between"><span class="text-[#9aa0a6]">P1 / P2:</span><span class="text-white">${esc(fmtOpt(csvEst.p1_pct, "%"))} / ${esc(fmtOpt(csvEst.p2_pct, "%"))}</span></div>
+                                <div class="flex justify-between"><span class="text-[#9aa0a6]">TS / WR:</span><span class="text-slate-200">${esc(fmtOpt(csvEst.trailing_pct, "%"))} / ${esc(fmtOpt(csvEst.win_rate_real_pct, "%"))}</span></div>
+                                <div class="flex justify-between"><span class="text-[#9aa0a6]">PnL Real:</span><span class="${Number(csvEst.pnl_real_medio) >= 0 ? "text-emerald-400" : "text-rose-400"}">${esc(fmtOpt(csvEst.pnl_real_medio))}</span></div>
+                                <div class="flex justify-between"><span class="text-[#9aa0a6]">PnL Regr:</span><span class="${Number(csvEst.pnl_regras_medio) >= 0 ? "text-emerald-400" : "text-amber-300"}">${esc(fmtOpt(csvEst.pnl_regras_medio))}</span></div>
+                            </div>
+                        </div>
+                    `
+                    : "";
                 const vivoBloco = vivo.disponivel
                     ? `
                         <div class="bg-[#0f172a]/50 p-3 rounded-lg border border-sky-500/25 space-y-1">
@@ -1495,6 +1514,7 @@
                             <div class="text-[11px] font-mono text-slate-300">${esc(med.resumo)}</div>
                             <div class="text-[10px] font-mono text-[#9aa0a6]">Fonte: ${esc(med.fonte)} · Data: ${esc(med.data)}</div>
                         </div>
+                        ${csvBloco}
                         ${vivoBloco}
                     </div>
                 `;
@@ -1578,6 +1598,7 @@
                     tbl.innerHTML = `<div class="text-[#9aa0a6] py-2">Aguardando primeiro ciclo do executor (até ~35 s após iniciar).</div>`;
                 } else {
                     const corRegime = (r) => {
+                        if (r === "FECHADO") return "bg-slate-700/60 text-slate-300 border border-slate-500/40";
                         if (r === "EXTREMO") return "bg-red-500/20 text-red-300 border border-red-400/40";
                         if (r === "ALTA") return "bg-amber-500/20 text-amber-300 border border-amber-400/40";
                         if (r === "BAIXA") return "bg-sky-500/20 text-sky-300 border border-sky-400/40";
@@ -2306,7 +2327,7 @@
                         price: pmMan,
                         color: corEntrada,
                         lineWidth: 1,
-                        lineStyle: temGiroMesmoLado ? LS.Dashed : LS.Solid,
+                        lineStyle: LS.Solid,
                         axisLabelVisible: true,
                         title: tituloMan,
                         meta: metaMan ? { ...metaMan, tipo: "ENTRADA", chave: `MAN-ENT-${ladoMan}-${ticketsMan.join("_")}` } : null,
@@ -2669,9 +2690,10 @@
                 return;
             }
             const campo = alvoTipo === "SL" ? "sl" : "tp";
+            mostrarToastGrafico(`⏳ Aplicando ${alvoTipo} ${sym} → ${formatarPreco(preco, sym)}...`, true);
             let okCount = 0;
             let ultimoErro = "";
-            for (const tk of tickets) {
+            await Promise.all(tickets.map(async (tk) => {
                 try {
                     const resp = await fetch(`${API_URL}/api/mt5/posicao/sltp`, {
                         method: "POST",
@@ -2684,7 +2706,7 @@
                 } catch (e) {
                     ultimoErro = e.message;
                 }
-            }
+            }));
             if (okCount > 0) {
                 const msg = `${alvoTipo} ${sym} → ${formatarPreco(preco, sym)}${tickets.length > 1 ? ` (${okCount}/${tickets.length} pernas)` : ""}`;
                 mostrarToastGrafico(`✓ ${msg}`, true);
@@ -5971,11 +5993,18 @@
             boletaOcupada = on;
             ["bol-btn-compra", "bol-btn-venda", "bol-btn-inv", "bol-btn-zer"].forEach((id) => {
                 const b = document.getElementById(id);
-                if (b) b.disabled = on;
+                if (b) b.style.opacity = on ? "0.78" : "";
             });
         }
+        const boletaFila = [];
         async function boletaPost(url, payload, msgOk) {
-            if (boletaOcupada) return;
+            if (boletaOcupada) {
+                if (boletaFila.length < 3) {
+                    boletaFila.push({ url, payload, msgOk });
+                    boletaStatus(`Na fila (${boletaFila.length})...`, "text-amber-300");
+                }
+                return;
+            }
             boletaSetOcupada(true);
             boletaStatus("Enviando ao MT5...", "text-amber-300");
             try {
@@ -5989,15 +6018,22 @@
                 const txt = typeof msgOk === "function" ? msgOk(dados) : msgOk;
                 boletaStatus(txt, "text-[#00c805]");
                 adicionarLog("BOLETA", txt);
-                // Atualiza imediatamente grafico, boleta e tabela Operacoes sem esperar o proximo ciclo do WebSocket
-                if (typeof atualizarGainsAtivos === "function") await atualizarGainsAtivos();
-                else if (typeof atualizarBoletaProfit === "function") atualizarBoletaProfit();
+                // Atualiza grafico/boleta sem bloquear o proximo clique
+                if (typeof atualizarGainsAtivos === "function") {
+                    Promise.resolve(atualizarGainsAtivos()).catch(() => {});
+                } else if (typeof atualizarBoletaProfit === "function") {
+                    atualizarBoletaProfit();
+                }
             } catch (e) {
                 const errTxt = `Erro: ${e && e.message || e}`;
                 boletaStatus(errTxt, "text-[#ff3b30]");
                 adicionarLog("BOLETA", errTxt);
             } finally {
                 boletaSetOcupada(false);
+                if (boletaFila.length > 0) {
+                    const prox = boletaFila.shift();
+                    boletaPost(prox.url, prox.payload, prox.msgOk);
+                }
             }
         }
         async function boletaEnviarOrdem(lado, modo) {
