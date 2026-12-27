@@ -91,11 +91,9 @@ import asyncio
 import json
 import logging
 import os
-
 import sys
-
-import uuid
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -169,6 +167,12 @@ CHAVE_RASTREADORES = "b3:executor:rastreadores"
 CHAVE_CONFIG_RISCO = "b3:config:risco"
 
 CHAVE_CONTROLE_ATIVOS = "b3:controle:ativos"
+
+# Bloqueio global do panico: existe = bloqueado; so sai com DESBLOQUEAR.
+CHAVE_BLOQUEIO_PANICO = "b3:controle:bloqueio"
+
+# Espera entre zerar tudo e conferir no MT5 o que sobrou.
+PANICO_ESPERA_S = 2.0
 
 CHAVE_CONFIG_RENKO = "b3:config:renko"
 
@@ -628,7 +632,7 @@ def _cancelar_comando_pendente_mt5(simbodo: str, comando: str) -> bool:
             restantes.append(linha)
         if not removido:
             return False
-        restantes = [l for l in restantes if l.strip()]
+        restantes = [linha for linha in restantes if linha.strip()]
         conteudo = ("\n".join(restantes) + "\n") if restantes else ""
         with open(temporario, "w", encoding="utf-8") as arquivo:
             arquivo.write(conteudo)
@@ -1156,6 +1160,9 @@ class ExecutorSimulado:
 
         self.pausados: "set[str]" = set()
 
+        # Panico acionado: nenhuma entrada nova ate o operador liberar.
+        self.bloqueado: bool = False
+
         # Scalper Renko (giro) e dados da conta vistos na ultima telemetria.
 
         self.giro = GiroRenko()
@@ -1322,6 +1329,14 @@ class ExecutorSimulado:
                     self.pausados.add(str(ativo).strip().upper())
         except Exception as exc:
             logger.warning("nao consegui ler controles de ativo: %s", exc)
+        try:
+            self.bloqueado = bool(await self.redis.get(CHAVE_BLOQUEIO_PANICO))
+        except Exception as exc:
+            # Sem saber o estado do panico, o seguro e nao abrir nada.
+            self.bloqueado = True
+            logger.error("nao consegui ler o bloqueio de panico; entradas bloqueadas: %s", exc)
+        if self.bloqueado:
+            logger.warning("executor iniciou BLOQUEADO pelo panico; use DESBLOQUEAR para liberar")
 
     async def _carregar_giro(self) -> None:
         """Restaura o estado do Giro, os blocos Renko e a faixa de topo/fundo."""
@@ -1795,6 +1810,17 @@ class ExecutorSimulado:
 
         return notional * posicao.pnl_bps(preco) / 10000.0
 
+    def _entrada_giro_bloqueada(self, ativo: str, payload: Dict[str, Any]) -> bool:
+        """True se o Giro nao pode abrir pernas novas (as abertas seguem com alvo e stop)."""
+        return bool(
+            self.bloqueado
+            or ativo in self.pausados
+            or ativo in self._autocal_pausados_extremo
+            or payload.get("bloqueado_por_comando")
+            # "Operar" desligado no painel: a ponte publica robo_ativo=False.
+            or not payload.get("robo_ativo", False)
+        )
+
     async def _processar_giro(self, ativo: str, payload: Dict[str, Any]) -> None:
 
         """Scalper Renko: roda a cada tick, em paralelo a entrada principal."""
@@ -1809,7 +1835,7 @@ class ExecutorSimulado:
 
             ativo,
             payload,
-            pausado=(ativo in self.pausados) or (ativo in self._autocal_pausados_extremo),
+            pausado=self._entrada_giro_bloqueada(ativo, payload),
             seguranca=seguranca_giro,
 
         )
@@ -2057,6 +2083,63 @@ class ExecutorSimulado:
                 logger.info("zerar operador: ZERAR enviado ao MT5 para %s", ativo)
 
         logger.warning("ZERAR manual ativo=%s posicao_aberta=%s", ativo, posicao is not None)
+
+    @staticmethod
+    def _ativo_da_posicao(posicao: Dict[str, Any]) -> str:
+        return str(posicao.get("simbolo") or posicao.get("ativo") or "").strip().upper()
+
+    async def _panico(self) -> Dict[str, Any]:
+        """Bloqueia entradas e zera tudo: ordem mae, Giro e manuais, com conferencia no MT5."""
+        self.bloqueado = True
+        erros: List[str] = []
+        try:
+            await self.redis.set(CHAVE_BLOQUEIO_PANICO, _agora().isoformat())
+        except Exception as exc:
+            erros.append(f"bloqueio nao persistido: {exc}")
+
+        alvos = set(self.abertas)
+        for sym, estado in self.giro.ativos.items():
+            if estado.get("giro") or (estado.get("hedge") or {}).get("abertas"):
+                alvos.add(sym)
+
+        restantes: Optional[int] = None
+        # Segunda passada cobre ordem que estava em voo quando o panico chegou.
+        for _ in range(2):
+            if ENVIAR_MT5:
+                dados = await asyncio.to_thread(self._ler_mt5)
+                if dados is not None:
+                    alvos |= {self._ativo_da_posicao(p) for p in (dados.get("posicoes") or [])}
+            alvos.discard("")
+            for sym in sorted(alvos):
+                try:
+                    await self._zerar_ativo(sym)
+                except Exception as exc:
+                    erros.append(f"{sym}: {exc}")
+                if ENVIAR_MT5:
+                    res = await asyncio.to_thread(self._zerar_manual_ativo_mt5_sync, sym)
+                    if res.get("erro"):
+                        erros.append(f"{sym} manual: {res['erro']}")
+            if not ENVIAR_MT5:
+                restantes = len(self.abertas)
+                break
+            # Pendentes manuais podem existir em ativo sem posicao aberta.
+            res = await asyncio.to_thread(self._cancelar_todas_pendentes_mt5_sync)
+            if res.get("erro"):
+                erros.append(f"pendentes: {res['erro']}")
+            await asyncio.sleep(PANICO_ESPERA_S)
+            dados = await asyncio.to_thread(self._ler_mt5)
+            if dados is None:
+                restantes = None
+                continue
+            await self.redis.set(CHAVE_MT5_POSICOES, json.dumps(dados))
+            posicoes = dados.get("posicoes") or []
+            restantes = len(posicoes)
+            if restantes == 0:
+                break
+            alvos = set()
+        ok = restantes == 0
+        logger.warning("PANICO: bloqueado; ok=%s restantes=%s erros=%s", ok, restantes, erros)
+        return {"ok": ok, "bloqueado": True, "restantes": restantes, "erros": erros}
 
     async def _fechar_telemetria(self, ativo: str) -> Dict[str, Any]:
         """Encerra somente a posicao de Telemetria do ativo (sem tocar nas pernas do Giro Hedge)."""
@@ -2441,6 +2524,9 @@ class ExecutorSimulado:
         return (lado == "COMPRA" and hist <= 0.0) or (lado == "VENDA" and hist >= 0.0)
 
     async def processar(self, payload: Dict[str, Any]) -> None:
+        if self.bloqueado:
+            # Vale mesmo que a ponte ainda publique ticks de antes do panico.
+            payload = {**payload, "pode_operar": False, "bloqueado_por_comando": True}
         ativo = str(payload.get("ativo") or "").strip().upper()
         if not ativo:
             return
@@ -4867,7 +4953,12 @@ class ExecutorSimulado:
         }
 
     @staticmethod
-    def _cancelar_pendentes_manual_mt5_sync(ativo: str, ticket: int = 0) -> Dict[str, Any]:
+    def _cancelar_todas_pendentes_mt5_sync() -> Dict[str, Any]:
+        """Cancela as pendentes manuais de todos os ativos da conta (panico, 100% DEMO)."""
+        return ExecutorSimulado._cancelar_pendentes_manual_mt5_sync("", todas=True)
+
+    @staticmethod
+    def _cancelar_pendentes_manual_mt5_sync(ativo: str, ticket: int = 0, todas: bool = False) -> Dict[str, Any]:
         """Cancela ordens pendentes MANUAL (magic=0) do ativo ou por ticket (100% DEMO)."""
         sym_up = (ativo or "").strip().upper()
         try:
@@ -4889,7 +4980,9 @@ class ExecutorSimulado:
             if conta_demo and str(conta.login) != conta_demo:
                 return {"ok": False, "erro": f"BLOQUEADO: conta {conta.login} != DEMO {conta_demo}"}
 
-            if ticket > 0:
+            if todas:
+                ordens = [o for o in (mt5.orders_get() or []) if int(getattr(o, "magic", -1)) == 0]
+            elif ticket > 0:
                 ordens = [o for o in (mt5.orders_get(ticket=int(ticket)) or []) if int(getattr(o, "magic", -1)) == 0]
             else:
                 ordens = [o for o in (mt5.orders_get(symbol=sym_up) or []) if int(getattr(o, "magic", -1)) == 0]
@@ -5189,6 +5282,31 @@ class ExecutorSimulado:
 
                     logger.info("ativo %s LIBERADO (PLAY) pelo operador", ativo)
 
+            elif acao == "ZERAR_E_BLOQUEAR":
+
+                req_id = str(payload.get("req_id") or "")
+                try:
+                    res_pan = await self._panico()
+                except Exception as exc:
+                    logger.exception("falha no panico")
+                    res_pan = {"ok": False, "bloqueado": self.bloqueado, "restantes": None, "erros": [str(exc)]}
+                if req_id:
+                    chave_resp = f"b3:cmd:resp_list:{req_id}"
+                    await self.redis.rpush(chave_resp, json.dumps(res_pan))
+                    await self.redis.expire(chave_resp, 60)
+
+            elif acao == "DESBLOQUEAR":
+
+                self.bloqueado = False
+                logger.warning("DESBLOQUEAR: novas entradas liberadas pelo operador")
+
+            elif self.bloqueado and acao in {"ORDEM_MANUAL_MT5", "INVERTER_MANUAL_MT5"}:
+
+                req_id = str(payload.get("req_id") or "")
+                if req_id:
+                    recusa = {"ok": False, "erro": "BLOQUEADO pelo panico: libere as entradas antes de operar"}
+                    await self.redis.set(f"b3:cmd:resp:{req_id}", json.dumps(recusa), ex=20)
+
             elif acao == "ZERAR_ATIVO" and ativo:
 
                 await self._zerar_ativo(ativo)
@@ -5391,7 +5509,7 @@ class ExecutorSimulado:
                     for sym in ativos_ord:
                         pv.get(f"b3:historico:velas1m:{sym}")
                     res_v = await pv.execute()
-                    for sym, bruto_v in zip(ativos_ord, res_v):
+                    for sym, bruto_v in zip(ativos_ord, res_v, strict=False):
                         if bruto_v:
                             try:
                                 dec_v = json.loads(bruto_v)

@@ -89,6 +89,10 @@ CHAVE_ESTADO_IA = "b3:estado:ia"
 CHAVE_ESTADO_TELEMETRIA = "b3:estado:telemetria"
 CHAVE_CONFIG_RISCO = "b3:config:risco"
 CHAVE_CONTROLE_ATIVOS = "b3:controle:ativos"
+# Bloqueio global do panico: existe = bloqueado; so sai com DESBLOQUEAR.
+CHAVE_BLOQUEIO_PANICO = "b3:controle:bloqueio"
+# Zera a ordem mae e o Giro na mesma gravacao: uma nao pode apagar a outra.
+CMD_ZERAR_TUDO = "ZERAR\nGIRO_ZERAR"
 CANAL_TELEMETRIA = os.getenv("REDIS_CANAL_TELEMETRIA", "b3:canal:telemetria")
 CANAL_COMANDOS = os.getenv("REDIS_CANAL_COMANDOS", "b3:canal:comandos")
 CANAL_EXECUCAO = os.getenv("REDIS_CANAL_EXECUCAO", "b3:canal:execucao")
@@ -695,6 +699,7 @@ class PonteMacOS:
         self._controle_ts = agora
         try:
             bruto = await self.redis.hgetall(CHAVE_CONTROLE_ATIVOS)
+            self.bloqueado_por_comando = bool(await self.redis.get(CHAVE_BLOQUEIO_PANICO))
         except Exception:
             return self._pausados
         self._pausados = {
@@ -762,7 +767,15 @@ class PonteMacOS:
 
         if acao == "ZERAR_E_BLOQUEAR":
             self.bloqueado_por_comando = True
-            await self._enviar_aos_eas("ZERAR")
+            try:
+                await self.redis.set(CHAVE_BLOQUEIO_PANICO, datetime.now(TZ_B3).isoformat())
+            except Exception as exc:
+                logger.error("bloqueio de panico nao persistido: %s", exc)
+            await self._enviar_aos_eas(CMD_ZERAR_TUDO)
+        elif acao == "DESBLOQUEAR":
+            self.bloqueado_por_comando = False
+            self._controle_ts = 0.0
+            logger.warning("bloqueio de panico liberado pelo operador")
         elif acao in {"CONTROLE_ATIVO", "ZERAR_ATIVO"}:
             try:
                 dados = json.loads(texto)
@@ -781,7 +794,7 @@ class PonteMacOS:
                 logger.info("controle operador %s -> %s", ativo, controle)
             else:
                 simbolo = self.simbolos.get(ativo, ativo)
-                if self._escrever_comando_arquivo(simbolo, "ZERAR"):
+                if self._escrever_comando_arquivo(simbolo, CMD_ZERAR_TUDO):
                     logger.warning("ZERAR manual enviado ao EA de %s", simbolo)
 
     async def escutar_comandos(self) -> None:
@@ -1269,7 +1282,6 @@ class PonteMacOS:
         """Cada EA (grafico) abre a propria conexao; todas sao atendidas."""
         peer = writer.get_extra_info("peername")
         self.escritores.add(writer)
-        self.bloqueado_por_comando = False
         logger.info("EA conectado de %s (%d conexao(oes))", peer, len(self.escritores))
         try:
             while True:
