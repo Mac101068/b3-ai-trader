@@ -1,21 +1,21 @@
 """Testes do otimizador Renko (simulacao MACD sobre ticks ja coletados)."""
 
 from otimizador_renko import (
-    CANDIDATOS_BPS,
     MIN_TRADES,
     _escolher_melhor,
     _gerar_candidatos,
     _simular,
+    grade_bps_ativo,
 )
 
 
 def test_gerar_candidatos_inclui_brick_atual_e_grade_bps() -> None:
-    candidatos = _gerar_candidatos(brick_atual=2.5, preco_ref=100.0, point=0.01)
+    candidatos = _gerar_candidatos("USTEC", brick_atual=2.5, preco_ref=100.0, tick=0.01)
     assert 2.5 in candidatos
     assert candidatos == sorted(candidatos)
-    # preco 100, 1.5 bps = 0.015 -> arredondado no ponto 0.01 => 0.02
+    # preco 100, 2 bps (menor da grade do USTEC) = 0.02
     assert 0.02 in candidatos
-    assert len(candidatos) >= len(CANDIDATOS_BPS)
+    assert len(candidatos) == len(grade_bps_ativo("USTEC")) + 1
 
 
 def test_simular_brick_invalido_devolve_vazio() -> None:
@@ -23,6 +23,8 @@ def test_simular_brick_invalido_devolve_vazio() -> None:
         "tijolos": 0,
         "trades": 0,
         "pnl_bps": 0.0,
+        "pnl_bruto_bps": 0.0,
+        "custo_total_bps": 0.0,
     }
 
 
@@ -58,19 +60,33 @@ def _cand(trades: int, pnl: float, wr: float = 50.0, dd: float = 0.0) -> dict:
 
 
 def test_escolher_melhor_sem_candidatos() -> None:
-    melhor, motivo = _escolher_melhor([])
+    melhor, motivo = _escolher_melhor([], custo_rt_bps=1.0)
     assert melhor is None
     assert "sem candidatos" in motivo
 
 
 def test_escolher_melhor_prefere_maior_pnl_com_amostra_minima() -> None:
     cands = [_cand(MIN_TRADES, 10.0), _cand(MIN_TRADES + 5, 20.0), _cand(1, 999.0)]
-    melhor, _ = _escolher_melhor(cands)
+    melhor, _ = _escolher_melhor(cands, custo_rt_bps=1.0)
     assert melhor is not None and melhor["pnl_bps"] == 20.0
 
 
 def test_escolher_melhor_sem_lucrativos_escolhe_menor_perda() -> None:
     cands = [_cand(MIN_TRADES, -10.0), _cand(MIN_TRADES, -2.0)]
-    melhor, motivo = _escolher_melhor(cands)
+    melhor, motivo = _escolher_melhor(cands, custo_rt_bps=1.0)
     assert melhor is not None and melhor["pnl_bps"] == -2.0
     assert "menor perda" in motivo
+
+
+def test_escolher_melhor_evita_brick_menor_que_o_piso_de_custo() -> None:
+    barato = {**_cand(MIN_TRADES, 50.0), "brick_bps": 1.0}
+    economico = {**_cand(MIN_TRADES, 5.0), "brick_bps": 3.0}
+    melhor, _ = _escolher_melhor([barato, economico], custo_rt_bps=1.0)
+    assert melhor is economico
+
+
+def test_simular_desconta_o_custo_por_trade() -> None:
+    precos = [(float(i), 100.0 + 6.0 * (1 if (i // 10) % 2 == 0 else -1)) for i in range(200)]
+    r = _simular([precos], brick=1.0, custo_rt_bps=2.0)
+    assert r["custo_total_bps"] == r["trades"] * 2.0
+    assert abs(r["pnl_bps"] - (r["pnl_bruto_bps"] - r["custo_total_bps"])) < 0.02
