@@ -792,6 +792,12 @@ int ZerarGiro()
 //+------------------------------------------------------------------+
 //| Zera todas as posicoes do simbolo com o magic do EA              |
 //+------------------------------------------------------------------+
+bool EhMagicPrincipal(const ulong posMagic)
+  {
+   // Magic 0 e ordem manual: InpMagic = 0 significa "usar o padrao", nunca "fechar manuais".
+   return posMagic != 0 && (posMagic == g_magic || posMagic == InpMagic || posMagic == 20260101UL);
+  }
+
 int ZerarTudo()
   {
    if(!ContaSegura())
@@ -809,7 +815,7 @@ int ZerarTudo()
          continue;
 
       const ulong posMagic = (ulong)PositionGetInteger(POSITION_MAGIC);
-      if(posMagic != g_magic && posMagic != InpMagic && posMagic != 20260101UL)
+      if(!EhMagicPrincipal(posMagic))
          continue;
 
       if(g_trade.PositionClose(ticket))
