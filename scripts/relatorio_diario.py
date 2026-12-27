@@ -41,9 +41,9 @@ def cor(valor):
     return GREEN if float(valor or 0) > 0 else (RED if float(valor or 0) < 0 else YELLOW)
 
 
-def wr(w, l):
-    t = int(w or 0) + int(l or 0)
-    return round(100.0 * int(w or 0) / t, 1) if t else 0.0
+def wr(ganhos, perdas):
+    t = int(ganhos or 0) + int(perdas or 0)
+    return round(100.0 * int(ganhos or 0) / t, 1) if t else 0.0
 
 
 def carregar(caminho):
@@ -78,17 +78,17 @@ def bloco_perfil(nome, titulo, hist, moeda, data, linhas_md):
     comissao = float(dia.get("comissao") or 0.0)
     flutuante = float(dia.get("flutuante") or 0.0)
     liquido = float(dia.get("liquido") if dia.get("liquido") is not None else realizado + comissao)
-    w, l = int(dia.get("wins") or 0), int(dia.get("losses") or 0)
+    ganhos, perdas = int(dia.get("wins") or 0), int(dia.get("losses") or 0)
 
     print(f"\n{CYAN}=== {titulo} · {data} ==={RESET}")
-    print(f"  Fechados: {dia.get('fechados', 0)}  |  WR: {wr(w, l)}% ({w}W/{l}L)")
+    print(f"  Fechados: {dia.get('fechados', 0)}  |  WR: {wr(ganhos, perdas)}% ({ganhos}W/{perdas}L)")
     print(
         f"  Realizado: {cor(realizado)}{fmt(realizado, moeda)}{RESET}  |  Comissao: {fmt(comissao, moeda)}"
         f"  |  Liquido: {cor(liquido)}{fmt(liquido, moeda)}{RESET}  |  Flutuante: {cor(flutuante)}{fmt(flutuante, moeda)}{RESET}"
     )
 
     linhas_md.append(f"\n## {titulo} — {data}\n")
-    linhas_md.append(f"- Fechados: **{dia.get('fechados', 0)}** · WR **{wr(w, l)}%** ({w}W/{l}L)")
+    linhas_md.append(f"- Fechados: **{dia.get('fechados', 0)}** · WR **{wr(ganhos, perdas)}%** ({ganhos}W/{perdas}L)")
     linhas_md.append(
         f"- Realizado **{fmt(realizado, moeda)}** · Comissão {fmt(comissao, moeda)} · "
         f"Líquido **{fmt(liquido, moeda)}** · Flutuante {fmt(flutuante, moeda)}\n"
