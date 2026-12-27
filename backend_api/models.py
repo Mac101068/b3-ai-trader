@@ -165,6 +165,7 @@ class ComandoControle(BaseModel):
         "ATUALIZAR_CONFIGURACAO",
         "ATUALIZAR_RENKO",
         "ZERAR_E_BLOQUEAR",
+        "DESBLOQUEAR",
         "CONTROLE_ATIVO",
         "ZERAR_ATIVO",
         "REINICIAR_EXECUTOR",

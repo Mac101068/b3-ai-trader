@@ -15,7 +15,14 @@ from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketD
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from models import ATIVOS_MONITORADOS, ComandoControle, ConfiguracaoRenkoAtivo, ConfiguracaoRisco, ControleAtivo, SegurancaUSDAtivo
+from models import (
+    ATIVOS_MONITORADOS,
+    ComandoControle,
+    ConfiguracaoRenkoAtivo,
+    ConfiguracaoRisco,
+    ControleAtivo,
+    SegurancaUSDAtivo,
+)
 from redis import asyncio as aioredis
 
 try:
@@ -63,6 +70,8 @@ CHAVE_EXECUTOR_DECISOES = "b3:executor:decisoes"
 CHAVE_EXECUTOR_DECISOES_ATIVO = "b3:executor:decisoes:ativo:"
 # Hash ativo -> PLAY | PAUSE (controle do operador por ativo).
 CHAVE_CONTROLE_ATIVOS = "b3:controle:ativos"
+# Bloqueio global do panico: existe = bloqueado.
+CHAVE_BLOQUEIO_PANICO = "b3:controle:bloqueio"
 # Hash ativo -> tamanho do bloco Renko em unidade de preco.
 CHAVE_CONFIG_RENKO = "b3:config:renko"
 # Hash ativo -> JSON de trailing stop/break-even financeiro por ativo (MACD e Giro Hedge).
@@ -630,6 +639,8 @@ async def obter_status() -> dict:
     except Exception:
         controles = {}
 
+    bloqueado = bool(await redis.get(CHAVE_BLOQUEIO_PANICO))
+
     renko_blocos: Dict[str, float] = {}
     try:
         for k, v in (await redis.hgetall(CHAVE_CONFIG_RENKO)).items():
@@ -652,6 +663,7 @@ async def obter_status() -> dict:
         "configuracao_risco": configuracao,
         "ativos_padrao": _ativos_padrao_perfil(),
         "controle_ativos": controles,
+        "bloqueado": bloqueado,
         "renko_blocos": renko_blocos,
     }
 
@@ -1561,22 +1573,42 @@ async def obter_controle_ativos() -> dict:
 
 @app.post("/api/controle/panico")
 async def acionar_panico() -> dict:
-    """Envia o comando de zerar posições e bloquear novas entradas."""
+    """Bloqueia novas entradas, zera tudo e informa se o MT5 confirmou."""
     redis = get_redis()
-    comando = ComandoControle(acao="ZERAR_E_BLOQUEAR")
-
     try:
-        assinantes = await redis.publish(CANAL_COMANDOS, comando.model_dump_json())
+        # Persiste antes de avisar: quem estiver fora do ar ja volta bloqueado.
+        await redis.set(CHAVE_BLOQUEIO_PANICO, datetime.now(timezone.utc).isoformat())
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Falha ao falar com o Redis: {exc}") from exc
 
-        logger.warning("Comando de pânico publicado em %s", CANAL_COMANDOS)
+    logger.warning("Panico acionado: publicando em %s", CANAL_COMANDOS)
+    try:
+        res = await _executar_comando_mt5_com_resposta(redis, {"acao": "ZERAR_E_BLOQUEAR"}, timeout_s=20.0)
+    except Exception as exc:
+        motivo = exc.detail if isinstance(exc, HTTPException) else str(exc)
+        res = {"ok": False, "restantes": None, "erros": [motivo]}
     return {
-        "status": "comando_enviado",
-        "acao": comando.acao,
-        "canal": CANAL_COMANDOS,
-        "assinantes_notificados": assinantes,
+        "status": "zerado_e_bloqueado" if res.get("ok") else "bloqueado_sem_confirmacao",
+        "acao": "ZERAR_E_BLOQUEAR",
+        "bloqueado": True,
+        "confirmado": bool(res.get("ok")),
+        "restantes": res.get("restantes"),
+        "erros": res.get("erros") or [],
     }
+
+
+@app.post("/api/controle/desbloquear")
+async def desbloquear_entradas() -> dict:
+    """Libera novas entradas depois do panico."""
+    redis = get_redis()
+    comando = ComandoControle(acao="DESBLOQUEAR")
+    try:
+        await redis.delete(CHAVE_BLOQUEIO_PANICO)
+        assinantes = await redis.publish(CANAL_COMANDOS, comando.model_dump_json())
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Falha ao falar com o Redis: {exc}") from exc
+    logger.warning("Bloqueio de panico removido pelo operador")
+    return {"status": "liberado", "bloqueado": False, "assinantes_notificados": assinantes}
 
 
 @app.post("/api/controle/executor/restart")
