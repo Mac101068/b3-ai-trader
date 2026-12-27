@@ -5500,6 +5500,7 @@
                 // Ativos padrao do perfil (B3: EXECUTOR_ATIVOS do .env.b3) antes de qualquer config.
                 (Array.isArray(dados.ativos_padrao) ? dados.ativos_padrao : []).forEach((a) => garantirAtivo(a));
                 controleAtivos = dados.controle_ativos || {};
+                aplicarEstadoBloqueio(Boolean(dados.bloqueado));
                 if (dados.renko_blocos && typeof dados.renko_blocos === "object") {
                     Object.keys(dados.renko_blocos).forEach((k) => {
                         const v = Number(dados.renko_blocos[k]);
@@ -5692,15 +5693,45 @@
             }
             if (botao) { botao.classList.remove("btn-loading"); botao.classList.add("btn-ok"); botao.innerText = "Salvo"; setTimeout(() => { botao.classList.remove("btn-ok"); botao.classList.remove("btn-loading"); botao.disabled = false; botao.innerText = "Salvar Parâmetros no Redis"; }, 1800); }
         }
+        function aplicarEstadoBloqueio(bloqueado) {
+            const botao = document.getElementById("btn-desbloquear");
+            if (!botao) return;
+            botao.disabled = !bloqueado;
+            botao.innerText = bloqueado ? "BLOQUEADO: liberar novas entradas" : "Entradas liberadas";
+        }
         async function acionarPanico() {
-            if (!confirm("Zerar todas as posições e bloquear novas entradas nos dois ativos?")) return;
+            if (!confirm("Zerar TODAS as posições deste perfil (ordem mãe, Giro e manuais), cancelar pendentes e bloquear novas entradas?")) return;
+            const botao = document.getElementById("btn-panico");
+            if (botao) { botao.disabled = true; botao.innerText = "Zerando..."; }
             try {
                 const resposta = await fetch(`${API_URL}/api/controle/panico`, { method: "POST" });
                 const dados = await resposta.json();
                 if (!resposta.ok) throw new Error(dados.detail || `HTTP ${resposta.status}`);
-                adicionarLog("PÂNICO", `comando publicado (${dados.assinantes_notificados} assinante(s)).`);
+                aplicarEstadoBloqueio(true);
+                if (dados.confirmado) {
+                    adicionarLog("PÂNICO", "tudo zerado e novas entradas bloqueadas.");
+                } else {
+                    const aviso = `Entradas bloqueadas, mas o fechamento NÃO foi confirmado (restantes: ${dados.restantes ?? "?"}). Confira o MT5 agora. ${(dados.erros || []).join("; ")}`;
+                    adicionarLog("ERRO", aviso);
+                    alert(aviso);
+                }
             } catch (erro) {
                 adicionarLog("ERRO", `falha no pânico: ${erro.message}`);
+                alert(`O pânico falhou: ${erro.message}. Feche as posições direto no MT5.`);
+            } finally {
+                if (botao) { botao.disabled = false; botao.innerText = "PÂNICO: zerar tudo e bloquear"; }
+            }
+        }
+        async function desbloquearEntradas() {
+            if (!confirm("Liberar novas entradas automáticas e manuais?")) return;
+            try {
+                const resposta = await fetch(`${API_URL}/api/controle/desbloquear`, { method: "POST" });
+                const dados = await resposta.json();
+                if (!resposta.ok) throw new Error(dados.detail || `HTTP ${resposta.status}`);
+                aplicarEstadoBloqueio(false);
+                adicionarLog("PÂNICO", "novas entradas liberadas.");
+            } catch (erro) {
+                adicionarLog("ERRO", `falha ao liberar entradas: ${erro.message}`);
             }
         }
 

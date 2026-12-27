@@ -573,6 +573,12 @@
                             <button onclick="reiniciarExecutor()" class="w-full bg-[#ff3b30] hover:opacity-90 text-white font-semibold py-2 rounded-lg text-sm transition cursor-pointer">
                                 Reiniciar Executor
                             </button>
+                            <button id="btn-panico" onclick="acionarPanico()" class="w-full bg-[#ff3b30] hover:opacity-90 text-white font-bold py-2 rounded-lg text-sm transition cursor-pointer" title="Zera ordem mãe, Giro e manuais, cancela pendentes e bloqueia novas entradas">
+                                PÂNICO: zerar tudo e bloquear
+                            </button>
+                            <button id="btn-desbloquear" onclick="desbloquearEntradas()" disabled class="w-full bg-[#2a2a2a] hover:opacity-90 disabled:opacity-50 text-white font-semibold py-2 rounded-lg text-sm transition cursor-pointer">
+                                Entradas liberadas
+                            </button>
                         </div>
                     </section>
 
@@ -961,6 +967,6 @@
         </main>
     </div>
 
-    <script src="/app.js?v=20261225c"></script>
+    <script src="/app.js?v=20261227a"></script>
 </body>
 </html>
