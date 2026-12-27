@@ -2,8 +2,8 @@
 
 - **Registrado em:** 27/12/2026
 - **Base:** commit `83ec86b`, branch `main`
-- **Arquivo que acompanha este documento:** `correcoes-b3-ai-trader.patch`
-- **Situação:** correções prontas e testadas em simulação. **Ainda não aplicadas** na máquina do robô nem enviadas ao GitHub.
+- **Código corrigido:** branch `correcoes-controles` no GitHub, commit `d26553c`. O `correcoes-b3-ai-trader.patch` tem o mesmo conteúdo e fica só como reserva.
+- **Situação:** correções prontas, testadas em simulação e enviadas ao GitHub. **Ainda não aplicadas** na máquina do robô nem juntadas à `main`.
 
 > **Regras:** somente contas DEMO. Não versionar `.env` nem `.env.b3`. Não fazer `git push` sem pedido explícito.
 > O repositório é público: não anotar aqui IP, usuário ou senha.
@@ -60,28 +60,28 @@ Execute na máquina do robô, na pasta do projeto.
 .\scripts\parar_b3.ps1
 ```
 
-- [ ] Conferir a base e criar uma branch:
+- [ ] Conferir a base:
 
 ```powershell
 git status --short
 git log -1 --format=%h
-git switch -c correcoes-controles
 ```
 
 O segundo comando deve mostrar `83ec86b`. Se houver arquivos modificados ou outro commit, **pare e revise antes de aplicar**.
 
 ### 3.2 Aplicar e testar
-- [ ] Copiar o patch para a pasta do projeto e rodar:
+- [ ] Baixar a branch corrigida e testar:
 
 ```powershell
-git apply --check correcoes-b3-ai-trader.patch
-git apply correcoes-b3-ai-trader.patch
+git fetch origin
+git switch correcoes-controles
+git log -1 --format=%h
 python -m pip install -r backend_api/requirements-dev.txt tzdata
 python -m ruff check .
 python -m pytest
 ```
 
-Se o `--check` mostrar erro, não force a aplicação. Use o patch original, sem abrir e salvar em editor: se as quebras de linha forem convertidas para o padrão do Windows, ele deixa de aplicar. Resultado esperado: `98 passed` e nenhum aviso do `ruff`.
+Resultado esperado: commit `d26553c`, `98 passed` e nenhum aviso do `ruff`.
 
 ### 3.3 Atualizar o EA nos dois terminais MT5
 - [ ] Copiar `mql5_bridge\PonteMacB3.mq5` para `MQL5\Experts` de cada terminal.
@@ -118,7 +118,7 @@ Se algum teste falhar, feche as posições direto no MT5, pare os serviços e an
 Com as posições fechadas e os serviços parados:
 
 ```powershell
-git apply -R correcoes-b3-ai-trader.patch
+git switch main
 ```
 
 Depois, recompile o EA anterior e reinicie os serviços. **A versão antiga ignora o bloqueio salvo do pânico.**
@@ -192,4 +192,4 @@ Não encontrei nenhum destes itens no código. Os dois primeiros podem ser feito
 
 ## 8. Texto para retomar com o Claude
 
-> Leia `HANDOFF_CORRECOES_CONTROLES_OPERADOR.md` e confira se o patch `correcoes-b3-ai-trader.patch` já foi aplicado. Se não foi, siga a seção 3 comigo, passo a passo. Se já foi, continue pelas seções 6 e 7. Somente contas DEMO e sem `git push`.
+> Leia `HANDOFF_CORRECOES_CONTROLES_OPERADOR.md` e confira se a branch `correcoes-controles` já está em uso na máquina do robô. Se não está, siga a seção 3 comigo, passo a passo. Se já está, continue pelas seções 6 e 7. Somente contas DEMO e sem `git push`.
