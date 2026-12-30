@@ -1054,10 +1054,18 @@ async def obter_configuracao_ativos() -> dict:
         z0_env = str(env.get(f"EXECUTOR_GIRO_HEDGE_ZERAR_0X0_{sym}") or "").strip().lower()
         zerar_0x0_sym = bool(h_at.get("zerar_0x0")) if "zerar_0x0" in h_at else (z0_env not in {"0", "false", "nao", "no", "off"})
 
+        macd_zero_ativos = {
+            a.strip().upper()
+            for a in str(env.get("EXECUTOR_MACD_ZERO_ATIVOS", "BTCUSD")).split(",")
+            if a.strip()
+        }
+        macd_zero_hab = sym in macd_zero_ativos
+
         itens.append({
             "ativo": sym,
             "autorizado": sym in autorizados,
             "giro_habilitado": giro_hab,
+            "macd_zero_habilitado": macd_zero_hab,
             "controle": str((controles_raw or {}).get(sym) or "PLAY").strip().upper(),
             "modo_telemetria": "REVERSAO" if sym in ativos_invertidos else "NORMAL",
             "mercado": {
@@ -1131,6 +1139,10 @@ async def obter_configuracao_ativos() -> dict:
             "corr_b3_ativa": eh_b3 and (env.get("PONTE_CORR_B3_ATIVA", "1") != "0"),
             "total_telemetria": len(autorizados),
             "total_giro": sum(1 for it in itens if it["giro_habilitado"]),
+            "total_macd_zero": sum(1 for it in itens if it["macd_zero_habilitado"]),
+            "macd_zero_ativos": [it["ativo"] for it in itens if it["macd_zero_habilitado"]],
+            "macd_stop_zero": str(env.get("EXECUTOR_MACD_STOP_ZERO", "1")).strip().lower() not in {"0", "false", "nao", "off"},
+            "macd_zero_lote": float(env.get("EXECUTOR_MACD_ZERO_LOTE", "0.5") or 0.5),
         },
         "ativos": itens,
         "atualizado_em": datetime.now(timezone.utc).isoformat(),

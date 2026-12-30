@@ -12,7 +12,7 @@ _CACHE_CSV_RESUMO: Dict[str, Any] = {"mtime": None, "dados": {}}
 
 
 REGRAS_GERAIS: Dict[str, Any] = {
-    "breakeven": "Acionado sempre na segunda parcial, em todos os ativos.",
+    "breakeven": "Acionado na 1ª parcial (com folga positiva), evitando devolver trades vencedores.",
     "entrada_padrao_contratos": 4,
     "distribuicao_entrada": "2 saem na primeira parcial, 1 na segunda, 1 carrega.",
     "metas": {
@@ -42,9 +42,9 @@ ATIVOS_LABORATORIO: List[Dict[str, Any]] = [
         "mercado": "Internacional",
         "meta": "+US$ 10 por operacao",
         "posicao_maxima_contratos": 4,
-        "primeira_parcial": "+5 pts, 50% (2 contratos)",
-        "segunda_parcial_breakeven": "+10 pts, 30% (1 contrato)",
-        "resto": "20% carrega (1 contrato) · Stop 20 pts",
+        "primeira_parcial": "+10 pts, 50% (2 ctrs) + BE (+1 pt)",
+        "segunda_parcial_breakeven": "+20 pts, 30% (1 contrato)",
+        "resto": "20% carrega (1 contrato) · Stop 10 pts",
         "trailing": "+25 pts (distância 8 pts)",
         "trailing_a_calibrar": False,
         "medicao_inicial": {
@@ -64,10 +64,10 @@ ATIVOS_LABORATORIO: List[Dict[str, Any]] = [
         "mercado": "B3",
         "meta": "+R$ 100 por contrato",
         "posicao_maxima_contratos": 4,
-        "primeira_parcial": "+60 pts, 50% (2 contratos)",
-        "segunda_parcial_breakeven": "+120 pts, 30% (1 contrato)",
-        "resto": "1 contrato carrega · Stop 200 pts",
-        "trailing": "+200 pts (distância 75 pts)",
+        "primeira_parcial": "+40 pts, 50% (2 ctrs) + BE (+5 pts)",
+        "segunda_parcial_breakeven": "+80 pts, 30% (1 contrato)",
+        "resto": "1 contrato carrega · Stop 65 pts",
+        "trailing": "+120 pts (distância 40 pts)",
         "trailing_a_calibrar": False,
         "medicao_inicial": {
             "disponivel": False,
@@ -83,10 +83,10 @@ ATIVOS_LABORATORIO: List[Dict[str, Any]] = [
         "mercado": "B3",
         "meta": "+R$ 100 por contrato",
         "posicao_maxima_contratos": 4,
-        "primeira_parcial": "+3 pts, 50% (2 contratos)",
-        "segunda_parcial_breakeven": "+5 pts, 30% (1 contrato)",
-        "resto": "1 contrato carrega · Stop 5 pts",
-        "trailing": "+6 pts (distância 2 pts)",
+        "primeira_parcial": "+2 pts, 50% (2 ctrs) + BE (+0.5 pt)",
+        "segunda_parcial_breakeven": "+4 pts, 30% (1 contrato)",
+        "resto": "1 contrato carrega · Stop 3 pts",
+        "trailing": "+5 pts (distância 1.5 pts)",
         "trailing_a_calibrar": False,
         "medicao_inicial": {
             "disponivel": False,
@@ -166,18 +166,18 @@ ATIVOS_LABORATORIO: List[Dict[str, Any]] = [
             },
         }
         for sym, desc, p1_txt, p2_txt, resto_txt, ts_txt in [
-            ("US500", "US500 (S&P 500 CFD)", "+3 pts, 50% (2 contratos)", "+6 pts, 30% (1 contrato)", "1 carrega · Stop 10 pts", "+12 pts (dist. 4 pts)"),
-            ("USDJPY", "USDJPY (Dolar / Iene)", "+0.025, 50% (2 contratos)", "+0.050, 30% (1 contrato)", "1 carrega · Stop 0.060", "+0.080 (dist. 0.025)"),
-            ("BTCUSD", "BTCUSD (Bitcoin / Dolar)", "+50 pts, 50% (2 contratos)", "+100 pts, 30% (1 contrato)", "1 carrega · Stop 180 pts", "+200 pts (dist. 75 pts)"),
-            ("XAUUSD", "XAUUSD (Ouro / Dolar)", "+1.5 pts, 50% (2 contratos)", "+3.0 pts, 30% (1 contrato)", "1 carrega · Stop 4.0 pts", "+5.0 pts (dist. 1.5 pts)"),
-            ("EURUSD", "EURUSD (Euro / Dolar)", "+0.0003, 50% (2 contratos)", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0008", "+0.0010 (dist. 0.0003)"),
-            ("GBPUSD", "GBPUSD (Libra / Dolar)", "+0.0003, 50% (2 contratos)", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0008", "+0.0010 (dist. 0.0003)"),
-            ("AUDUSD", "AUDUSD (Dolar Australiano / Dolar)", "+0.0003, 50% (2 contratos)", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0008", "+0.0010 (dist. 0.0003)"),
-            ("USDCAD", "USDCAD (Dolar / Dolar Canadense)", "+0.0003, 50% (2 contratos)", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0008", "+0.0010 (dist. 0.0003)"),
-            ("USDCHF", "USDCHF (Dolar / Franco Suico)", "+0.0003, 50% (2 contratos)", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0008", "+0.0010 (dist. 0.0003)"),
-            ("AUDJPY", "AUDJPY (Dolar Australiano / Iene)", "+0.025, 50% (2 contratos)", "+0.050, 30% (1 contrato)", "1 carrega · Stop 0.060", "+0.080 (dist. 0.025)"),
-            ("CADJPY", "CADJPY (Dolar Canadense / Iene)", "+0.025, 50% (2 contratos)", "+0.050, 30% (1 contrato)", "1 carrega · Stop 0.060", "+0.080 (dist. 0.025)"),
-            ("AUDCAD", "AUDCAD (Dolar Australiano / Canadense)", "+0.0003, 50% (2 contratos)", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0008", "+0.0010 (dist. 0.0003)"),
+            ("US500", "US500 (S&P 500 CFD)", "+3 pts, 50% (2 ctrs) + BE", "+6 pts, 30% (1 contrato)", "1 carrega · Stop 5 pts", "+10 pts (dist. 3 pts)"),
+            ("USDJPY", "USDJPY (Dolar / Iene)", "+0.025, 50% (2 ctrs) + BE", "+0.050, 30% (1 contrato)", "1 carrega · Stop 0.040", "+0.080 (dist. 0.025)"),
+            ("BTCUSD", "BTCUSD (Bitcoin / Dolar)", "+50 pts, 50% (2 ctrs) + BE", "+100 pts, 30% (1 contrato)", "1 carrega · Stop 70 pts", "+140 pts (dist. 45 pts)"),
+            ("XAUUSD", "XAUUSD (Ouro / Dolar)", "+1.0 pt, 50% (2 ctrs) + BE (+0.2)", "+2.0 pts, 30% (1 contrato)", "1 carrega · Stop 2.0 pts", "+4.0 pts (dist. 1.2 pts)"),
+            ("EURUSD", "EURUSD (Euro / Dolar)", "+0.0003, 50% (2 ctrs) + BE", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0005", "+0.0010 (dist. 0.0003)"),
+            ("GBPUSD", "GBPUSD (Libra / Dolar)", "+0.0003, 50% (2 ctrs) + BE", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0005", "+0.0010 (dist. 0.0003)"),
+            ("AUDUSD", "AUDUSD (Dolar Australiano / Dolar)", "+0.0003, 50% (2 ctrs) + BE", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0005", "+0.0010 (dist. 0.0003)"),
+            ("USDCAD", "USDCAD (Dolar / Dolar Canadense)", "+0.0003, 50% (2 ctrs) + BE", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0005", "+0.0010 (dist. 0.0003)"),
+            ("USDCHF", "USDCHF (Dolar / Franco Suico)", "+0.0003, 50% (2 ctrs) + BE", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0005", "+0.0010 (dist. 0.0003)"),
+            ("AUDJPY", "AUDJPY (Dolar Australiano / Iene)", "+0.025, 50% (2 ctrs) + BE", "+0.050, 30% (1 contrato)", "1 carrega · Stop 0.040", "+0.080 (dist. 0.025)"),
+            ("CADJPY", "CADJPY (Dolar Canadense / Iene)", "+0.025, 50% (2 ctrs) + BE", "+0.050, 30% (1 contrato)", "1 carrega · Stop 0.040", "+0.080 (dist. 0.025)"),
+            ("AUDCAD", "AUDCAD (Dolar Australiano / Canadense)", "+0.0003, 50% (2 ctrs) + BE", "+0.0006, 30% (1 contrato)", "1 carrega · Stop 0.0005", "+0.0010 (dist. 0.0003)"),
         ]
     ],
 ]

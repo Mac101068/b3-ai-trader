@@ -52,7 +52,8 @@ except Exception:  # pragma: no cover - fallback caso rode fora da raiz
     TICK_POR_ATIVO = {"WIN": 5.0, "IND": 5.0, "WDO": 0.5, "DOL": 0.5}
 
 MODOS_VALIDOS = ("OFF", "SUGERIR", "AUTO")
-REGIMES_VALIDOS = ("BAIXA", "NORMAL", "ALTA", "EXTREMO")
+REGIMES_VALIDOS = ("FECHADO", "BAIXA", "NORMAL", "ALTA", "EXTREMO")
+IDADE_VELA_FECHADO_S = 300.0     # > 5 min sem vela M1 nova + sem bricks = mercado fechado
 
 # Parametros de estabilidade (anti-serrote)
 JANELA_CURTA_M1 = 15        # ultimos 15 min
@@ -72,6 +73,7 @@ ESPACO_MAX = 4.0
 
 # Multiplicadores alvo por regime (somente aplicados se confirmados e clamped)
 PERFIL_REGIME: Dict[str, Dict[str, Any]] = {
+    "FECHADO": {"brick_mult": 1.00, "espaco_delta": 0.0, "seg_mult": 1.00, "pausar_extremo": False},
     "BAIXA":   {"brick_mult": 0.80, "espaco_delta": 0.0, "seg_mult": 0.85, "pausar_extremo": False},
     "NORMAL":  {"brick_mult": 1.00, "espaco_delta": 0.0, "seg_mult": 1.00, "pausar_extremo": False},
     "ALTA":    {"brick_mult": 1.35, "espaco_delta": 0.5, "seg_mult": 1.30, "pausar_extremo": False},
@@ -144,6 +146,7 @@ def calcular_metricas_frequencia(
     velas_m1: Optional[List[Dict[str, Any]]],
     telemetria: Optional[Dict[str, Any]],
     brick_ref: float,
+    agora_ts: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Calcula indicadores objetivos de frequencia e volatilidade do ativo."""
     tele = telemetria if isinstance(telemetria, dict) else {}
@@ -151,10 +154,14 @@ def calcular_metricas_frequencia(
     n = len(velas)
     ranges: List[float] = []
     fechamentos: List[float] = []
+    ultimo_ts_vela = 0.0
     for v in velas:
         h = _safe_float(v.get("h"))
         lo = _safe_float(v.get("l"))
         c = _safe_float(v.get("c"))
+        tv = _safe_float(v.get("t") or v.get("time"))
+        if tv > ultimo_ts_vela:
+            ultimo_ts_vela = tv
         if c > 0:
             fechamentos.append(c)
         if h > 0 and lo > 0 and h >= lo:
@@ -256,6 +263,14 @@ def calcular_metricas_frequencia(
     freq_score = round((0.60 * atr_ratio) + (0.40 * freq_ratio), 3)
     suficiente = (n >= MIN_VELAS_PARA_CLASSIFICAR) or (fonte_atr == "telemetria")
 
+    ts_ref = time.time() if agora_ts is None else float(agora_ts)
+    idade_vela_s = round(max(0.0, ts_ref - ultimo_ts_vela), 1) if ultimo_ts_vela > 0 else None
+    mercado_fechado = bool(tele.get("mercado_fechado")) or (
+        idade_vela_s is not None and idade_vela_s > IDADE_VELA_FECHADO_S and bricks_min_curto <= 0.0
+    ) or (
+        spread_ratio >= 2.50 and atr_ratio < 0.65 and bricks_min_curto <= 0.0
+    )
+
     return {
         "velas_m1": n,
         "last": round(last_px, 6) if last_px > 0 else 0.0,
@@ -274,12 +289,17 @@ def calcular_metricas_frequencia(
         "spread_bps": round(spread_bps, 3),
         "custo_rt_bps": round(custo_rt, 3),
         "spread_ratio": round(spread_ratio, 2),
+        "idade_vela_s": idade_vela_s,
+        "mercado_fechado": mercado_fechado,
         "amostra_suficiente": suficiente,
     }
 
 
 def classificar_regime(metricas: Dict[str, Any]) -> Tuple[str, str]:
     """Classifica o regime bruto e devolve (regime, motivo)."""
+    if metricas.get("mercado_fechado"):
+        return "FECHADO", "mercado_fechado_ou_sem_ticks"
+
     if not metricas.get("amostra_suficiente"):
         return "NORMAL", "amostra_insuficiente"
 
@@ -483,7 +503,7 @@ class AutoCalibrador:
                 "sugerido": st.sugerido,
             }
 
-        metricas = calcular_metricas_frequencia(sym, velas_m1, telemetria, brick_base)
+        metricas = calcular_metricas_frequencia(sym, velas_m1, telemetria, brick_base, agora_ts=ts)
         regime_bruto, motivo_bruto = classificar_regime(metricas)
         sugerido = calcular_parametros_regime(
             sym, regime_bruto, brick_base, espaco_base, seg_base, metricas
@@ -498,11 +518,11 @@ class AutoCalibrador:
 
         tempo_no_candidato = ts - st.candidato_desde if st.candidato_desde > 0 else 0.0
         cooldown_nec = (
-            self.cooldown_extremo_s if regime_bruto == "EXTREMO" else self.cooldown_s
+            self.cooldown_extremo_s if regime_bruto in ("EXTREMO", "FECHADO") else self.cooldown_s
         )
         desde_ultimo = (ts - st.ultimo_ajuste_ts) if st.ultimo_ajuste_ts > 0 else 1e9
         confirmacao_nec = (
-            min(self.confirmacao_s, 60.0) if regime_bruto == "EXTREMO" else self.confirmacao_s
+            min(self.confirmacao_s, 60.0) if regime_bruto in ("EXTREMO", "FECHADO") else self.confirmacao_s
         )
 
         trocou = False

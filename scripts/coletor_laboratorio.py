@@ -39,21 +39,21 @@ COLUNAS = [
 ]
 
 REGRAS_SAIDA = {
-    "USTEC": {"p1": 5.0, "p2": 10.0, "trailing_gatilho": 25.0, "trailing_dist": 8.0, "stop": 20.0},
-    "US500": {"p1": 3.0, "p2": 6.0, "trailing_gatilho": 12.0, "trailing_dist": 4.0, "stop": 10.0},
-    "WING27": {"p1": 60.0, "p2": 120.0, "trailing_gatilho": 200.0, "trailing_dist": 75.0, "stop": 200.0},
-    "WDOF27": {"p1": 3.0, "p2": 5.0, "trailing_gatilho": 6.0, "trailing_dist": 2.0, "stop": 5.0},
-    "BTCUSD": {"p1": 50.0, "p2": 100.0, "trailing_gatilho": 200.0, "trailing_dist": 75.0, "stop": 180.0},
-    "XAUUSD": {"p1": 1.5, "p2": 3.0, "trailing_gatilho": 5.0, "trailing_dist": 1.5, "stop": 4.0},
-    "EURUSD": {"p1": 0.0003, "p2": 0.0006, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0008},
-    "GBPUSD": {"p1": 0.0003, "p2": 0.0006, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0008},
-    "AUDUSD": {"p1": 0.0003, "p2": 0.0006, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0008},
-    "USDCAD": {"p1": 0.0003, "p2": 0.0006, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0008},
-    "USDCHF": {"p1": 0.0003, "p2": 0.0006, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0008},
-    "AUDCAD": {"p1": 0.0003, "p2": 0.0006, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0008},
-    "USDJPY": {"p1": 0.025, "p2": 0.050, "trailing_gatilho": 0.080, "trailing_dist": 0.025, "stop": 0.060},
-    "AUDJPY": {"p1": 0.025, "p2": 0.050, "trailing_gatilho": 0.080, "trailing_dist": 0.025, "stop": 0.060},
-    "CADJPY": {"p1": 0.025, "p2": 0.050, "trailing_gatilho": 0.080, "trailing_dist": 0.025, "stop": 0.060},
+    "USTEC": {"p1": 10.0, "p2": 20.0, "be_na_p1": True, "be_offset": 1.0, "trailing_gatilho": 25.0, "trailing_dist": 8.0, "stop": 10.0},
+    "US500": {"p1": 3.0, "p2": 6.0, "be_na_p1": True, "be_offset": 0.5, "trailing_gatilho": 10.0, "trailing_dist": 3.0, "stop": 5.0},
+    "WING27": {"p1": 40.0, "p2": 80.0, "be_na_p1": True, "be_offset": 5.0, "trailing_gatilho": 120.0, "trailing_dist": 40.0, "stop": 65.0},
+    "WDOF27": {"p1": 2.0, "p2": 4.0, "be_na_p1": True, "be_offset": 0.5, "trailing_gatilho": 5.0, "trailing_dist": 1.5, "stop": 3.0},
+    "BTCUSD": {"p1": 50.0, "p2": 100.0, "be_na_p1": True, "be_offset": 5.0, "trailing_gatilho": 140.0, "trailing_dist": 45.0, "stop": 70.0},
+    "XAUUSD": {"p1": 1.0, "p2": 2.0, "be_na_p1": True, "be_offset": 0.2, "trailing_gatilho": 4.0, "trailing_dist": 1.2, "stop": 2.0},
+    "EURUSD": {"p1": 0.0003, "p2": 0.0006, "be_na_p1": True, "be_offset": 0.00005, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0005},
+    "GBPUSD": {"p1": 0.0003, "p2": 0.0006, "be_na_p1": True, "be_offset": 0.00005, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0005},
+    "AUDUSD": {"p1": 0.0003, "p2": 0.0006, "be_na_p1": True, "be_offset": 0.00005, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0005},
+    "USDCAD": {"p1": 0.0003, "p2": 0.0006, "be_na_p1": True, "be_offset": 0.00005, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0005},
+    "USDCHF": {"p1": 0.0003, "p2": 0.0006, "be_na_p1": True, "be_offset": 0.00005, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0005},
+    "AUDCAD": {"p1": 0.0003, "p2": 0.0006, "be_na_p1": True, "be_offset": 0.00005, "trailing_gatilho": 0.0010, "trailing_dist": 0.0003, "stop": 0.0005},
+    "USDJPY": {"p1": 0.025, "p2": 0.050, "be_na_p1": True, "be_offset": 0.005, "trailing_gatilho": 0.080, "trailing_dist": 0.025, "stop": 0.040},
+    "AUDJPY": {"p1": 0.025, "p2": 0.050, "be_na_p1": True, "be_offset": 0.005, "trailing_gatilho": 0.080, "trailing_dist": 0.025, "stop": 0.040},
+    "CADJPY": {"p1": 0.025, "p2": 0.050, "be_na_p1": True, "be_offset": 0.005, "trailing_gatilho": 0.080, "trailing_dist": 0.025, "stop": 0.040},
 }
 
 
@@ -83,6 +83,8 @@ def _simular_regras(ativo: str, entrada: float, sinal: float, pontos: list) -> d
     w1, w2, w_resto = 0.50, 0.30, 0.20
     p1 = regra["p1"]
     p2 = regra["p2"]
+    be_na_p1 = bool(regra.get("be_na_p1"))
+    be_offset = float(regra.get("be_offset") or 0.0)
     t_gat = regra["trailing_gatilho"]
     t_dist = regra["trailing_dist"]
     stop = regra["stop"]
@@ -112,6 +114,8 @@ def _simular_regras(ativo: str, entrada: float, sinal: float, pontos: list) -> d
         if not p1_hit and fav >= p1:
             p1_hit = 1
             pnl_realizado += w1 * p1
+            if be_na_p1:
+                be_hit = 1
         if not p2_hit and fav >= p2:
             p2_hit = 1
             be_hit = 1
@@ -124,7 +128,9 @@ def _simular_regras(ativo: str, entrada: float, sinal: float, pontos: list) -> d
             pnl_realizado += w_resto * fav
             status = "trailing"
             break
-        if be_hit and fav <= 0.0:
+        if be_hit and fav <= be_offset:
+            w_aberto = (0.0 if p1_hit else w1) + (0.0 if p2_hit else w2) + w_resto
+            pnl_realizado += w_aberto * be_offset
             status = "breakeven"
             break
         if not be_hit and stop is not None and fav <= -stop:

@@ -13,26 +13,27 @@ PADRAO_SEGURANCA_USD: Dict[str, float] = {
     "trailing_distancia_usd": 4.0,
 }
 
-# Defaults calibrados por caracteristica real (volatilidade, tick, valor/ponto e lote tipico).
+# Defaults calibrados por caracteristica real (volatilidade, tick, valor/ponto e lote tipico)
+# + auditoria de 3.052 trades (BE antecipado na 1a parcial + trailing/stop mais curtos).
 PADRAO_SEGURANCA_POR_ATIVO: Dict[str, Dict[str, float]] = {
-    # Ouro (lote tipico 0.01-0.02 -> ~US$ 1-2 por dolar de movimento)
-    "XAUUSD": {"break_even_usd": 4.0, "trailing_gatilho_usd": 8.0, "trailing_distancia_usd": 4.0},
-    # Indices EUA (USTEC 0.10 -> US$ 0.10/pt; antes 5/10 exigia 50/100 pts!)
-    "USTEC":  {"break_even_usd": 2.0, "trailing_gatilho_usd": 4.0, "trailing_distancia_usd": 2.0},
-    "US500":  {"break_even_usd": 2.0, "trailing_gatilho_usd": 4.0, "trailing_distancia_usd": 2.0},
-    # Cripto (BTCUSD 0.01 -> US$ 0.01/US$ 1; antes 5/10 exigia US$ 500/1.000!)
-    "BTCUSD": {"break_even_usd": 2.5, "trailing_gatilho_usd": 5.0, "trailing_distancia_usd": 2.5},
-    # Forex majors/crosses (0.06-0.14 lot -> cobre comissao e ruido tipico)
-    "EURUSD": {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 4.0},
-    "GBPUSD": {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 4.0},
-    "AUDUSD": {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 4.0},
-    "AUDCAD": {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 4.0},
-    "USDCAD": {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 4.0},
-    "USDCHF": {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 4.0},
-    "USDJPY": {"break_even_usd": 5.0, "trailing_gatilho_usd": 10.0, "trailing_distancia_usd": 4.0},
-    # B3 (em BRL / R$): WIN 1 ctr = R$ 0,20/pt (100/175/75 pts); WDO 1 ctr = R$ 10/pt (3/5/2 pts)
-    "WIN":    {"break_even_usd": 20.0, "trailing_gatilho_usd": 35.0, "trailing_distancia_usd": 15.0},
-    "WDO":    {"break_even_usd": 30.0, "trailing_gatilho_usd": 50.0, "trailing_distancia_usd": 20.0},
+    # Ouro (lote tipico 0.01 -> ~US$ 1/pt; MFE mediano ~3 pts; BE em +1.5 pts)
+    "XAUUSD": {"break_even_usd": 1.5, "trailing_gatilho_usd": 3.5, "trailing_distancia_usd": 1.2},
+    # Indices EUA (USTEC 0.10 -> US$ 0.10/pt -> BE +10 pts, TS +25 pts, dist 8 pts)
+    "USTEC":  {"break_even_usd": 1.0, "trailing_gatilho_usd": 2.5, "trailing_distancia_usd": 0.8},
+    "US500":  {"break_even_usd": 1.5, "trailing_gatilho_usd": 3.0, "trailing_distancia_usd": 1.0},
+    # Cripto (BTCUSD 0.01 -> US$ 0.01/US$ 1 -> BE +100 pts, TS +250 pts, dist 90 pts)
+    "BTCUSD": {"break_even_usd": 1.0, "trailing_gatilho_usd": 2.5, "trailing_distancia_usd": 0.9},
+    # Forex majors/crosses (0.06-0.14 lot -> trava lucro antes da reversao)
+    "EURUSD": {"break_even_usd": 2.5, "trailing_gatilho_usd": 5.0, "trailing_distancia_usd": 2.0},
+    "GBPUSD": {"break_even_usd": 2.5, "trailing_gatilho_usd": 5.0, "trailing_distancia_usd": 2.0},
+    "AUDUSD": {"break_even_usd": 2.5, "trailing_gatilho_usd": 5.0, "trailing_distancia_usd": 2.0},
+    "AUDCAD": {"break_even_usd": 2.5, "trailing_gatilho_usd": 5.0, "trailing_distancia_usd": 2.0},
+    "USDCAD": {"break_even_usd": 2.5, "trailing_gatilho_usd": 5.0, "trailing_distancia_usd": 2.0},
+    "USDCHF": {"break_even_usd": 2.5, "trailing_gatilho_usd": 5.0, "trailing_distancia_usd": 2.0},
+    "USDJPY": {"break_even_usd": 2.5, "trailing_gatilho_usd": 5.0, "trailing_distancia_usd": 2.0},
+    # B3 (em BRL / R$): WIN 1 ctr = R$ 0,20/pt (60/125/45 pts); WDO 1 ctr = R$ 10/pt (2/4/1.5 pts)
+    "WIN":    {"break_even_usd": 12.0, "trailing_gatilho_usd": 25.0, "trailing_distancia_usd": 9.0},
+    "WDO":    {"break_even_usd": 20.0, "trailing_gatilho_usd": 40.0, "trailing_distancia_usd": 15.0},
 }
 
 

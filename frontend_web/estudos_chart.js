@@ -158,14 +158,19 @@
             // Lote padrão do projeto: 0.01 (1 oz) -> 1 USD por $1 de variação
             return `${sinal}US$ ${fmtNum(absDelta * 1.0, 2)} (0.01)`;
         }
+        if (sym === "USTEC" || sym === "US500" || sym === "HK50" || sym === "BTCUSD") {
+            return `${sinal}US$ ${fmtNum(absDelta * 1.0, 2)} (1.0)`;
+        }
         if (/^(EUR|GBP|AUD|NZD|USD|CAD|CHF).{3}$/.test(sym)) {
             // 0.1 lote = 10.000 unidades
             if (sym.endsWith("USD")) {
                 return `${sinal}US$ ${fmtNum(absDelta * 10000, 2)} (0.1)`;
             }
-            const ref = Number(ctx.lastPrice) || 1;
-            if (ref > 0) {
-                return `${sinal}US$ ${fmtNum((absDelta / ref) * 10000, 2)} (0.1)`;
+            if (sym.startsWith("USD")) {
+                const ref = Number(ctx.lastPrice) || 1;
+                if (ref > 0) {
+                    return `${sinal}US$ ${fmtNum((absDelta / ref) * 10000, 2)} (0.1)`;
+                }
             }
         }
         return null;
@@ -624,10 +629,15 @@
         if (ehIndiceB3(sym)) return `${sinal}R$ ${fmtNum(absDelta * 0.2 * lt, 2)}`;
         if (ehDolarB3(sym)) return `${sinal}R$ ${fmtNum(absDelta * 10.0 * lt, 2)}`;
         if (sym === "XAUUSD") return `${sinal}US$ ${fmtNum(absDelta * 100.0 * lt, 2)}`;
+        if (sym === "USTEC" || sym === "US500" || sym === "HK50" || sym === "BTCUSD") {
+            return `${sinal}US$ ${fmtNum(absDelta * 1.0 * lt, 2)}`;
+        }
         if (/^(EUR|GBP|AUD|NZD|USD|CAD|CHF).{3}$/.test(sym)) {
             if (sym.endsWith("USD")) return `${sinal}US$ ${fmtNum(absDelta * 100000.0 * lt, 2)}`;
-            const ref = Number(ctx.lastPrice) || 1;
-            if (ref > 0) return `${sinal}US$ ${fmtNum((absDelta / ref) * 100000.0 * lt, 2)}`;
+            if (sym.startsWith("USD")) {
+                const ref = Number(ctx.lastPrice) || 1;
+                if (ref > 0) return `${sinal}US$ ${fmtNum((absDelta / ref) * 100000.0 * lt, 2)}`;
+            }
         }
         return null;
     }

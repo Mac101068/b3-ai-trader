@@ -1666,22 +1666,26 @@ class GiroRenko:
             gain = float(h.get("gain") or h.get("brick") or 0.0) if h else float(spec["gain"])
             if tick <= 0 or gain <= 0:
                 continue
-            soma_lt = sum(_float(p.get("lote")) or 1.0 for p in lista)
-            if soma_lt <= 0:
-                continue
-            pm = sum(_float(p.get("preco_entrada")) * (_float(p.get("lote")) or 1.0) for p in lista) / soma_lt
-            s = 1.0 if lado == "COMPRA" else -1.0
-            tp_pm = _no_ponto(pm + s * gain, tick)
-            tol = max(tick * 0.5, 1e-6)
             elegiveis = [
                 p for p in lista
                 if not (tickets_ignorados and int(p.get("ticket") or 0) in tickets_ignorados)
             ]
+            if not elegiveis:
+                continue
+            soma_lt = sum(_float(p.get("lote")) or 1.0 for p in elegiveis)
+            if soma_lt <= 0:
+                continue
+            pm = sum(_float(p.get("preco_entrada")) * (_float(p.get("lote")) or 1.0) for p in elegiveis) / soma_lt
+            s = 1.0 if lado == "COMPRA" else -1.0
+            tp_pm = _no_ponto(pm + s * gain, tick)
+            tol = max(tick * 0.5, 1e-6)
             if any(abs(_float(p.get("alvo")) - tp_pm) > tol for p in elegiveis):
                 pendentes.append((sym, lado, tp_pm))
                 if h and isinstance(h.get("abertas"), list):
                     for x in h["abertas"]:
-                        if x.get("lado") == lado:
+                        if x.get("lado") == lado and not (
+                            tickets_ignorados and int(x.get("id") or 0) in tickets_ignorados
+                        ):
                             x["preco_alvo"] = tp_pm
         return pendentes
 

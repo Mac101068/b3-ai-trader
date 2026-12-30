@@ -661,35 +661,13 @@
             return { linha, hist };
         }
 
-        // Histograma MACD calculado nas mesmas barras do grafico de preco.
+        // Histograma MACD calculado nas mesmas barras do grafico de preco (blocos Renko ou velas).
         function seriesMacdAlinhadas(histAtivo, barTimes) {
             const valoresBarra = new Array(barTimes.length).fill(null);
-            if (tipoGraficoSelecionado === "renko") {
-                const velas = (histAtivo.velas1m || [])
-                    .filter((v) => v && Number(v.time) > 0 && Number(v.close) > 0)
-                    .slice()
-                    .sort((a, b) => Number(a.time) - Number(b.time));
-                if (velas.length >= 2) {
-                    const macdM1 = macdLinhaEHistograma(velas.map((v) => Number(v.close))).hist;
-                    const temposM1 = velas.map((v) => paraTempoGrafico(Number(v.time)));
-                    let j = -1;
-                    let ultimoVal = null;
-                    for (let i = 0; i < barTimes.length; i++) {
-                        const bt = Number(barTimes[i]);
-                        while (j + 1 < temposM1.length && temposM1[j + 1] <= bt) {
-                            j++;
-                            ultimoVal = macdM1[j];
-                        }
-                        if (ultimoVal !== null) valoresBarra[i] = ultimoVal;
-                    }
-                }
-            }
-            if (valoresBarra.every((v) => v === null)) {
-                const closes = fechamentosDasBarras(histAtivo, barTimes);
-                const hist = macdLinhaEHistograma(closes).hist;
-                for (let i = 0; i < barTimes.length && i < hist.length; i++) {
-                    valoresBarra[i] = hist[i];
-                }
+            const closes = fechamentosDasBarras(histAtivo, barTimes);
+            const hist = macdLinhaEHistograma(closes).hist;
+            for (let i = 0; i < barTimes.length && i < hist.length; i++) {
+                valoresBarra[i] = hist[i];
             }
             return valoresBarra;
         }
@@ -2319,9 +2297,10 @@
                     lote: somaLt,
                     origem: "MANUAL",
                 } : null;
+                const sufixoGiroMan = temGiroMesmoLado ? " · no GIRO" : "";
                 const tituloMan = grp.length > 1
-                    ? `MAN ${compra ? "C" : "V"} ${grp.length}x PM (${loteTxt}) (${pnlTxt})`
-                    : `MAN ${compra ? "C" : "V"} ${loteTxt} (${pnlTxt})`;
+                    ? `MAN ${compra ? "C" : "V"} ${grp.length}x PM (${loteTxt}) (${pnlTxt}${sufixoGiroMan})`
+                    : `MAN ${compra ? "C" : "V"} ${loteTxt} (${pnlTxt}${sufixoGiroMan})`;
                 if (isFinite(pmMan) && pmMan > 0) {
                     linhas.push({
                         price: pmMan,
@@ -4308,8 +4287,13 @@
 
             setTxt("acfg-perfil", `${perfil.mercado || "--"} · DEMO ${perfil.conta_demo || "--"}`);
             setTxt("acfg-moeda", `Moeda: ${moeda} (${perfil.simbolo_moeda || "$"})`);
-            setTxt("acfg-estrategias", `${perfil.total_telemetria || 0} Telemetria · ${perfil.total_giro || 0} Giro`);
-            setTxt("acfg-estrategias-sub", `Modo Giro: ${perfil.giro_modo || "hedge_b3"}`);
+            const macdAtivos = Array.isArray(perfil.macd_zero_ativos) ? perfil.macd_zero_ativos : [];
+            const macdQtd = Number(perfil.total_macd_zero) || macdAtivos.length || 0;
+            const macdTxt = macdQtd > 0
+                ? `${macdAtivos.join(", ")}${perfil.macd_stop_zero === false ? " (saída 0 OFF)" : " (1º bloco + saída 0)"}`
+                : "desligado";
+            setTxt("acfg-estrategias", `${perfil.total_telemetria || 0} Telemetria · ${perfil.total_giro || 0} Giro · ${macdQtd} MACD Zero`);
+            setTxt("acfg-estrategias-sub", `Modo Giro: ${perfil.giro_modo || "hedge_b3"} · MACD Zero: ${macdTxt}`);
             setTxt("acfg-score", `Score mín.: ${perfil.score_minimo ?? "--"} / 100`);
             setTxt("acfg-score-sub", perfil.corr_b3_ativa ? "Correlação Inversa WIN×WDO: ON" : "Volume real + VWAP + ATR + M5");
             setTxt("acfg-giro-prot", `${perfil.giro_max_lado || 5}×${perfil.giro_max_lado || 5} · Espaço ${perfil.giro_espaco_bricks || 2}× brick`);
@@ -4348,6 +4332,9 @@
                 const badgeGiro = it.giro_habilitado
                     ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-500/20 text-sky-300">GIRO ON</span>`
                     : `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-700/40 text-slate-400">GIRO OFF</span>`;
+                const badgeMacdZero = it.macd_zero_habilitado
+                    ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300" title="Estratégia MACD_ZERO: entra no 1º bloco após cruzamento e sai ao cruzar zero">MACD 0 ON</span>`
+                    : "";
                 const badgeModo = ehRev
                     ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300">REVERSÃO</span>`
                     : `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-600/30 text-slate-200">NORMAL</span>`;
@@ -4360,7 +4347,7 @@
                     <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#2a2a2a]">
                         <div class="flex flex-wrap items-center gap-2">
                             <span class="text-base font-extrabold font-mono text-white">${sym}</span>
-                            ${badgeTele}${badgeGiro}${badgeModo}
+                            ${badgeTele}${badgeGiro}${badgeMacdZero}${badgeModo}
                             <span class="text-xs font-mono text-slate-300 ml-1">Preço: <strong>${m.preco > 0 ? formatarPreco(m.preco) : "--"}</strong></span>
                             <span class="text-[11px] font-mono text-[#9aa0a6]">Spread: ${m.spread_bps != null ? m.spread_bps + " bps" : "--"}</span>
                             <span class="text-[11px] font-mono text-[#9aa0a6]">ATR 1m: ${m.atr_m1_bps != null ? m.atr_m1_bps + " bps" : "--"}</span>
@@ -6030,19 +6017,24 @@
         const boletaFila = [];
         async function boletaPost(url, payload, msgOk) {
             if (boletaOcupada) {
-                if (boletaFila.length < 3) {
+                if (boletaFila.length < 5) {
                     boletaFila.push({ url, payload, msgOk });
                     boletaStatus(`Na fila (${boletaFila.length})...`, "text-amber-300");
+                } else {
+                    boletaStatus("Fila cheia, aguarde 1s...", "text-[#ff3b30]");
                 }
                 return;
             }
             boletaSetOcupada(true);
             boletaStatus("Enviando ao MT5...", "text-amber-300");
+            const ctrl = new AbortController();
+            const timerAbort = setTimeout(() => ctrl.abort(), 8000);
             try {
                 const resp = await fetch(url, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(payload),
+                    signal: ctrl.signal,
                 });
                 const dados = await resp.json().catch(() => ({}));
                 if (!resp.ok) throw new Error(dados.detail || dados.erro || `HTTP ${resp.status}`);
@@ -6056,10 +6048,14 @@
                     atualizarBoletaProfit();
                 }
             } catch (e) {
-                const errTxt = `Erro: ${e && e.message || e}`;
+                const msgErr = (e && e.name === "AbortError")
+                    ? "Tempo esgotado (8s) aguardando resposta do MT5"
+                    : (e && e.message) || e;
+                const errTxt = `Erro: ${msgErr}`;
                 boletaStatus(errTxt, "text-[#ff3b30]");
                 adicionarLog("BOLETA", errTxt);
             } finally {
+                clearTimeout(timerAbort);
                 boletaSetOcupada(false);
                 if (boletaFila.length > 0) {
                     const prox = boletaFila.shift();

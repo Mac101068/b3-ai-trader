@@ -185,6 +185,28 @@ MACD_SHADOW_TTL_S = int(os.getenv("PONTE_MACD_SHADOW_TTL_S", "900"))
 MACD_SHADOW_SALVO_S = float(os.getenv("PONTE_MACD_SHADOW_SALVO_S", "5.0"))
 CHAVE_MACD_SHADOW = "b3:indicadores:macd:shadow"
 CHAVE_MACD_SHADOW_STATE = "b3:indicadores:macd:shadow:state"
+CHAVE_CONFIG_RENKO = "b3:config:renko"
+
+BRICK_PADRAO_MACD: Dict[str, float] = {
+    "USTEC": 5.0,
+    "US500": 0.5,
+    "HK50": 15.0,
+    "BTCUSD": 15.0,
+    "XAUUSD": 3.5,
+    "USDJPY": 0.09,
+    "AUDJPY": 0.09,
+    "CADJPY": 0.09,
+    "AUDUSD": 0.0004,
+    "AUDCAD": 0.0005,
+    "GBPUSD": 0.0008,
+    "USDCAD": 0.0007,
+    "USDCHF": 0.0005,
+    "EURUSD": 0.0006,
+    "WIN": 75.0,
+    "IND": 75.0,
+    "WDO": 3.0,
+    "DOL": 3.0,
+}
 
 # Nomes aceitos para o mesmo ativo (o MT5 manda o simbolo cru).
 ALIASES_ATIVOS = {
@@ -272,6 +294,10 @@ class PonteMacOS:
         self._velas_m1: Dict[str, Dict[int, tuple]] = {}
         # EMA do indicador de direcao (estilo MACD) por ativo: fluxo liquido suavizado.
         self._ema_macd: Dict[str, Dict[str, float]] = {}
+        # Tijolos Renko por ativo para o indicador MACD baseado em bloco (sem depender de M1).
+        self._renko_cfg: Dict[str, Any] = {}
+        self._renko_cfg_ts = 0.0
+        self._renko_macd: Dict[str, Dict[str, Any]] = {}
         # Modo sombra F0: MACD incremental por tick por ativo, com estado persistido.
         self._macd_shadow: Dict[str, MACDCalculator] = {}
         self._macd_shadow_salvo: Dict[str, float] = {}
@@ -614,18 +640,122 @@ class PonteMacOS:
             res["ajuste_score"] = 0.0
         return res
 
-    def indicador_direcao(self, ativo: str, janela_recente: List[Dict[str, Any]]) -> Dict[str, float]:
-        """MACD classico (12/26/9) sobre os fechamentos das velas M1.
+    async def ler_config_renko(self) -> Dict[str, Any]:
+        agora = time.monotonic()
+        if self._renko_cfg_ts and agora - self._renko_cfg_ts < CACHE_CONFIG_S:
+            return self._renko_cfg
+        dados: Dict[str, Any] = {}
+        try:
+            tipo = await self.redis.type(CHAVE_CONFIG_RENKO)
+            if isinstance(tipo, bytes):
+                tipo = tipo.decode("utf-8", errors="ignore")
+            if tipo == "hash":
+                hmap = await self.redis.hgetall(CHAVE_CONFIG_RENKO)
+                blocos: Dict[str, float] = {}
+                for k, v in (hmap or {}).items():
+                    ks = k.decode("utf-8", errors="ignore") if isinstance(k, bytes) else str(k)
+                    vs = v.decode("utf-8", errors="ignore") if isinstance(v, bytes) else str(v)
+                    try:
+                        fv = float(vs)
+                        if fv > 0:
+                            blocos[ks.strip().upper()] = fv
+                    except (TypeError, ValueError):
+                        pass
+                dados = {"blocos_custom": blocos}
+            elif tipo == "string":
+                dados = await self._ler_cache(CHAVE_CONFIG_RENKO, self._renko_cfg, 0.0)
+        except Exception as exc:
+            logger.warning("erro ao ler %s: %s", CHAVE_CONFIG_RENKO, exc)
+            return self._renko_cfg
+        if dados:
+            self._renko_cfg = dados
+            self._renko_cfg_ts = agora
+        return self._renko_cfg
 
-        Usa a mesma serie de fechamentos do grafico, sem fluxo de agressao.
+    def _brick_para_ativo(self, ativo: str, preco: float) -> float:
+        sym = (ativo or "").strip().upper()
+        cfg = self._renko_cfg if isinstance(self._renko_cfg, dict) else {}
+        for campo in ("blocos_custom", "blocos"):
+            mapa = cfg.get(campo)
+            if isinstance(mapa, dict) and sym in mapa:
+                try:
+                    val = float(mapa[sym])
+                    if val > 0:
+                        return val
+                except (TypeError, ValueError):
+                    pass
+        if sym in BRICK_PADRAO_MACD:
+            return BRICK_PADRAO_MACD[sym]
+        for pref, val in (("WIN", 75.0), ("IND", 75.0), ("WDO", 3.0), ("DOL", 3.0), ("BTC", 15.0)):
+            if sym.startswith(pref):
+                return val
+        return max(1e-5, preco * 0.0005) if preco > 0 else 1.0
+
+    def _atualizar_renko_macd(self, ativo: str, preco: float, brick: float) -> int:
+        """Atualiza a serie de fechamentos de blocos Renko do ativo e devolve o indice do bloco atual."""
+        if preco <= 0.0 or brick <= 0.0:
+            return 0
+        st = self._renko_macd.get(ativo)
+        if st is None or abs(float(st.get("brick") or 0.0) - brick) > 1e-9:
+            closes: Deque[float] = deque(maxlen=240)
+            mapa = self._velas_m1.get(ativo) or {}
+            hist_closes = [
+                float(v[3])
+                for _, v in sorted(mapa.items())
+                if isinstance(v, (tuple, list)) and len(v) >= 4 and float(v[3]) > 0.0
+            ]
+            ref = round(hist_closes[0] / brick) * brick if hist_closes else round(preco / brick) * brick
+            idx = 0
+            for px in hist_closes[1:]:
+                passos = 0
+                while px >= ref + brick - 1e-9 and passos < 100:
+                    ref += brick
+                    closes.append(ref)
+                    idx += 1
+                    passos += 1
+                passos = 0
+                while px <= ref - brick + 1e-9 and passos < 100:
+                    ref -= brick
+                    closes.append(ref)
+                    idx += 1
+                    passos += 1
+            st = {"brick": brick, "ref": ref, "closes": closes, "idx": idx}
+            self._renko_macd[ativo] = st
+
+        ref = float(st["ref"])
+        closes = st["closes"]
+        idx = int(st["idx"])
+        passos = 0
+        while preco >= ref + brick - 1e-9 and passos < 50:
+            ref += brick
+            closes.append(ref)
+            idx += 1
+            passos += 1
+        passos = 0
+        while preco <= ref - brick + 1e-9 and passos < 50:
+            ref -= brick
+            closes.append(ref)
+            idx += 1
+            passos += 1
+        st["ref"] = ref
+        st["idx"] = idx
+        return idx
+
+    def indicador_direcao(self, ativo: str, janela_recente: List[Dict[str, Any]]) -> Dict[str, float]:
+        """MACD classico (12/26/9) sobre os fechamentos dos blocos Renko do ativo.
+
+        Usa o tamanho de bloco (brick) de cada ativo; recorre a M1 apenas enquanto nao ha blocos.
         Positivo = histograma comprador; negativo = histograma vendedor.
         """
-        mapa = self._velas_m1.get(ativo) or {}
-        closes = [
-            float(v[3])
-            for _, v in sorted(mapa.items())
-            if isinstance(v, (tuple, list)) and len(v) >= 4 and float(v[3]) > 0.0
-        ]
+        st_renko = self._renko_macd.get(ativo)
+        closes = list(st_renko["closes"]) if st_renko and st_renko.get("closes") else []
+        if len(closes) < 2:
+            mapa = self._velas_m1.get(ativo) or {}
+            closes = [
+                float(v[3])
+                for _, v in sorted(mapa.items())
+                if isinstance(v, (tuple, list)) and len(v) >= 4 and float(v[3]) > 0.0
+            ]
         if not closes:
             return {"macd": 0.0, "sinal": 0.0, "hist": 0.0}
         alpha_fast = 2.0 / (12.0 + 1.0)
@@ -674,7 +804,11 @@ class PonteMacOS:
         agora = time.monotonic()
         if ts and agora - ts < CACHE_CONFIG_S:
             return atual
-        bruto = await self.redis.get(chave)
+        try:
+            bruto = await self.redis.get(chave)
+        except Exception as exc:
+            logger.warning("erro ao ler cache %s: %s", chave, exc)
+            return atual
         if bruto is None:
             return {}
         try:
@@ -1198,6 +1332,9 @@ class PonteMacOS:
         # Cripto negocia 24h; os demais seguem a janela da B3.
         ignorar_horario = os.getenv("PONTE_IGNORAR_HORARIO", "").lower() in {"1", "true", "sim", "yes"}
         dentro = True if (mercado_24h(ativo) or ignorar_horario) else dentro_do_horario_b3()
+        await self.ler_config_renko()
+        brick_ativo = self._brick_para_ativo(ativo, float(snapshot.get("last") or 0.0))
+        renko_idx = self._atualizar_renko_macd(ativo, float(snapshot.get("last") or 0.0), brick_ativo)
         _recente = list(janela)[-JANELA_AGRESSAO_TICKS:]
         _ind = self.indicador_direcao(ativo, _recente)
 
@@ -1244,6 +1381,8 @@ class PonteMacOS:
         payload["macd"] = _ind["macd"]
         payload["macd_sinal"] = _ind["sinal"]
         payload["direcao_macd"] = _ind["hist"]
+        payload["renko_tijolo_idx"] = renko_idx
+        payload["renko_brick"] = brick_ativo
 
         # F0 sombra: MACD por tick paralelo ao M1, somente observacao.
         if MACD_SHADOW_TICKS:
