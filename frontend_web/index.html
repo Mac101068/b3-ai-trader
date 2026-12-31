@@ -693,10 +693,19 @@
                     </div>
                     <div class="yf-card p-4">
                         <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-                            <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Curva de Capital (MT5 Real)</h2>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Curva de Capital (MT5 Real)</h2>
+                                <div class="inline-flex rounded bg-[#1a1a1a] border border-[#2a2a2a] p-0.5 text-[11px] font-mono">
+                                    <button type="button" id="btn-curva-hoje" onclick="selecionarPeriodoCurva('hoje')" class="px-2 py-0.5 rounded bg-[#00c805]/20 text-[#00c805] font-bold cursor-pointer">Hoje</button>
+                                    <button type="button" id="btn-curva-7" onclick="selecionarPeriodoCurva('7')" class="px-2 py-0.5 rounded text-[#9aa0a6] hover:text-white cursor-pointer">7D</button>
+                                    <button type="button" id="btn-curva-30" onclick="selecionarPeriodoCurva('30')" class="px-2 py-0.5 rounded text-[#9aa0a6] hover:text-white cursor-pointer">30D</button>
+                                    <button type="button" id="btn-curva-0" onclick="selecionarPeriodoCurva('0')" class="px-2 py-0.5 rounded text-[#9aa0a6] hover:text-white cursor-pointer">Histórico</button>
+                                </div>
+                                <button type="button" id="btn-curva-escala" onclick="alternarEscalaCurva()" title="Alterna entre escala automática e zero centralizado" class="px-2 py-0.5 rounded bg-[#1a1a1a] border border-[#2a2a2a] text-[11px] font-mono text-[#9aa0a6] hover:text-white cursor-pointer">Escala: Auto</button>
+                            </div>
                             <span id="efi-equity-info" class="text-[11px] font-mono text-[#9aa0a6]">--</span>
                         </div>
-                        <canvas id="efi-equity-canvas" class="w-full" style="height: 500px; display: block;"></canvas>
+                        <canvas id="efi-equity-canvas" class="w-full" style="height: 500px; display: block; cursor: crosshair;"></canvas>
                     </div>
                     <div class="yf-card p-5">
                         <div class="overflow-x-auto">
@@ -967,6 +976,6 @@
         </main>
     </div>
 
-    <script src="/app.js?v=20261227a"></script>
+    <script src="/app.js?v=20261230d"></script>
 </body>
 </html>

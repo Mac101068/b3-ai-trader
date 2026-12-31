@@ -53,6 +53,23 @@ except ImportError:
         from seguranca_usd import normalizar_parametros as _normalizar_seg_core
         from seguranca_usd import padrao_para_ativo as _padrao_seg_ativo_core
 
+try:
+    from rolagem_b3 import (
+        aplicar_rolagem_b3_redis_async,
+        atualizar_env_b3,
+        dias_antes_rolagem,
+        resolver_ativos_b3,
+        rolagem_automatica_ativa,
+    )
+except ImportError:
+    from core_engine.rolagem_b3 import (
+        aplicar_rolagem_b3_redis_async,
+        atualizar_env_b3,
+        dias_antes_rolagem,
+        resolver_ativos_b3,
+        rolagem_automatica_ativa,
+    )
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("backend_api")
 
@@ -65,6 +82,7 @@ CHAVE_ESTADO_IA = "b3:estado:ia"
 # Contadores e posicoes abertas do executor em modo simulado.
 CHAVE_EXECUTOR_ESTATISTICAS = "b3:executor:simulado"
 CHAVE_EXECUTOR_ABERTAS = "b3:executor:abertas"
+CHAVE_PARCIAIS_MANUAIS = "b3:executor:parciais_manuais"
 CHAVE_EXECUTOR_DECISOES = "b3:executor:decisoes"
 # Historico por ativo gravado pelo executor (o global so tem as 500 ultimas).
 CHAVE_EXECUTOR_DECISOES_ATIVO = "b3:executor:decisoes:ativo:"
@@ -121,6 +139,8 @@ def _ativos_padrao_perfil() -> List[str]:
     env = _ler_env_perfil()
     brutos = env.get("EXECUTOR_ATIVOS") or ""
     ativos = [a.strip().upper() for a in str(brutos).split(",") if a.strip()]
+    if _eh_perfil_b3() and ativos and rolagem_automatica_ativa():
+        ativos, _ = resolver_ativos_b3(ativos, dias_antes=dias_antes_rolagem())
     if not ativos and not _eh_perfil_b3():
         ativos = list(ATIVOS_MONITORADOS)
     return ativos
@@ -413,7 +433,8 @@ async def _ler_auxiliares_lote(redis: aioredis.Redis) -> tuple:
         pipe.hgetall(CHAVE_EXECUTOR_ABERTAS)
         pipe.get(CHAVE_MT5_POSICOES)
         pipe.get(CHAVE_EXECUTOR_GIRO)
-        bruto_ia, bruto_exec, abertas_raw, bruto_mt5, bruto_giro = await pipe.execute()
+        pipe.get(CHAVE_PARCIAIS_MANUAIS)
+        bruto_ia, bruto_exec, abertas_raw, bruto_mt5, bruto_giro, bruto_parciais_man = await pipe.execute()
     except Exception as exc:
         logger.warning("falha ao ler auxiliares no Redis: %s", exc)
         return None, None, None, None
@@ -428,8 +449,12 @@ async def _ler_auxiliares_lote(redis: aioredis.Redis) -> tuple:
             if isinstance(dec_ab, dict):
                 abertas_detalhe[str(k_ab).strip().upper()] = dec_ab
 
+    parciais_manuais = _decodificar(bruto_parciais_man) if bruto_parciais_man else {}
+    if not isinstance(parciais_manuais, dict):
+        parciais_manuais = {}
+
     executor = None
-    if bruto_exec or abertas_detalhe:
+    if bruto_exec or abertas_detalhe or parciais_manuais:
         acertos = _numero((bruto_exec or {}).get("acertos"))
         erros = _numero((bruto_exec or {}).get("erros"))
         decididas = acertos + erros
@@ -440,6 +465,7 @@ async def _ler_auxiliares_lote(redis: aioredis.Redis) -> tuple:
             "expirados": int(_numero((bruto_exec or {}).get("expirados"))),
             "abertas": len(abertas_detalhe),
             "abertas_detalhe": abertas_detalhe,
+            "parciais_manuais": parciais_manuais,
             "taxa_acerto_pct": round(acertos / decididas * 100.0, 2) if decididas else 0.0,
             "pnl_bps_total": round(_numero((bruto_exec or {}).get("pnl_bps_total")), 2),
             "pnl_bps_medio": round(_numero((bruto_exec or {}).get("pnl_bps_medio")), 2),
@@ -577,6 +603,14 @@ async def lifespan(app: FastAPI):
     try:
         await redis_client.ping()
         logger.info("Conectado ao Redis em %s", _mascarar_url(REDIS_URL))
+        if _eh_perfil_b3() and rolagem_automatica_ativa():
+            dias_rol = dias_antes_rolagem()
+            env_b3_arq = os.getenv("B3_ENV_FILE") or ".env.b3"
+            trocas_env = await asyncio.to_thread(atualizar_env_b3, env_b3_arq, None, dias_rol)
+            trocas_red = await aplicar_rolagem_b3_redis_async(redis_client, None, dias_rol)
+            trocas_tot = {**trocas_env, **trocas_red}
+            if trocas_tot:
+                logger.info("Rolagem automatica B3 (D-%d) aplicada: %s", dias_rol, trocas_tot)
         tarefa_seed = asyncio.create_task(_seed_velas_iniciais(redis_client))
         _TAREFAS_PERSISTENCIA.add(tarefa_seed)
         tarefa_seed.add_done_callback(_TAREFAS_PERSISTENCIA.discard)
@@ -867,6 +901,88 @@ def _resumir_historico_pnl() -> Dict[str, Dict[str, Any]]:
         tot_wl = st["wins"] + st["losses"]
         st["wr_pct"] = round(st["wins"] / tot_wl * 100.0, 1) if tot_wl > 0 else None
     return acum
+
+
+def _ler_serie_historico_curva(dias: int = 0, ativo: str = "") -> Dict[str, Any]:
+    """Retorna serie diaria e acumulada de dados/historico_pnl_diario*.json."""
+    eh_b3 = _eh_perfil_b3()
+    arq = "historico_pnl_diario_b3.json" if eh_b3 else "historico_pnl_diario.json"
+    moeda = "BRL" if eh_b3 else "USD"
+    caminho = os.path.join(_raiz_projeto(), "dados", arq)
+    if not os.path.exists(caminho):
+        return {"ok": True, "moeda": moeda, "ativo": ativo or None, "dias": []}
+    try:
+        with open(caminho, "r", encoding="utf-8") as f:
+            bruto = json.load(f)
+    except Exception as exc:
+        return {"ok": False, "erro": str(exc), "moeda": moeda, "dias": []}
+    if not isinstance(bruto, dict):
+        return {"ok": True, "moeda": moeda, "ativo": ativo or None, "dias": []}
+
+    ativos_filtro = {a.strip().upper() for a in str(ativo or "").split(",") if a.strip()}
+    datas = sorted(k for k in bruto.keys() if isinstance(bruto.get(k), dict))
+    if dias and dias > 0:
+        datas = datas[-dias:]
+
+    serie: List[Dict[str, Any]] = []
+    acum_real = 0.0
+    acum_liq = 0.0
+    for dt in datas:
+        reg = bruto[dt]
+        if ativos_filtro:
+            por_at = reg.get("por_ativo") or {}
+            real_dia = 0.0
+            com_dia = 0.0
+            fech_dia = 0
+            wins_dia = 0
+            losses_dia = 0
+            for a_f in ativos_filtro:
+                info_a = por_at.get(a_f)
+                if isinstance(info_a, dict):
+                    real_dia += float(info_a.get("realizado") or 0.0)
+                    com_dia += float(info_a.get("comissao") or 0.0)
+                    fech_dia += int(info_a.get("fechados") or 0)
+                    wins_dia += int(info_a.get("wins") or 0)
+                    losses_dia += int(info_a.get("losses") or 0)
+            flut_dia = 0.0
+            liq_dia = real_dia
+        else:
+            real_dia = float(reg.get("realizado") or 0.0)
+            com_dia = float(reg.get("comissao") or 0.0)
+            flut_dia = float(reg.get("flutuante") or 0.0)
+            liq_dia = float(reg.get("liquido") if reg.get("liquido") is not None else (real_dia + flut_dia))
+            fech_dia = int(reg.get("fechados") or 0)
+            wins_dia = int(reg.get("wins") or 0)
+            losses_dia = int(reg.get("losses") or 0)
+
+        acum_real += real_dia
+        acum_liq = acum_real + flut_dia if not ativos_filtro else acum_real
+        serie.append({
+            "data": dt,
+            "realizado": round(real_dia, 2),
+            "comissao": round(com_dia, 2),
+            "flutuante": round(flut_dia, 2),
+            "liquido_dia": round(liq_dia, 2),
+            "acum_realizado": round(acum_real, 2),
+            "acum_liquido": round(acum_liq, 2),
+            "fechados": fech_dia,
+            "wins": wins_dia,
+            "losses": losses_dia,
+        })
+
+    return {
+        "ok": True,
+        "moeda": moeda,
+        "ativo": ",".join(sorted(ativos_filtro)) if ativos_filtro else None,
+        "total_dias": len(serie),
+        "dias": serie,
+    }
+
+
+@app.get("/api/mt5/historico_curva")
+async def obter_historico_curva(dias: int = 0, ativo: str = "") -> dict:
+    """Retorna a curva historica de capital (diaria e acumulada) para a aba Eficiencia."""
+    return await asyncio.to_thread(_ler_serie_historico_curva, dias, ativo)
 
 
 @app.get("/api/configuracao/ativos")

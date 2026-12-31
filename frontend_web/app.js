@@ -39,6 +39,7 @@
         let controleAtivos = {};
         let camadasDecisoes = {};
         let camadasAbertas = {};
+let parciaisManuais = {};
         let mt5Dados = null;
         let giroDados = null;
         let posicoesSimuladas = {};
@@ -956,9 +957,14 @@
                 if (el("exec-detalhe")) {
                     el("exec-detalhe").innerText = `Conciliado MT5 (${diaMt5.data_brt || "Hoje"}): Real ${formatarMoeda(realDia, 2, moedaMt5)} · Flut ${formatarMoeda(flutDia, 2, moedaMt5)} · Líq ${formatarMoeda(liqDia, 2, moedaMt5)}${txtOrig ? " | " + txtOrig : ""}`;
                 }
+                if (executor && executor.parciais_manuais && typeof executor.parciais_manuais === "object") {
+                    parciaisManuais = executor.parciais_manuais;
+                }
                 if (executor && executor.abertas_detalhe && typeof executor.abertas_detalhe === "object") {
                     posicoesSimuladas = executor.abertas_detalhe;
                     renderizarPosicoesSimuladas(posicoesSimuladas);
+                    atualizarLinhasOrdensGrafico();
+                } else if (executor && executor.parciais_manuais) {
                     atualizarLinhasOrdensGrafico();
                 }
                 atualizarPlacarAcumulado();
@@ -996,9 +1002,14 @@
             el("exec-atualizacao").innerText = horaDe(executor.atualizado_em);
             const pnlMedioTxt = (pnlUsd !== null && encerradas > 0) ? ` • pnl médio ${formatarMoeda(pnlUsd / encerradas, 2)}` : "";
             el("exec-detalhe").innerText = `${encerradas} encerradas (ordens enviadas ao MT5)${pnlMedioTxt} • abertas ${abertas}`;
+            if (executor && executor.parciais_manuais && typeof executor.parciais_manuais === "object") {
+                parciaisManuais = executor.parciais_manuais;
+            }
             if (executor && executor.abertas_detalhe && typeof executor.abertas_detalhe === "object") {
                 posicoesSimuladas = executor.abertas_detalhe;
                 renderizarPosicoesSimuladas(posicoesSimuladas);
+                atualizarLinhasOrdensGrafico();
+            } else if (executor && executor.parciais_manuais) {
                 atualizarLinhasOrdensGrafico();
             }
             atualizarPlacarAcumulado();
@@ -2260,6 +2271,35 @@
                 }
             });
 
+            // 1a-bis) Linhas projetadas das saidas parciais automaticas (2/1/1)
+            const posSimAtivo = (posicoesSimuladas && typeof posicoesSimuladas === "object")
+                ? (posicoesSimuladas[sym] || null)
+                : null;
+            if (posTeleMt5.length > 0 && posSimAtivo) {
+                const pxP1 = Number(posSimAtivo.parcial_p1_preco);
+                const pxP2 = Number(posSimAtivo.parcial_p2_preco);
+                if (!posSimAtivo.parcial_p1_feita && isFinite(pxP1) && pxP1 > 0) {
+                    linhas.push({
+                        price: pxP1,
+                        color: COR_PARCIAL,
+                        lineWidth: 1,
+                        lineStyle: LS.Dashed,
+                        axisLabelVisible: true,
+                        title: "PARCIAL P1 (50%)",
+                    });
+                }
+                if (!posSimAtivo.parcial_p2_feita && isFinite(pxP2) && pxP2 > 0) {
+                    linhas.push({
+                        price: pxP2,
+                        color: COR_PARCIAL,
+                        lineWidth: 1,
+                        lineStyle: LS.Dotted,
+                        axisLabelVisible: true,
+                        title: "PARCIAL P2 (25%)",
+                    });
+                }
+            }
+
             // 1b) Ordens MANUAIS da boleta/MT5: sempre visiveis com etiqueta propria (PM quando >= 2 no mesmo lado)
             ["COMPRA", "VENDA"].forEach((ladoMan) => {
                 const grp = posManuaisTodas.filter((p) => ladoNormMt5(p) === ladoMan);
@@ -2334,6 +2374,34 @@
                         axisLabelVisible: true,
                         title: grp.length > 1 ? `TP MAN ${compra ? "C" : "V"}` : "TP",
                         meta: metaMan ? { ...metaMan, tipo: "TP", chave: `MAN-TP-${ladoMan}-${ticketsMan.join("_")}` } : null,
+                    });
+                }
+                if (parciaisManuais && typeof parciaisManuais === "object") {
+                    ticketsMan.forEach((tkM) => {
+                        const pmInfo = parciaisManuais[String(tkM)];
+                        if (!pmInfo) return;
+                        const pxP1M = Number(pmInfo.parcial_p1_preco);
+                        const pxP2M = Number(pmInfo.parcial_p2_preco);
+                        if (!pmInfo.parcial_p1_feita && isFinite(pxP1M) && pxP1M > 0) {
+                            linhas.push({
+                                price: pxP1M,
+                                color: COR_PARCIAL,
+                                lineWidth: 1,
+                                lineStyle: LS.Dashed,
+                                axisLabelVisible: true,
+                                title: "PARCIAL P1 (50%)",
+                            });
+                        }
+                        if (!pmInfo.parcial_p2_feita && isFinite(pxP2M) && pxP2M > 0) {
+                            linhas.push({
+                                price: pxP2M,
+                                color: COR_PARCIAL,
+                                lineWidth: 1,
+                                lineStyle: LS.Dotted,
+                                axisLabelVisible: true,
+                                title: "PARCIAL P2 (25%)",
+                            });
+                        }
                     });
                 }
             });
@@ -5343,24 +5411,44 @@
                     el("efi-melhor").innerText = formatarMoeda(totLiq, 2, moedaMt5);
                     el("efi-melhor").className = `text-2xl font-mono font-bold ${totLiq > 0 ? "text-[#00c805]" : totLiq < 0 ? "text-[#ff3b30]" : "text-white"}`;
                 }
-                // Curva de capital (cumulativo dos negocios MT5, na ordem do dia)
+                // Curva de capital (hoje intraday ou historico multi-dia)
                 const filtroSet = filtrosEfiSelecionados.size ? filtrosEfiSelecionados : null;
-                const negocios = Array.isArray(diaMt5.negocios) ? diaMt5.negocios.slice() : [];
-                const ordenados = negocios
-                    .filter((n) => !filtroSet || filtroSet.has(String(n.ativo || "").toUpperCase()))
-                    .sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
-                // Ajusta o inicio para bater com o total (o backend guarda apenas os ultimos 200 negocios)
-                const sumShown = ordenados.reduce((s, n) => s + (Number(n.liquido) || 0), 0);
-                const offsetInicial = filtroSet ? 0 : ((Number(diaMt5.realizado) || 0) - sumShown);
-                let cum = offsetInicial;
-                const pontosEquity = ordenados.map((n) => { cum += Number(n.liquido) || 0; return cum; });
-                const infoEq = document.getElementById("efi-equity-info");
-                if (infoEq) {
-                    const final = pontosEquity.length ? pontosEquity[pontosEquity.length - 1] : 0;
-                    infoEq.innerText = `${pontosEquity.length} negócio(s) • final ${formatarMoeda(final, 2, moedaMt5)}`;
-                    infoEq.className = `text-[11px] font-mono ${final >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
+                if (curvaPeriodoSelecionado !== "hoje") {
+                    renderizarCurvaHistorica(moedaMt5);
+                } else {
+                    const negocios = Array.isArray(diaMt5.negocios) ? diaMt5.negocios.slice() : [];
+                    const ordenados = negocios
+                        .filter((n) => !filtroSet || filtroSet.has(String(n.ativo || "").toUpperCase()))
+                        .sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
+                    // Ajusta o inicio para bater com o total (o backend guarda apenas os ultimos 200 negocios)
+                    const sumShown = ordenados.reduce((s, n) => s + (Number(n.liquido) || 0), 0);
+                    const offsetInicial = filtroSet ? 0 : ((Number(diaMt5.realizado) || 0) - sumShown);
+                    let cum = offsetInicial;
+                    const pontosEquity = [];
+                    const metaPontos = [];
+                    ordenados.forEach((n) => {
+                        const liqN = Number(n.liquido) || 0;
+                        cum += liqN;
+                        pontosEquity.push(cum);
+                        const tsN = Number(n.ts) || 0;
+                        const dtN = tsN > 0 ? new Date(tsN * 1000) : null;
+                        const horaTxt = dtN && !isNaN(dtN.getTime())
+                            ? dtN.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+                            : "";
+                        metaPontos.push({
+                            labelX: horaTxt,
+                            titulo: `${horaTxt || "Trade"} · ${String(n.ativo || "").toUpperCase()}`,
+                            delta: liqN,
+                        });
+                    });
+                    const infoEq = document.getElementById("efi-equity-info");
+                    if (infoEq) {
+                        const final = pontosEquity.length ? pontosEquity[pontosEquity.length - 1] : 0;
+                        infoEq.innerText = `${pontosEquity.length} negócio(s) • final ${formatarMoeda(final, 2, moedaMt5)}`;
+                        infoEq.className = `text-[11px] font-mono ${final >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
+                    }
+                    desenharCurvaCapital("efi-equity-canvas", pontosEquity, moedaMt5, { meta: metaPontos });
                 }
-                desenharCurvaCapital("efi-equity-canvas", pontosEquity, moedaMt5);
 
                 const status = el("efi-status");
                 if (status) {
@@ -5411,9 +5499,151 @@
             desenharCurvaCapital("efi-equity-canvas", ptsEq, moedaPerfil());
         }
 
-        function desenharCurvaCapital(canvasId, pontos, moeda) {
+        let curvaPeriodoSelecionado = "hoje";
+        let curvaEscalaSimetrica = false;
+        let curvaHistoricoReqId = 0;
+        let curvaUltimoDesenho = null;
+        let curvaHoverIdx = null;
+        let curvaEventosVinculados = false;
+
+        function selecionarPeriodoCurva(periodo) {
+            curvaPeriodoSelecionado = String(periodo || "hoje");
+            curvaHoverIdx = null;
+            ["hoje", "7", "30", "0"].forEach((p) => {
+                const btn = document.getElementById(`btn-curva-${p}`);
+                if (!btn) return;
+                const ativo = p === curvaPeriodoSelecionado;
+                btn.className = ativo
+                    ? "px-2 py-0.5 rounded bg-[#00c805]/20 text-[#00c805] font-bold cursor-pointer"
+                    : "px-2 py-0.5 rounded text-[#9aa0a6] hover:text-white cursor-pointer";
+            });
+            if (curvaPeriodoSelecionado === "hoje") {
+                if (typeof renderizarEficiencia === "function" && ultimasOperacoes) {
+                    renderizarEficiencia(ultimasOperacoes);
+                }
+            } else {
+                renderizarCurvaHistorica(moedaPerfil());
+            }
+        }
+
+        function alternarEscalaCurva() {
+            curvaEscalaSimetrica = !curvaEscalaSimetrica;
+            const btn = document.getElementById("btn-curva-escala");
+            if (btn) {
+                btn.innerText = curvaEscalaSimetrica ? "Escala: Zero Central" : "Escala: Auto";
+                btn.className = curvaEscalaSimetrica
+                    ? "px-2 py-0.5 rounded bg-[#38bdf8]/20 border border-[#38bdf8]/50 text-[11px] font-mono text-[#38bdf8] cursor-pointer"
+                    : "px-2 py-0.5 rounded bg-[#1a1a1a] border border-[#2a2a2a] text-[11px] font-mono text-[#9aa0a6] hover:text-white cursor-pointer";
+            }
+            if (curvaUltimoDesenho) {
+                desenharCurvaCapital(
+                    curvaUltimoDesenho.canvasId,
+                    curvaUltimoDesenho.pontos,
+                    curvaUltimoDesenho.moeda,
+                    curvaUltimoDesenho.opcoes
+                );
+            }
+        }
+
+        async function renderizarCurvaHistorica(moedaFallback) {
+            const reqId = ++curvaHistoricoReqId;
+            const dias = Number(curvaPeriodoSelecionado) || 0;
+            const filtroAtivos = Array.from(filtrosEfiSelecionados).join(",");
+            const url = `${API_URL}/api/mt5/historico_curva?dias=${encodeURIComponent(dias)}&ativo=${encodeURIComponent(filtroAtivos)}`;
+            try {
+                const resp = await fetch(url);
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const dados = await resp.json();
+                if (reqId !== curvaHistoricoReqId) return;
+                const serie = Array.isArray(dados.dias) ? dados.dias : [];
+                const moeda = dados.moeda || moedaFallback || moedaPerfil();
+                const pontos = serie.map((d) => Number(d.acum_realizado) || 0);
+                const meta = serie.map((d) => {
+                    const partes = String(d.data || "").split("-");
+                    const lbl = partes.length === 3 ? `${partes[2]}/${partes[1]}` : String(d.data || "");
+                    return {
+                        labelX: lbl,
+                        titulo: `${lbl} (${d.fechados || 0} tr · ${d.wins || 0}W/${d.losses || 0}L)`,
+                        delta: Number(d.realizado) || 0,
+                    };
+                });
+                const infoEq = document.getElementById("efi-equity-info");
+                if (infoEq) {
+                    const final = pontos.length ? pontos[pontos.length - 1] : 0;
+                    const totTr = serie.reduce((s, d) => s + (Number(d.fechados) || 0), 0);
+                    infoEq.innerText = `${serie.length} dia(s) · ${totTr} tr • acum. ${formatarMoeda(final, 2, moeda)}`;
+                    infoEq.className = `text-[11px] font-mono ${final >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
+                }
+                desenharCurvaCapital("efi-equity-canvas", pontos, moeda, { meta });
+            } catch (err) {
+                const infoEq = document.getElementById("efi-equity-info");
+                if (infoEq) infoEq.innerText = `Falha ao carregar histórico: ${err.message}`;
+            }
+        }
+
+        function _passoEscalaLimpo(range, divisoesAlvo) {
+            if (!isFinite(range) || range <= 0) return 1;
+            const bruto = range / Math.max(2, divisoesAlvo || 5);
+            const pot = Math.pow(10, Math.floor(Math.log10(bruto)));
+            const norm = bruto / pot;
+            let mult = 1;
+            if (norm <= 1) mult = 1;
+            else if (norm <= 2) mult = 2;
+            else if (norm <= 2.5) mult = 2.5;
+            else if (norm <= 5) mult = 5;
+            else mult = 10;
+            return mult * pot;
+        }
+
+        function _formatarTickMoeda(valor, moeda) {
+            const simb = moeda === "BRL" ? "R$" : "$";
+            const abs = Math.abs(valor);
+            const sinal = valor < 0 ? "-" : "";
+            if (abs >= 10000) return `${sinal}${simb}${(abs / 1000).toFixed(1)}k`;
+            if (abs >= 100) return `${sinal}${simb}${abs.toFixed(0)}`;
+            if (abs === 0) return `${simb}0`;
+            return `${sinal}${simb}${abs.toFixed(1)}`;
+        }
+
+        function desenharCurvaCapital(canvasId, pontos, moeda, opcoes = {}) {
             const canvas = document.getElementById(canvasId);
             if (!canvas) return;
+            curvaUltimoDesenho = { canvasId, pontos, moeda, opcoes };
+            if (!curvaEventosVinculados && canvasId === "efi-equity-canvas") {
+                curvaEventosVinculados = true;
+                canvas.addEventListener("mousemove", (ev) => {
+                    if (!curvaUltimoDesenho || !curvaUltimoDesenho.pontos || !curvaUltimoDesenho.pontos.length) return;
+                    const r = canvas.getBoundingClientRect();
+                    const padL = 68, padR = 16;
+                    const pw = Math.max(10, r.width - padL - padR);
+                    const nPts = curvaUltimoDesenho.pontos.length;
+                    const rel = Math.max(0, Math.min(1, (ev.clientX - r.left - padL) / pw));
+                    const idx = nPts > 1 ? Math.round(rel * (nPts - 1)) : 0;
+                    if (idx !== curvaHoverIdx) {
+                        curvaHoverIdx = idx;
+                        desenharCurvaCapital(
+                            curvaUltimoDesenho.canvasId,
+                            curvaUltimoDesenho.pontos,
+                            curvaUltimoDesenho.moeda,
+                            curvaUltimoDesenho.opcoes
+                        );
+                    }
+                });
+                canvas.addEventListener("mouseleave", () => {
+                    if (curvaHoverIdx !== null) {
+                        curvaHoverIdx = null;
+                        if (curvaUltimoDesenho) {
+                            desenharCurvaCapital(
+                                curvaUltimoDesenho.canvasId,
+                                curvaUltimoDesenho.pontos,
+                                curvaUltimoDesenho.moeda,
+                                curvaUltimoDesenho.opcoes
+                            );
+                        }
+                    }
+                });
+            }
+
             const ctx = canvas.getContext("2d");
             const dpr = window.devicePixelRatio || 1;
             const rect = canvas.getBoundingClientRect();
@@ -5427,37 +5657,76 @@
             ctx.clearRect(0, 0, w, h);
             ctx.fillStyle = "#121212";
             ctx.fillRect(0, 0, w, h);
-            const pad = { l: 46, r: 12, t: 12, b: 24 };
+            const pad = { l: 68, r: 16, t: 18, b: 30 };
             const pw = w - pad.l - pad.r;
             const ph = h - pad.t - pad.b;
             if (!pontos || !pontos.length) {
                 ctx.fillStyle = "#9aa0a6";
-                ctx.font = "11px sans-serif";
+                ctx.font = "12px sans-serif";
                 ctx.textAlign = "center";
                 ctx.fillText("Sem dados para a curva", w / 2, h / 2);
                 return;
             }
+
             const vals = pontos.concat([0]);
             let min = Math.min.apply(null, vals);
             let max = Math.max.apply(null, vals);
-            if (min === max) { min -= 1; max += 1; }
+            if (curvaEscalaSimetrica) {
+                const absMax = Math.max(Math.abs(min), Math.abs(max), 1);
+                min = -absMax;
+                max = absMax;
+            } else if (min === max) {
+                min -= 1;
+                max += 1;
+            }
+            const passoY = _passoEscalaLimpo(max - min, 6);
+            min = Math.floor(min / passoY) * passoY;
+            max = Math.ceil(max / passoY) * passoY;
+            if (min === max) { min -= passoY; max += passoY; }
             const range = max - min;
             const n = pontos.length;
             const x = (i) => pad.l + (n > 1 ? (i / (n - 1)) * pw : pw / 2);
             const y = (v) => pad.t + (1 - (v - min) / range) * ph;
             const y0 = y(0);
-            ctx.strokeStyle = "rgba(255,255,255,0.15)";
-            ctx.lineWidth = 1;
-            ctx.beginPath(); ctx.moveTo(pad.l, y0); ctx.lineTo(w - pad.r, y0); ctx.stroke();
-            ctx.fillStyle = "#9aa0a6";
-            ctx.font = "9px monospace";
+
+            // Grade horizontal e escala Y
+            ctx.font = "10px monospace";
             ctx.textAlign = "right";
-            ctx.fillText(max.toFixed(0), pad.l - 4, pad.t + 8);
-            ctx.fillText(min.toFixed(0), pad.l - 4, h - pad.b);
-            ctx.fillText("0", pad.l - 4, y0 + 3);
+            for (let tick = min; tick <= max + passoY * 0.001; tick += passoY) {
+                const tv = Math.abs(tick) < passoY * 1e-6 ? 0 : tick;
+                const yy = y(tv);
+                const ehZero = tv === 0;
+                ctx.strokeStyle = ehZero ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.07)";
+                ctx.lineWidth = ehZero ? 1.1 : 1;
+                ctx.beginPath();
+                ctx.moveTo(pad.l, yy);
+                ctx.lineTo(w - pad.r, yy);
+                ctx.stroke();
+                ctx.fillStyle = ehZero ? "#e5e7eb" : "#9aa0a6";
+                ctx.fillText(_formatarTickMoeda(tv, moeda), pad.l - 6, yy + 3);
+            }
+
+            // Grade vertical e escala X (horarios ou datas)
+            const meta = Array.isArray(opcoes.meta) ? opcoes.meta : [];
+            const maxTicksX = Math.max(2, Math.min(8, Math.floor(pw / 75)));
+            ctx.textAlign = "center";
+            ctx.fillStyle = "#9aa0a6";
+            for (let k = 0; k < maxTicksX; k++) {
+                const idxX = n > 1 ? Math.round((k / (maxTicksX - 1)) * (n - 1)) : 0;
+                const xx = x(idxX);
+                ctx.strokeStyle = "rgba(255,255,255,0.05)";
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(xx, pad.t);
+                ctx.lineTo(xx, h - pad.b);
+                ctx.stroke();
+                const lblX = (meta[idxX] && meta[idxX].labelX) ? meta[idxX].labelX : `#${idxX + 1}`;
+                ctx.fillText(lblX, xx, h - 10);
+            }
+
             const last = pontos[pontos.length - 1];
             ctx.strokeStyle = last >= 0 ? "#00c805" : "#ff3b30";
-            ctx.lineWidth = 1.6;
+            ctx.lineWidth = 1.8;
             ctx.beginPath();
             pontos.forEach((v, i) => { if (i === 0) ctx.moveTo(x(i), y(v)); else ctx.lineTo(x(i), y(v)); });
             ctx.stroke();
@@ -5470,7 +5739,48 @@
             ctx.fillStyle = grad;
             ctx.fill();
             ctx.fillStyle = last >= 0 ? "#00c805" : "#ff3b30";
-            ctx.beginPath(); ctx.arc(x(n - 1), y(last), 3, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(x(n - 1), y(last), 3.5, 0, Math.PI * 2); ctx.fill();
+
+            // Crosshair e tooltip interativo no hover
+            if (curvaHoverIdx !== null && curvaHoverIdx >= 0 && curvaHoverIdx < n) {
+                const hi = curvaHoverIdx;
+                const hx = x(hi);
+                const hv = pontos[hi];
+                const hy = y(hv);
+                ctx.strokeStyle = "rgba(56,189,248,0.45)";
+                ctx.lineWidth = 1;
+                ctx.setLineDash([4, 3]);
+                ctx.beginPath(); ctx.moveTo(hx, pad.t); ctx.lineTo(hx, h - pad.b); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(pad.l, hy); ctx.lineTo(w - pad.r, hy); ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.fillStyle = "#38bdf8";
+                ctx.beginPath(); ctx.arc(hx, hy, 4.5, 0, Math.PI * 2); ctx.fill();
+
+                const m = meta[hi] || {};
+                const l1 = m.titulo || `#${hi + 1}`;
+                const l2 = `Acum: ${formatarMoeda(hv, 2, moeda)}`;
+                const l3 = typeof m.delta === "number" ? `Var: ${formatarMoeda(m.delta, 2, moeda)}` : "";
+                ctx.font = "11px monospace";
+                const boxW = Math.max(ctx.measureText(l1).width, ctx.measureText(l2).width, ctx.measureText(l3).width) + 18;
+                const boxH = l3 ? 52 : 38;
+                let bx = hx + 10;
+                if (bx + boxW > w - pad.r) bx = hx - boxW - 10;
+                const by = Math.max(pad.t, Math.min(h - pad.b - boxH, hy - boxH / 2));
+                ctx.fillStyle = "rgba(20, 20, 22, 0.94)";
+                ctx.strokeStyle = "rgba(56,189,248,0.6)";
+                ctx.lineWidth = 1;
+                ctx.fillRect(bx, by, boxW, boxH);
+                ctx.strokeRect(bx, by, boxW, boxH);
+                ctx.textAlign = "left";
+                ctx.fillStyle = "#9aa0a6";
+                ctx.fillText(l1, bx + 9, by + 14);
+                ctx.fillStyle = hv >= 0 ? "#00c805" : "#ff3b30";
+                ctx.fillText(l2, bx + 9, by + 29);
+                if (l3) {
+                    ctx.fillStyle = m.delta >= 0 ? "#38bdf8" : "#f59e0b";
+                    ctx.fillText(l3, bx + 9, by + 44);
+                }
+            }
         }
 
         async function carregarStatusInicial() {

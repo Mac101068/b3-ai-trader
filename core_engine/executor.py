@@ -202,6 +202,7 @@ CHAVE_GIRO = "b3:executor:giro"
 # Tickets com SL/TP ajustado manualmente pelo operador (persiste entre restarts).
 
 CHAVE_SLTP_MANUAL = "b3:executor:sltp_manual"
+CHAVE_PARCIAIS_MANUAIS = "b3:executor:parciais_manuais"
 
 INTERVALO_MT5_S = 2.0
 
@@ -260,6 +261,16 @@ MACD_HIST_MAX_BPS = max(0.0, float(os.getenv("EXECUTOR_MACD_HIST_MAX_BPS", "0.0"
 MACD_SAIDA_BARRA_FECHADA = os.getenv("EXECUTOR_MACD_SAIDA_BARRA_FECHADA", "1").strip().lower() not in {
     "0", "false", "nao", "off"
 }
+
+# Saidas parciais automaticas (2/1/1 -> 50% na P1, 25% na P2, 25% no trailing).
+PARCIAIS_ATIVO = os.getenv("EXECUTOR_PARCIAIS_ATIVO", "1").strip().lower() not in {
+    "0", "false", "nao", "off"
+}
+PARCIAIS_MANUAIS_ATIVO = os.getenv("EXECUTOR_PARCIAIS_MANUAIS_ATIVO", "1").strip().lower() not in {
+    "0", "false", "nao", "off"
+}
+PARCIAL_P1_FRACAO = max(0.0, min(0.9, float(os.getenv("EXECUTOR_PARCIAL_P1_FRACAO", "0.50"))))
+PARCIAL_P2_FRACAO = max(0.0, min(0.9, float(os.getenv("EXECUTOR_PARCIAL_P2_FRACAO", "0.25"))))
 
 STOP_BPS = float(os.getenv("EXECUTOR_STOP_BPS", "20"))
 
@@ -949,6 +960,13 @@ class PosicaoSimulada:
     # Ticket real da posicao no MT5 (preenchido na confirmacao ou reconciliacao).
     ticket: Optional[int] = None
 
+    # Controle de saidas parciais automaticas (2 / 1 / 1).
+    lote_inicial: float = 0.0
+    parcial_p1_feita: bool = False
+    parcial_p2_feita: bool = False
+    parcial_p1_preco: float = 0.0
+    parcial_p2_preco: float = 0.0
+
     def pnl_bps(self, preco: float) -> float:
 
         """Resultado em bps na direcao da posicao."""
@@ -1220,6 +1238,8 @@ class ExecutorSimulado:
 
         # Tickets cujo SL/TP foi ajustado manualmente pelo operador no grafico (protege contra sobrescrita do TP PM)
         self._tickets_sltp_manual: "set[int]" = set()
+        # Controle de parciais automaticas (2/1/1) para ordens manuais (chave: ticket)
+        self._parciais_manuais: Dict[int, Dict[str, Any]] = {}
 
         # Trava anti re-adocao: impede ping-pong (_fechar -> reconciliar -> _fechar) enquanto o MT5 processa o ZERAR
         self._tickets_fechados_pendentes: Dict[int, float] = {}
@@ -1300,6 +1320,11 @@ class ExecutorSimulado:
                     lote=float(dados["lote"]) if dados.get("lote") else None,
                     motivo_protecao=dados.get("motivo_protecao"),
                     ticket=int(dados["ticket"]) if dados.get("ticket") else None,
+                    lote_inicial=float(dados.get("lote_inicial") or dados.get("lote") or 0.0),
+                    parcial_p1_feita=bool(dados.get("parcial_p1_feita")),
+                    parcial_p2_feita=bool(dados.get("parcial_p2_feita")),
+                    parcial_p1_preco=float(dados.get("parcial_p1_preco") or 0.0),
+                    parcial_p2_preco=float(dados.get("parcial_p2_preco") or 0.0),
                 )
             except (KeyError, TypeError, ValueError):
                 logger.warning("posicao simulada invalida em %s: %s", ativo, serializado)
@@ -2195,9 +2220,12 @@ class ExecutorSimulado:
 
         enviou_mt5 = False
         if ENVIAR_MT5:
-            enviou_mt5 = _enviar_zerar_mt5(ativo)
+            lado_tel = posicao.lado if posicao is not None else None
+            tk_tel = posicao.ticket if posicao is not None else None
+            res_mt5 = await asyncio.to_thread(self._fechar_lado_telemetria_mt5_sync, ativo, lado_tel, tk_tel)
+            enviou_mt5 = bool(res_mt5.get("ok"))
             if enviou_mt5:
-                logger.info("fechar telemetria: ZERAR enviado ao MT5 para %s (somente magic telemetria)", ativo)
+                logger.info("fechar telemetria: fechado no MT5 %s lado=%s ticket=%s", ativo, lado_tel or "TODOS_TEL", tk_tel or "-")
 
         if not fechou_sim and not enviou_mt5:
             return {"ok": False, "erro": f"Nenhuma posicao de Telemetria aberta em {ativo}"}
@@ -2417,7 +2445,7 @@ class ExecutorSimulado:
                     ativo, hist_anterior, hist, MACD_HIST_MAX_BPS,
                 )
             return
-        if ativo in self.abertas or ativo in self.pausados or ativo in self._autocal_pausados_extremo or self._fora_janela_b3_entrada(ativo):
+        if ativo in self.abertas or ativo in self.pausados or ativo in self._autocal_pausados_extremo or self._fora_janela_b3_entrada(ativo) or self._fora_janela_macd_entrada():
             return
         if not payload.get("pode_operar"):
             if self._deve_logar(ativo, "macd_zero_sem_permissao"):
@@ -2638,6 +2666,33 @@ class ExecutorSimulado:
         dt = agora_dt if agora_dt is not None else datetime.now(TZ_BRT)
         return (dt.hour, dt.minute) >= (hh, mm)
 
+    @staticmethod
+    def _fora_janela_macd_entrada(agora_dt: Optional[datetime] = None) -> bool:
+        """Bloqueia novas entradas de MACD_ZERO fora da janela BRT (ex.: 08:00-20:00).
+
+        Posicoes abertas continuam sendo gerenciadas normalmente.
+        Vazio ou '0' desativa o filtro (opera 24h).
+        """
+        cfg = os.getenv("EXECUTOR_MACD_JANELA_BRT", "").strip().lower()
+        if cfg in ("", "0", "off", "false", "nao", "no"):
+            return False
+        if "-" not in cfg:
+            return False
+        try:
+            ini_s, fim_s = [p.strip() for p in cfg.split("-", 1)]
+            h_ini, m_ini = [int(x) for x in ini_s.split(":", 1)]
+            h_fim, m_fim = [int(x) for x in fim_s.split(":", 1)]
+        except Exception:
+            return False
+        dt = agora_dt if agora_dt is not None else datetime.now(TZ_BRT)
+        atual = (dt.hour, dt.minute)
+        ini = (h_ini, m_ini)
+        fim = (h_fim, m_fim)
+        if ini <= fim:
+            return not (ini <= atual < fim)
+        # Janela que cruza meia-noite (ex.: 20:00-06:00)
+        return not (atual >= ini or atual < fim)
+
     def _deve_logar(self, ativo: str, chave: str) -> bool:
 
         """True quando a mesma recusa ainda nao foi logada no intervalo recente."""
@@ -2764,6 +2819,8 @@ class ExecutorSimulado:
             origem=str(contexto.get("origem") or "ABSORCAO"),
 
             lote=lote_custom if lote_custom and lote_custom > 0 else None,
+
+            lote_inicial=float(lote_custom) if lote_custom and lote_custom > 0 else 0.0,
 
         )
 
@@ -3258,6 +3315,8 @@ class ExecutorSimulado:
 
     async def _avaliar_posicoes(self, ativo: str, payload: Dict[str, Any]) -> None:
 
+        await self._processar_parciais_manuais(ativo, payload)
+
         posicao = self.abertas.get(ativo)
 
         if posicao is None:
@@ -3406,11 +3465,13 @@ class ExecutorSimulado:
 
         else:
 
-            if await self._atualizar_trailing(posicao):
+            parcial_ok = await self._processar_parciais(posicao, preco)
+            trail_ok = await self._atualizar_trailing(posicao)
+            if parcial_ok or trail_ok:
 
                 await self._salvar_abertas()
 
-                if ENVIAR_MT5:
+                if trail_ok and ENVIAR_MT5:
 
                     asyncio.create_task(
                         asyncio.to_thread(
@@ -3878,7 +3939,7 @@ class ExecutorSimulado:
         entrada = float(posicao.preco_entrada or 0.0)
         if entrada <= 0:
             return False
-        lote_ef = float(lote or posicao.lote or 0.0)
+        lote_ef = float(posicao.lote_inicial or lote or posicao.lote or 0.0)
         if lote_ef <= 0:
             return False
         pnl_pico = self._pnl_usd(posicao, posicao.melhor_preco, lote=lote_ef)
@@ -3907,6 +3968,489 @@ class ExecutorSimulado:
             pnl_pico, calc["piso_usd"], posicao.motivo_protecao, entrada, posicao.stop,
         )
         return True
+
+    @staticmethod
+    def _calcular_parcial_volume(
+        lote_inicial: float,
+        lote_atual: float,
+        fracao: float,
+        step: float = 0.01,
+        min_lote: float = 0.01,
+    ) -> float:
+        """Calcula volume da saida parcial respeitando step e mantendo lote minimo aberto."""
+        if lote_inicial <= 0 or lote_atual <= 0 or fracao <= 0 or step <= 0 or min_lote <= 0:
+            return 0.0
+        # Garante que ha margem acima do minimo para dividir a posicao
+        if lote_atual < (min_lote * 2.0 - 1e-9):
+            return 0.0
+        alvo = lote_inicial * fracao
+        passos = int(round(alvo / step))
+        vol = round(passos * step, 6)
+        if vol < min_lote:
+            vol = round(min_lote, 6)
+        max_fechavel = round(lote_atual - min_lote, 6)
+        if max_fechavel < min_lote - 1e-9:
+            return 0.0
+        if vol > max_fechavel:
+            passos_max = int((max_fechavel + 1e-9) / step)
+            vol = round(passos_max * step, 6)
+        if vol < min_lote - 1e-9 or (lote_atual - vol) < min_lote - 1e-9:
+            return 0.0
+        return vol
+
+    @staticmethod
+    def _passo_e_min_lote(ativo: str) -> Tuple[float, float]:
+        sym = str(ativo or "").strip().upper()
+        if sym.startswith(("WIN", "WDO", "IND", "DOL")):
+            return 1.0, 1.0
+        return 0.01, 0.01
+
+    @staticmethod
+    @_com_lock_mt5
+    def _fechar_parcial_mt5_sync(
+        ativo: str,
+        lado: str,
+        volume: float,
+        ticket: Optional[int] = None,
+        motivo: str = "parcial",
+    ) -> Dict[str, Any]:
+        """Fecha parcialmente uma posicao no MT5 pelo ticket ou ativo/lado (100% conta DEMO)."""
+        if volume <= 0:
+            return {"ok": False, "erro": "Volume invalido"}
+        try:
+            import MetaTrader5 as mt5
+        except ImportError:
+            return {"ok": False, "erro": "Biblioteca MetaTrader5 indisponivel"}
+
+        if mt5.terminal_info() is None or mt5.account_info() is None:
+            mt5_path = ExecutorSimulado._resolver_terminal_mt5()
+            ok_init = mt5.initialize(path=mt5_path) if mt5_path else mt5.initialize()
+            if not ok_init:
+                return {"ok": False, "erro": f"MT5 initialize falhou: {mt5.last_error()}"}
+
+        try:
+            conta = mt5.account_info()
+            if conta is None:
+                return {"ok": False, "erro": "Conta MT5 indisponivel"}
+            if int(getattr(conta, "trade_mode", 2)) == 2:
+                return {"ok": False, "erro": "BLOQUEADO: conta REAL"}
+            conta_demo = os.getenv("EXECUTOR_CONTA_DEMO", "").strip()
+            if conta_demo and str(conta.login) != conta_demo:
+                return {"ok": False, "erro": f"BLOQUEADO: conta {conta.login} != DEMO {conta_demo}"}
+
+            pos = None
+            if ticket and int(ticket) > 0:
+                encontradas = mt5.positions_get(ticket=int(ticket)) or []
+                if encontradas:
+                    pos = encontradas[0]
+            if pos is None:
+                todas = mt5.positions_get(symbol=ativo) or []
+                tipo_esp = 0 if lado == "COMPRA" else 1
+                cands = [p for p in todas if int(getattr(p, "type", -1)) == tipo_esp]
+                if cands:
+                    cands.sort(key=lambda p: float(getattr(p, "volume", 0.0)), reverse=True)
+                    pos = cands[0]
+            if pos is None:
+                return {"ok": False, "erro": f"Posicao {ativo} {lado} nao encontrada"}
+
+            sym = str(pos.symbol)
+            info = mt5.symbol_info(sym)
+            tk = mt5.symbol_info_tick(sym)
+            if tk is None:
+                return {"ok": False, "erro": f"Sem cotacao para {sym}"}
+
+            vol_pos = float(getattr(pos, "volume", 0.0) or 0.0)
+            step = float(getattr(info, "volume_step", 0.01) or 0.01) if info else 0.01
+            vol_min = float(getattr(info, "volume_min", 0.01) or 0.01) if info else 0.01
+            vol_req = ExecutorSimulado._calcular_parcial_volume(volume, vol_pos, 1.0, step=step, min_lote=vol_min)
+            if vol_req <= 0:
+                return {"ok": False, "erro": f"Volume {vol_pos} indivisivel para parcial {volume}"}
+
+            eh_compra = int(pos.type) == 0
+            tipo_fech = mt5.ORDER_TYPE_SELL if eh_compra else mt5.ORDER_TYPE_BUY
+            preco = float(tk.bid if eh_compra else tk.ask)
+            fill_mask = int(getattr(info, "filling_mode", 0) or 0) if info else 0
+            fillings = []
+            if (fill_mask & 2) != 0:
+                fillings.append(mt5.ORDER_FILLING_IOC)
+            if (fill_mask & 1) != 0:
+                fillings.append(mt5.ORDER_FILLING_FOK)
+            fillings.append(mt5.ORDER_FILLING_RETURN)
+            fillings = list(dict.fromkeys(fillings + [mt5.ORDER_FILLING_IOC, mt5.ORDER_FILLING_FOK]))
+
+            ultimo_erro = "falha desconhecida"
+            for fill in fillings:
+                req = {
+                    "action": mt5.TRADE_ACTION_DEAL,
+                    "position": int(pos.ticket),
+                    "symbol": sym,
+                    "volume": float(vol_req),
+                    "type": tipo_fech,
+                    "price": preco,
+                    "deviation": 30,
+                    "magic": int(getattr(pos, "magic", 0) or 0),
+                    "comment": motivo[:31],
+                    "type_time": mt5.ORDER_TIME_GTC,
+                    "type_filling": fill,
+                }
+                res = mt5.order_send(req)
+                if res is not None and int(getattr(res, "retcode", -1)) in (
+                    mt5.TRADE_RETCODE_DONE,
+                    mt5.TRADE_RETCODE_DONE_PARTIAL,
+                ):
+                    logger.info(
+                        "PARCIAL MT5 %s ativo=%s %s ticket=#%d fechou=%.2f restante=%.2f @ %.5f",
+                        motivo, sym, lado, int(pos.ticket), vol_req, round(vol_pos - vol_req, 6), preco,
+                    )
+                    return {"ok": True, "volume_fechado": vol_req, "preco": preco, "ticket": int(pos.ticket)}
+                if res is not None:
+                    ultimo_erro = f"retcode={getattr(res, 'retcode', '?')} {getattr(res, 'comment', '')}"
+            return {"ok": False, "erro": ultimo_erro}
+        except Exception as exc:
+            return {"ok": False, "erro": str(exc)}
+
+    async def _processar_parciais(self, posicao: PosicaoSimulada, preco: float) -> bool:
+        """Executa saidas parciais automaticas 2/1/1 (50% na P1, 25% na P2, 25% trailing)."""
+        if not PARCIAIS_ATIVO:
+            return False
+        lote_atual = float(posicao.lote or await self._lote_para_ativo(posicao.ativo) or 0.0)
+        if lote_atual <= 0:
+            return False
+        if float(posicao.lote_inicial or 0.0) <= 0.0:
+            posicao.lote_inicial = lote_atual
+        lote_ref = float(posicao.lote_inicial)
+        step, min_lote = self._passo_e_min_lote(posicao.ativo)
+        if lote_atual < (min_lote * 2.0 - 1e-9):
+            return False
+
+        seg_map = await self._ler_seguranca_usd()
+        seg = self._seguranca_usd_do_ativo(seg_map, posicao.ativo)
+        be_usd = float(seg.get("break_even_usd") or 0.0)
+        ts_gatilho = float(seg.get("trailing_gatilho_usd") or 0.0)
+        precos_atualizados = False
+        if not posicao.parcial_p1_feita and be_usd > 0:
+            px_p1 = self._preco_para_lucro_usd(posicao, be_usd, lote_ref)
+            if px_p1 and px_p1 > 0 and abs(float(posicao.parcial_p1_preco or 0.0) - px_p1) > 1e-8:
+                posicao.parcial_p1_preco = round(float(px_p1), 6)
+                precos_atualizados = True
+        if not posicao.parcial_p2_feita and ts_gatilho > 0:
+            px_p2 = self._preco_para_lucro_usd(posicao, ts_gatilho, lote_ref)
+            if px_p2 and px_p2 > 0 and abs(float(posicao.parcial_p2_preco or 0.0) - px_p2) > 1e-8:
+                posicao.parcial_p2_preco = round(float(px_p2), 6)
+                precos_atualizados = True
+        pnl_ref = self._pnl_usd(posicao, preco, lote=lote_ref)
+
+        # P1: 50% ao atingir o gatilho de break-even em USD
+        if not posicao.parcial_p1_feita and be_usd > 0 and pnl_ref >= be_usd:
+            vol_p1 = self._calcular_parcial_volume(lote_ref, lote_atual, PARCIAL_P1_FRACAO, step=step, min_lote=min_lote)
+            if vol_p1 > 0:
+                if ENVIAR_MT5:
+                    res = await asyncio.to_thread(
+                        self._fechar_parcial_mt5_sync,
+                        posicao.ativo,
+                        posicao.lado,
+                        vol_p1,
+                        posicao.ticket,
+                        "parcial_p1",
+                    )
+                    if not res.get("ok"):
+                        logger.warning("PARCIAL P1 MT5 falhou ativo=%s: %s", posicao.ativo, res.get("erro"))
+                        return False
+                    vol_p1 = float(res.get("volume_fechado") or vol_p1)
+                posicao.lote = round(max(min_lote, lote_atual - vol_p1), 6)
+                posicao.parcial_p1_feita = True
+                logger.info(
+                    "PARCIAL P1 ativo=%s %s fechou=%.2f restante=%.2f pnl_ref=%.2f (gatilho=%.2f)",
+                    posicao.ativo, posicao.lado, vol_p1, posicao.lote, pnl_ref, be_usd,
+                )
+                return True
+
+        # P2: 25% ao atingir o gatilho de trailing em USD
+        if posicao.parcial_p1_feita and not posicao.parcial_p2_feita and ts_gatilho > 0 and pnl_ref >= ts_gatilho:
+            vol_p2 = self._calcular_parcial_volume(lote_ref, lote_atual, PARCIAL_P2_FRACAO, step=step, min_lote=min_lote)
+            if vol_p2 > 0:
+                if ENVIAR_MT5:
+                    res = await asyncio.to_thread(
+                        self._fechar_parcial_mt5_sync,
+                        posicao.ativo,
+                        posicao.lado,
+                        vol_p2,
+                        posicao.ticket,
+                        "parcial_p2",
+                    )
+                    if not res.get("ok"):
+                        logger.warning("PARCIAL P2 MT5 falhou ativo=%s: %s", posicao.ativo, res.get("erro"))
+                        return False
+                    vol_p2 = float(res.get("volume_fechado") or vol_p2)
+                posicao.lote = round(max(min_lote, lote_atual - vol_p2), 6)
+                posicao.parcial_p2_feita = True
+                logger.info(
+                    "PARCIAL P2 ativo=%s %s fechou=%.2f restante=%.2f pnl_ref=%.2f (gatilho=%.2f)",
+                    posicao.ativo, posicao.lado, vol_p2, posicao.lote, pnl_ref, ts_gatilho,
+                )
+                return True
+
+        return precos_atualizados
+
+    async def _salvar_parciais_manuais(self) -> None:
+        try:
+            if self._parciais_manuais:
+                payload = {str(k): v for k, v in self._parciais_manuais.items()}
+                await self.redis.set(CHAVE_PARCIAIS_MANUAIS, json.dumps(payload))
+            else:
+                await self.redis.delete(CHAVE_PARCIAIS_MANUAIS)
+        except Exception as exc:
+            logger.warning("nao consegui salvar %s: %s", CHAVE_PARCIAIS_MANUAIS, exc)
+
+    @staticmethod
+    @_com_lock_mt5
+    def _mover_stop_ticket_mt5_sync(ticket: int, novo_stop: float) -> bool:
+        """Move o SL fisico de um ticket especifico no MT5 (100% conta DEMO)."""
+        if not ENVIAR_MT5 or ticket <= 0 or novo_stop <= 0:
+            return False
+        try:
+            import MetaTrader5 as mt5
+        except ImportError:
+            return False
+        if mt5.terminal_info() is None or mt5.account_info() is None:
+            mt5_path = ExecutorSimulado._resolver_terminal_mt5()
+            ok_init = mt5.initialize(path=mt5_path) if mt5_path else mt5.initialize()
+            if not ok_init:
+                return False
+        try:
+            conta = mt5.account_info()
+            if conta is None or int(getattr(conta, "trade_mode", 2)) == 2:
+                return False
+            conta_demo = os.getenv("EXECUTOR_CONTA_DEMO", "").strip()
+            if conta_demo and str(conta.login) != conta_demo:
+                return False
+            posicoes = mt5.positions_get(ticket=int(ticket)) or []
+            if not posicoes:
+                return False
+            p = posicoes[0]
+            sym = str(p.symbol)
+            eh_compra = int(p.type) == 0
+            sl_atual = float(getattr(p, "sl", 0.0) or 0.0)
+            info = mt5.symbol_info(sym)
+            digitos = int(getattr(info, "digits", 5) or 5) if info else 5
+            sl_fmt = round(float(novo_stop), digitos)
+            if sl_atual > 0 and ((eh_compra and sl_fmt <= sl_atual) or (not eh_compra and sl_fmt >= sl_atual)):
+                return False
+            req = {
+                "action": mt5.TRADE_ACTION_SLTP,
+                "position": int(p.ticket),
+                "symbol": sym,
+                "sl": sl_fmt,
+                "tp": float(getattr(p, "tp", 0.0) or 0.0),
+            }
+            res = mt5.order_send(req)
+            ok = res is not None and int(getattr(res, "retcode", -1)) in (
+                mt5.TRADE_RETCODE_DONE,
+                mt5.TRADE_RETCODE_NO_CHANGES,
+            )
+            if ok:
+                logger.info("BE/TS MANUAL MT5 ticket=#%d %s -> sl=%.5f", int(p.ticket), sym, sl_fmt)
+            return ok
+        except Exception:
+            return False
+
+    async def _processar_parciais_manuais(self, ativo: str, payload: Dict[str, Any]) -> None:
+        """Executa saidas parciais 2/1/1 e BE/Trailing nas ordens MANUAIS com lote divisivel."""
+        if not PARCIAIS_MANUAIS_ATIVO or not self._parciais_manuais:
+            return
+        itens = [
+            (tk, st) for tk, st in list(self._parciais_manuais.items())
+            if str(st.get("ativo") or "").upper() == ativo
+        ]
+        if not itens:
+            return
+
+        seg_map = await self._ler_seguranca_usd()
+        seg = self._seguranca_usd_do_ativo(seg_map, ativo)
+        be_usd = float(seg.get("break_even_usd") or 0.0)
+        ts_gatilho = float(seg.get("trailing_gatilho_usd") or 0.0)
+        step, min_lote = self._passo_e_min_lote(ativo)
+        mudou = False
+
+        for ticket, st in itens:
+            lado = str(st.get("lado") or "").upper()
+            if lado not in {"COMPRA", "VENDA"}:
+                continue
+            preco = _preco_de_saida(payload, lado)
+            if preco <= 0:
+                continue
+            entrada = float(st.get("preco_entrada") or 0.0)
+            lote_ini = float(st.get("lote_inicial") or 0.0)
+            lote_atual = float(st.get("lote_atual") or 0.0)
+            if entrada <= 0 or lote_ini <= 0 or lote_atual < (min_lote * 2.0 - 1e-9):
+                continue
+
+            pos_tmp = PosicaoSimulada(
+                ativo=ativo,
+                lado=lado,
+                preco_entrada=entrada,
+                stop=0.0,
+                alvo=0.0,
+                aberto_em="",
+                aberto_monotonic=0.0,
+                delta=0.0,
+                imbalance=0.0,
+                regime=None,
+                preco_ultimo=preco,
+                lote=lote_atual,
+                lote_inicial=lote_ini,
+                ticket=ticket,
+            )
+
+            # Atualiza precos projetados P1/P2 se necessario
+            if not st.get("parcial_p1_feita") and be_usd > 0:
+                px_p1 = self._preco_para_lucro_usd(pos_tmp, be_usd, lote_ini)
+                if px_p1 and px_p1 > 0 and abs(float(st.get("parcial_p1_preco") or 0.0) - px_p1) > 1e-8:
+                    st["parcial_p1_preco"] = round(float(px_p1), 6)
+                    mudou = True
+            if not st.get("parcial_p2_feita") and ts_gatilho > 0:
+                px_p2 = self._preco_para_lucro_usd(pos_tmp, ts_gatilho, lote_ini)
+                if px_p2 and px_p2 > 0 and abs(float(st.get("parcial_p2_preco") or 0.0) - px_p2) > 1e-8:
+                    st["parcial_p2_preco"] = round(float(px_p2), 6)
+                    mudou = True
+
+            pnl_ref = self._pnl_usd(pos_tmp, preco, lote=lote_ini)
+
+            # P1 (50%) + BE positivo
+            if not st.get("parcial_p1_feita") and be_usd > 0 and pnl_ref >= be_usd:
+                vol_p1 = self._calcular_parcial_volume(lote_ini, lote_atual, PARCIAL_P1_FRACAO, step=step, min_lote=min_lote)
+                if vol_p1 > 0:
+                    if ENVIAR_MT5:
+                        res = await asyncio.to_thread(
+                            self._fechar_parcial_mt5_sync, ativo, lado, vol_p1, ticket, "parcial_p1"
+                        )
+                        if not res.get("ok"):
+                            logger.warning("PARCIAL P1 MANUAL falhou #%d %s: %s", ticket, ativo, res.get("erro"))
+                            continue
+                        vol_p1 = float(res.get("volume_fechado") or vol_p1)
+                    st["lote_atual"] = round(max(min_lote, lote_atual - vol_p1), 6)
+                    st["parcial_p1_feita"] = True
+                    mudou = True
+                    logger.info(
+                        "PARCIAL P1 MANUAL #%d %s %s fechou=%.2f restante=%.2f pnl_ref=%.2f",
+                        ticket, ativo, lado, vol_p1, st["lote_atual"], pnl_ref,
+                    )
+                    if ENVIAR_MT5:
+                        piso_be = round(max(0.05, be_usd * 0.15), 2)
+                        sl_be = self._preco_para_lucro_usd(pos_tmp, piso_be, lote_ini)
+                        if sl_be and sl_be > 0:
+                            asyncio.create_task(asyncio.to_thread(self._mover_stop_ticket_mt5_sync, ticket, sl_be))
+                    continue
+
+            # P2 (25%)
+            if st.get("parcial_p1_feita") and not st.get("parcial_p2_feita") and ts_gatilho > 0 and pnl_ref >= ts_gatilho:
+                vol_p2 = self._calcular_parcial_volume(lote_ini, lote_atual, PARCIAL_P2_FRACAO, step=step, min_lote=min_lote)
+                if vol_p2 > 0:
+                    if ENVIAR_MT5:
+                        res = await asyncio.to_thread(
+                            self._fechar_parcial_mt5_sync, ativo, lado, vol_p2, ticket, "parcial_p2"
+                        )
+                        if not res.get("ok"):
+                            logger.warning("PARCIAL P2 MANUAL falhou #%d %s: %s", ticket, ativo, res.get("erro"))
+                            continue
+                        vol_p2 = float(res.get("volume_fechado") or vol_p2)
+                    st["lote_atual"] = round(max(min_lote, lote_atual - vol_p2), 6)
+                    st["parcial_p2_feita"] = True
+                    mudou = True
+                    logger.info(
+                        "PARCIAL P2 MANUAL #%d %s %s fechou=%.2f restante=%.2f pnl_ref=%.2f",
+                        ticket, ativo, lado, vol_p2, st["lote_atual"], pnl_ref,
+                    )
+
+        if mudou:
+            await self._salvar_parciais_manuais()
+
+    async def _processar_parciais_manuais_mt5(self, dados: Dict[str, Any]) -> None:
+        """Avalia parciais manuais direto pelo lucro_usd/preco_atual reais do MT5."""
+        if not PARCIAIS_MANUAIS_ATIVO or not self._parciais_manuais:
+            return
+        posicoes = dados.get("posicoes") or []
+        if not isinstance(posicoes, list) or not posicoes:
+            return
+        seg_map = await self._ler_seguranca_usd()
+        mudou = False
+        for p in posicoes:
+            if not isinstance(p, dict):
+                continue
+            if str(p.get("origem") or "").strip().upper() != "MANUAL":
+                continue
+            ticket = int(p.get("ticket") or 0)
+            st = self._parciais_manuais.get(ticket)
+            if not st:
+                continue
+            ativo = str(st.get("ativo") or "").upper()
+            lado = str(st.get("lado") or "").upper()
+            entrada = float(st.get("preco_entrada") or 0.0)
+            lote_ini = float(st.get("lote_inicial") or 0.0)
+            lote_atual = float(p.get("lote") or st.get("lote_atual") or 0.0)
+            step, min_lote = self._passo_e_min_lote(ativo)
+            if entrada <= 0 or lote_ini <= 0 or lote_atual < (min_lote * 2.0 - 1e-9):
+                continue
+            st["lote_atual"] = lote_atual
+            seg = self._seguranca_usd_do_ativo(seg_map, ativo)
+            be_usd = float(seg.get("break_even_usd") or 0.0)
+            ts_gatilho = float(seg.get("trailing_gatilho_usd") or 0.0)
+            lucro_mt5 = float(p.get("lucro_usd") or 0.0)
+            pnl_ref = lucro_mt5 * (lote_ini / lote_atual) if lote_atual > 0 else lucro_mt5
+
+            pos_tmp = PosicaoSimulada(
+                ativo=ativo, lado=lado, preco_entrada=entrada, stop=0.0, alvo=0.0,
+                aberto_em="", aberto_monotonic=0.0, delta=0.0, imbalance=0.0,
+                regime=None, preco_ultimo=float(p.get("preco_atual") or entrada),
+                lote=lote_atual, lote_inicial=lote_ini, ticket=ticket,
+            )
+
+            if not st.get("parcial_p1_feita") and be_usd > 0 and pnl_ref >= be_usd:
+                vol_p1 = self._calcular_parcial_volume(lote_ini, lote_atual, PARCIAL_P1_FRACAO, step=step, min_lote=min_lote)
+                if vol_p1 > 0:
+                    if ENVIAR_MT5:
+                        res = await asyncio.to_thread(
+                            self._fechar_parcial_mt5_sync, ativo, lado, vol_p1, ticket, "parcial_p1"
+                        )
+                        if not res.get("ok"):
+                            logger.warning("PARCIAL P1 MANUAL (MT5) falhou #%d %s: %s", ticket, ativo, res.get("erro"))
+                            continue
+                        vol_p1 = float(res.get("volume_fechado") or vol_p1)
+                    st["lote_atual"] = round(max(min_lote, lote_atual - vol_p1), 6)
+                    st["parcial_p1_feita"] = True
+                    mudou = True
+                    logger.info(
+                        "PARCIAL P1 MANUAL (MT5) #%d %s %s fechou=%.2f restante=%.2f pnl_ref=%.2f",
+                        ticket, ativo, lado, vol_p1, st["lote_atual"], pnl_ref,
+                    )
+                    if ENVIAR_MT5:
+                        piso_be = round(max(0.05, be_usd * 0.15), 2)
+                        sl_be = self._preco_para_lucro_usd(pos_tmp, piso_be, lote_ini)
+                        if sl_be and sl_be > 0:
+                            asyncio.create_task(asyncio.to_thread(self._mover_stop_ticket_mt5_sync, ticket, sl_be))
+                    continue
+
+            if st.get("parcial_p1_feita") and not st.get("parcial_p2_feita") and ts_gatilho > 0 and pnl_ref >= ts_gatilho:
+                vol_p2 = self._calcular_parcial_volume(lote_ini, lote_atual, PARCIAL_P2_FRACAO, step=step, min_lote=min_lote)
+                if vol_p2 > 0:
+                    if ENVIAR_MT5:
+                        res = await asyncio.to_thread(
+                            self._fechar_parcial_mt5_sync, ativo, lado, vol_p2, ticket, "parcial_p2"
+                        )
+                        if not res.get("ok"):
+                            logger.warning("PARCIAL P2 MANUAL (MT5) falhou #%d %s: %s", ticket, ativo, res.get("erro"))
+                            continue
+                        vol_p2 = float(res.get("volume_fechado") or vol_p2)
+                    st["lote_atual"] = round(max(min_lote, lote_atual - vol_p2), 6)
+                    st["parcial_p2_feita"] = True
+                    mudou = True
+                    logger.info(
+                        "PARCIAL P2 MANUAL (MT5) #%d %s %s fechou=%.2f restante=%.2f pnl_ref=%.2f",
+                        ticket, ativo, lado, vol_p2, st["lote_atual"], pnl_ref,
+                    )
+
+        if mudou:
+            await self._salvar_parciais_manuais()
 
     async def _atualizar_trailing(self, posicao: PosicaoSimulada) -> bool:
         """Aplica seguranca USD em todos os ativos e o trailing legado (B3/FX)."""
@@ -4002,11 +4546,20 @@ class ExecutorSimulado:
 
             and ENVIAR_MT5
 
-            and _enviar_zerar_mt5(posicao.ativo)
-
         ):
 
-            logger.info("%s: ZERAR enviado ao MT5 para %s", motivo, posicao.ativo)
+            asyncio.create_task(
+                asyncio.to_thread(
+                    self._fechar_lado_telemetria_mt5_sync,
+                    posicao.ativo,
+                    posicao.lado,
+                    posicao.ticket,
+                )
+            )
+            logger.info(
+                "%s: fechamento isolado (Hedge) enviado ao MT5 para %s %s ticket=%s",
+                motivo, posicao.ativo, posicao.lado, posicao.ticket or "-",
+            )
 
         if resultado == "ACERTO":
 
@@ -4567,6 +5120,83 @@ class ExecutorSimulado:
         finally:
             if inicializou_agora:
                 mt5.shutdown()
+
+    @staticmethod
+    def _fechar_lado_telemetria_mt5_sync(
+        ativo: str,
+        lado: Optional[str] = None,
+        ticket: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Fecha apenas o ticket (ou somente o lado de Telemetria) sem tocar no lado oposto nem em manuais/Giro."""
+        if ticket and int(ticket) > 0:
+            return ExecutorSimulado._fechar_ticket_mt5_sync(int(ticket))
+        sym_up = (ativo or "").strip().upper()
+        if not sym_up:
+            return {"ok": False, "erro": "Ativo invalido"}
+        try:
+            import MetaTrader5 as mt5
+        except ImportError:
+            return {"ok": False, "erro": "Biblioteca MetaTrader5 indisponivel"}
+
+        with _MT5_LOCK:
+            if mt5.terminal_info() is None or mt5.account_info() is None:
+                mt5_path = ExecutorSimulado._resolver_terminal_mt5()
+                ok_init = mt5.initialize(path=mt5_path) if mt5_path else mt5.initialize()
+                if not ok_init:
+                    return {"ok": False, "erro": f"MT5 initialize falhou: {mt5.last_error()}"}
+            conta = mt5.account_info()
+            if conta is None or int(getattr(conta, "trade_mode", 2)) == 2:
+                return {"ok": False, "erro": "BLOQUEADO: conta REAL ou indisponivel"}
+            conta_demo = os.getenv("EXECUTOR_CONTA_DEMO", "").strip()
+            if conta_demo and str(conta.login) != conta_demo:
+                return {"ok": False, "erro": f"BLOQUEADO: conta {conta.login} != DEMO {conta_demo}"}
+
+            lado_up = str(lado or "").strip().upper()
+            tipo_esp = 0 if lado_up == "COMPRA" else (1 if lado_up == "VENDA" else None)
+            posicoes = []
+            for p in (mt5.positions_get(symbol=sym_up) or []):
+                mg = int(getattr(p, "magic", 0) or 0)
+                cm = str(getattr(p, "comment", "") or "").lower()
+                if mg <= 0 or "giro" in cm or mg >= 20500000:
+                    continue
+                if tipo_esp is not None and int(getattr(p, "type", -1)) != tipo_esp:
+                    continue
+                posicoes.append(p)
+            if not posicoes:
+                return {"ok": True, "fechadas": 0}
+
+            info = mt5.symbol_info(sym_up)
+            fillings = ExecutorSimulado._fillings_mt5(mt5, info)
+            fechadas = 0
+            for p in posicoes:
+                tk = mt5.symbol_info_tick(str(p.symbol))
+                if tk is None:
+                    continue
+                eh_compra = int(p.type) == 0
+                px = float(tk.bid if eh_compra else tk.ask)
+                tp_fech = mt5.ORDER_TYPE_SELL if eh_compra else mt5.ORDER_TYPE_BUY
+                for fill in fillings:
+                    req = {
+                        "action": mt5.TRADE_ACTION_DEAL,
+                        "position": int(p.ticket),
+                        "symbol": str(p.symbol),
+                        "volume": float(p.volume),
+                        "type": tp_fech,
+                        "price": px,
+                        "deviation": 30,
+                        "magic": int(getattr(p, "magic", 0) or 0),
+                        "comment": "FecharTelHedge",
+                        "type_time": mt5.ORDER_TIME_GTC,
+                        "type_filling": fill,
+                    }
+                    res = mt5.order_send(req)
+                    if res is not None and int(getattr(res, "retcode", -1)) in (
+                        mt5.TRADE_RETCODE_DONE,
+                        mt5.TRADE_RETCODE_DONE_PARTIAL,
+                    ):
+                        fechadas += 1
+                        break
+            return {"ok": fechadas > 0, "fechadas": fechadas}
 
     @staticmethod
     @_com_lock_mt5
@@ -5137,6 +5767,9 @@ class ExecutorSimulado:
                 if tk_f not in abertos_tickets or (agora - ts_f) >= 300.0:
                     self._tickets_fechados_pendentes.pop(tk_f, None)
         offset_srv = float(dados.get("offset_servidor_s") or 0.0)
+        tickets_manuais_ativos: "set[int]" = set()
+        mudou_manuais = False
+        seg_map_man = await self._ler_seguranca_usd() if PARCIAIS_MANUAIS_ATIVO else {}
         for p in posicoes:
             if not isinstance(p, dict):
                 continue
@@ -5147,7 +5780,45 @@ class ExecutorSimulado:
             origem_real = str(p.get("origem") or "").strip().upper()
             if lado not in {"COMPRA", "VENDA"}:
                 continue
+            if origem_real == "MANUAL" and PARCIAIS_MANUAIS_ATIVO:
+                tk_man = int(p.get("ticket") or 0)
+                lote_man = float(p.get("lote") or 0.0)
+                px_man = float(p.get("preco_entrada") or 0.0)
+                _, min_lote_man = self._passo_e_min_lote(sym)
+                if tk_man > 0 and px_man > 0 and lote_man >= (min_lote_man * 2.0 - 1e-9):
+                    tickets_manuais_ativos.add(tk_man)
+                    if tk_man not in self._parciais_manuais:
+                        seg_man = self._seguranca_usd_do_ativo(seg_map_man, sym)
+                        pos_tmp = PosicaoSimulada(
+                            ativo=sym, lado=lado, preco_entrada=px_man, stop=0.0, alvo=0.0,
+                            aberto_em="", aberto_monotonic=0.0, delta=0.0, imbalance=0.0,
+                            regime=None, preco_ultimo=px_man, lote=lote_man, lote_inicial=lote_man, ticket=tk_man,
+                        )
+                        be_m = float(seg_man.get("break_even_usd") or 0.0)
+                        ts_m = float(seg_man.get("trailing_gatilho_usd") or 0.0)
+                        px_p1 = self._preco_para_lucro_usd(pos_tmp, be_m, lote_man) if be_m > 0 else None
+                        px_p2 = self._preco_para_lucro_usd(pos_tmp, ts_m, lote_man) if ts_m > 0 else None
+                        self._parciais_manuais[tk_man] = {
+                            "ticket": tk_man,
+                            "ativo": sym,
+                            "lado": lado,
+                            "preco_entrada": px_man,
+                            "lote_inicial": lote_man,
+                            "lote_atual": lote_man,
+                            "parcial_p1_feita": False,
+                            "parcial_p2_feita": False,
+                            "parcial_p1_preco": round(float(px_p1), 6) if px_p1 and px_p1 > 0 else 0.0,
+                            "parcial_p2_preco": round(float(px_p2), 6) if px_p2 and px_p2 > 0 else 0.0,
+                        }
+                        mudou_manuais = True
+                    else:
+                        st_m = self._parciais_manuais[tk_man]
+                        if abs(float(st_m.get("lote_atual") or 0.0) - lote_man) > 1e-9:
+                            st_m["lote_atual"] = lote_man
+                            mudou_manuais = True
             if origem_real not in {"MACD", "TELEMETRIA"}:
+                continue
+            if not ENVIAR_MT5:
                 continue
             if ATIVOS and sym not in ATIVOS:
                 continue
@@ -5225,6 +5896,12 @@ class ExecutorSimulado:
             self.ultima_entrada[sym] = pos_adotada.aberto_monotonic
             logger.info("RECONCILIACAO EXECUTOR MT5: posicao real %s %s #%s adotada (origem=%s entrada=%.2f)", sym, lado, pos_adotada.ticket or "-", origem_real, preco)
             await self._salvar_abertas()
+        for tk_old in list(self._parciais_manuais.keys()):
+            if tk_old not in tickets_manuais_ativos:
+                self._parciais_manuais.pop(tk_old, None)
+                mudou_manuais = True
+        if mudou_manuais:
+            await self._salvar_parciais_manuais()
 
     @staticmethod
     def _ler_velas_m1_mt5_sync(
@@ -5494,9 +6171,10 @@ class ExecutorSimulado:
                         if self._tickets_sltp_manual != antes_manual:
                             await self._salvar_tickets_sltp_manual()
 
-                    # Adota posicoes reais sem posicao simulada (ordem executada apos timeout).
-                    if ENVIAR_MT5 and conta_ok:
+                    # Reconcilia parciais manuais (mesmo se ENVIAR_MT5=0) e posicoes reais sem simulada (ENVIAR_MT5=1).
+                    if conta_ok:
                         await self._reconciliar_posicoes_executor(dados, agora)
+                        await self._processar_parciais_manuais_mt5(dados)
 
             except Exception as exc:
 
