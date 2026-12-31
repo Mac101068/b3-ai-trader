@@ -9,6 +9,13 @@ from typing import Any, Dict, List, Optional
 _RAIZ_LAB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CSV_LAB_PATH = os.path.join(_RAIZ_LAB, "dados", "laboratorio.csv")
 _CACHE_CSV_RESUMO: Dict[str, Any] = {"mtime": None, "dados": {}}
+_CACHE_OTIM_PARCIAIS: Dict[str, Any] = {"ts": 0.0, "dados": None}
+_TTL_CACHE_OTIM_S = 300.0
+
+try:
+    from backend_api.otimizador_parciais import ler_cache_otimizacao_parciais
+except ImportError:
+    from otimizador_parciais import ler_cache_otimizacao_parciais  # type: ignore
 
 
 REGRAS_GERAIS: Dict[str, Any] = {
@@ -416,6 +423,9 @@ async def obter_dados_laboratorio(
             pass
 
     resumo_csv = carregar_resumo_csv_laboratorio()
+    otim_parciais = ler_cache_otimizacao_parciais() or {}
+    otim_ativos = otim_parciais.get("ativos") if isinstance(otim_parciais, dict) else {}
+
     ativos_out: List[Dict[str, Any]] = []
     for base in ATIVOS_LABORATORIO:
         sym = base["ativo"]
@@ -445,6 +455,7 @@ async def obter_dados_laboratorio(
             **base,
             "ao_vivo": ao_vivo,
             "estatisticas_csv": resumo_csv.get(sym),
+            "calibracao_parciais": otim_ativos.get(sym),
         })
 
     return {
@@ -452,6 +463,7 @@ async def obter_dados_laboratorio(
         "regras_gerais": REGRAS_GERAIS,
         "metas": REGRAS_GERAIS["metas"],
         "ativos": ativos_out,
+        "otimizacao_parciais": otim_parciais,
         "medicao_inicial": {
             "observacao": OBSERVACAO_MEDICAO_INICIAL,
             "itens": MEDICOES_INICIAIS,

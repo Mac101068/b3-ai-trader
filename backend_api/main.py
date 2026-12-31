@@ -32,8 +32,10 @@ except ImportError:
 
 try:
     from laboratorio import obter_dados_laboratorio
+    from otimizador_parciais import aplicar_parciais_no_redis, otimizar_parciais_laboratorio
 except ImportError:
     from backend_api.laboratorio import obter_dados_laboratorio
+    from backend_api.otimizador_parciais import aplicar_parciais_no_redis, otimizar_parciais_laboratorio
 
 try:
     from seguranca_usd import PADRAO_SEGURANCA_USD as _SEG_PADRAO_CORE
@@ -1280,6 +1282,35 @@ async def obter_laboratorio() -> dict:
         except Exception:
             pass
     return dados
+
+
+@app.get("/api/laboratorio/otimizacao-parciais")
+async def obter_otimizacao_parciais(aplicar: bool = False) -> dict:
+    """Calcula os melhores valores de P1, P2, trailing e alvo por ativo via medicao do laboratorio."""
+    resultado = await asyncio.to_thread(otimizar_parciais_laboratorio)
+    if aplicar:
+        redis = get_redis()
+        res_apl = await aplicar_parciais_no_redis(
+            redis,
+            resultado,
+            chave_seguranca=CHAVE_CONFIG_SEGURANCA,
+        )
+        resultado["aplicacao"] = res_apl
+    return resultado
+
+
+@app.post("/api/laboratorio/aplicar-parciais")
+async def aplicar_otimizacao_parciais(ativos: Optional[List[str]] = None) -> dict:
+    """Otimiza parciais e alvos do laboratorio e persiste em b3:config:seguranca e b3:config:alvos_lab."""
+    redis = get_redis()
+    resultado = await asyncio.to_thread(otimizar_parciais_laboratorio)
+    res_apl = await aplicar_parciais_no_redis(
+        redis,
+        resultado,
+        chave_seguranca=CHAVE_CONFIG_SEGURANCA,
+        apenas_ativos=ativos,
+    )
+    return {**res_apl, "gerado_em": resultado.get("gerado_em"), "ativos": resultado.get("ativos")}
 
 
 @app.get("/api/autocalibrador")

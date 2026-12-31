@@ -266,7 +266,7 @@ MACD_SAIDA_BARRA_FECHADA = os.getenv("EXECUTOR_MACD_SAIDA_BARRA_FECHADA", "1").s
 PARCIAIS_ATIVO = os.getenv("EXECUTOR_PARCIAIS_ATIVO", "1").strip().lower() not in {
     "0", "false", "nao", "off"
 }
-PARCIAIS_MANUAIS_ATIVO = os.getenv("EXECUTOR_PARCIAIS_MANUAIS_ATIVO", "1").strip().lower() not in {
+PARCIAIS_MANUAIS_ATIVO = os.getenv("EXECUTOR_PARCIAIS_MANUAIS_ATIVO", "0").strip().lower() not in {
     "0", "false", "nao", "off"
 }
 PARCIAL_P1_FRACAO = max(0.0, min(0.9, float(os.getenv("EXECUTOR_PARCIAL_P1_FRACAO", "0.50"))))
@@ -453,23 +453,23 @@ LOTE_MT5 = float(os.getenv("EXECUTOR_LOTE_MT5", "1.0"))
 # de tamanhos diferentes. XAUUSD: 1 lot = 100 oz (~360k) -> 0.01 lot (~1 oz).
 # Forex: 1 lot = 100k unidades -> 0.1 lot. Indices e BTC: 1 lot padrao.
 LOTES_PADRAO_POR_ATIVO = {
-    "USTEC": 1.0,
+    "USTEC": 0.28,
     "US500": 1.0,
     "HK50": 1.0,
-    "BTCUSD": 0.01,
-    "USDJPY": 0.1,
-    "AUDJPY": 0.1,
-    "CADJPY": 0.1,
-    "NZDJPY": 0.1,
-    "SGDJPY": 0.1,
-    "EURUSD": 0.1,
-    "GBPUSD": 0.1,
-    "XAUUSD": 0.01,
+    "BTCUSD": 0.04,
+    "USDJPY": 0.92,
+    "AUDJPY": 0.56,
+    "CADJPY": 0.56,
+    "NZDJPY": 0.56,
+    "SGDJPY": 0.56,
+    "EURUSD": 0.76,
+    "GBPUSD": 0.76,
+    "XAUUSD": 0.04,
     "USDBRL": 1.0,
-    "AUDUSD": 0.1,
-    "USDCHF": 0.1,
-    "AUDCAD": 0.1,
-    "USDCAD": 0.1,
+    "AUDUSD": 0.56,
+    "USDCHF": 0.56,
+    "AUDCAD": 0.40,
+    "USDCAD": 0.60,
 }
 
 LOTE_POR_ATIVO = {
@@ -1240,6 +1240,7 @@ class ExecutorSimulado:
         self._tickets_sltp_manual: "set[int]" = set()
         # Controle de parciais automaticas (2/1/1) para ordens manuais (chave: ticket)
         self._parciais_manuais: Dict[int, Dict[str, Any]] = {}
+        self._parciais_manuais_locks: Dict[int, asyncio.Lock] = {}
 
         # Trava anti re-adocao: impede ping-pong (_fechar -> reconciliar -> _fechar) enquanto o MT5 processa o ZERAR
         self._tickets_fechados_pendentes: Dict[int, float] = {}
@@ -1445,6 +1446,9 @@ class ExecutorSimulado:
         await self._carregar_controles()
         await self._carregar_giro()
         await self._carregar_tickets_sltp_manual()
+        if not PARCIAIS_MANUAIS_ATIVO:
+            self._parciais_manuais.clear()
+            await self._salvar_parciais_manuais()
         if not self.giro.data_pregao:
             self.giro.data_pregao = self.data_pregao
         await self._verificar_virada_dia()
@@ -4254,6 +4258,85 @@ class ExecutorSimulado:
         except Exception:
             return False
 
+    async def _executar_parcial_manual_ticket(
+        self,
+        ticket: int,
+        st: Dict[str, Any],
+        pos_tmp: PosicaoSimulada,
+        pnl_ref: float,
+        be_usd: float,
+        ts_gatilho: float,
+        step: float,
+        min_lote: float,
+        fonte: str = "",
+        lote_mt5: Optional[float] = None,
+    ) -> bool:
+        """Executa P1/P2 de forma serializada por ticket para evitar disparo duplicado."""
+        lock = self._parciais_manuais_locks.setdefault(ticket, asyncio.Lock())
+        tag = f" ({fonte})" if fonte else ""
+        async with lock:
+            if ticket not in self._parciais_manuais:
+                return False
+            ativo = pos_tmp.ativo
+            lado = pos_tmp.lado
+            lote_ini = float(st.get("lote_inicial") or 0.0)
+            lote_atual = float(st.get("lote_atual") or 0.0)
+            if lote_mt5 is not None and lote_mt5 > 0 and lote_mt5 < lote_atual:
+                lote_atual = lote_mt5
+                st["lote_atual"] = lote_atual
+            if lote_ini <= 0 or lote_atual < (min_lote * 2.0 - 1e-9):
+                return False
+
+            # P1 (50%) + BE positivo
+            if not st.get("parcial_p1_feita") and be_usd > 0 and pnl_ref >= be_usd:
+                vol_p1 = self._calcular_parcial_volume(
+                    lote_ini, lote_atual, PARCIAL_P1_FRACAO, step=step, min_lote=min_lote
+                )
+                if vol_p1 > 0:
+                    if ENVIAR_MT5:
+                        res = await asyncio.to_thread(
+                            self._fechar_parcial_mt5_sync, ativo, lado, vol_p1, ticket, "parcial_p1"
+                        )
+                        if not res.get("ok"):
+                            logger.warning("PARCIAL P1 MANUAL%s falhou #%d %s: %s", tag, ticket, ativo, res.get("erro"))
+                            return False
+                        vol_p1 = float(res.get("volume_fechado") or vol_p1)
+                    st["lote_atual"] = round(max(min_lote, lote_atual - vol_p1), 6)
+                    st["parcial_p1_feita"] = True
+                    logger.info(
+                        "PARCIAL P1 MANUAL%s #%d %s %s fechou=%.2f restante=%.2f pnl_ref=%.2f",
+                        tag, ticket, ativo, lado, vol_p1, st["lote_atual"], pnl_ref,
+                    )
+                    if ENVIAR_MT5:
+                        piso_be = round(max(0.05, be_usd * 0.15), 2)
+                        sl_be = self._preco_para_lucro_usd(pos_tmp, piso_be, lote_ini)
+                        if sl_be and sl_be > 0:
+                            asyncio.create_task(asyncio.to_thread(self._mover_stop_ticket_mt5_sync, ticket, sl_be))
+                    return True
+
+            # P2 (25%)
+            if st.get("parcial_p1_feita") and not st.get("parcial_p2_feita") and ts_gatilho > 0 and pnl_ref >= ts_gatilho:
+                vol_p2 = self._calcular_parcial_volume(
+                    lote_ini, lote_atual, PARCIAL_P2_FRACAO, step=step, min_lote=min_lote
+                )
+                if vol_p2 > 0:
+                    if ENVIAR_MT5:
+                        res = await asyncio.to_thread(
+                            self._fechar_parcial_mt5_sync, ativo, lado, vol_p2, ticket, "parcial_p2"
+                        )
+                        if not res.get("ok"):
+                            logger.warning("PARCIAL P2 MANUAL%s falhou #%d %s: %s", tag, ticket, ativo, res.get("erro"))
+                            return False
+                        vol_p2 = float(res.get("volume_fechado") or vol_p2)
+                    st["lote_atual"] = round(max(min_lote, lote_atual - vol_p2), 6)
+                    st["parcial_p2_feita"] = True
+                    logger.info(
+                        "PARCIAL P2 MANUAL%s #%d %s %s fechou=%.2f restante=%.2f pnl_ref=%.2f",
+                        tag, ticket, ativo, lado, vol_p2, st["lote_atual"], pnl_ref,
+                    )
+                    return True
+        return False
+
     async def _processar_parciais_manuais(self, ativo: str, payload: Dict[str, Any]) -> None:
         """Executa saidas parciais 2/1/1 e BE/Trailing nas ordens MANUAIS com lote divisivel."""
         if not PARCIAIS_MANUAIS_ATIVO or not self._parciais_manuais:
@@ -4315,52 +4398,10 @@ class ExecutorSimulado:
                     mudou = True
 
             pnl_ref = self._pnl_usd(pos_tmp, preco, lote=lote_ini)
-
-            # P1 (50%) + BE positivo
-            if not st.get("parcial_p1_feita") and be_usd > 0 and pnl_ref >= be_usd:
-                vol_p1 = self._calcular_parcial_volume(lote_ini, lote_atual, PARCIAL_P1_FRACAO, step=step, min_lote=min_lote)
-                if vol_p1 > 0:
-                    if ENVIAR_MT5:
-                        res = await asyncio.to_thread(
-                            self._fechar_parcial_mt5_sync, ativo, lado, vol_p1, ticket, "parcial_p1"
-                        )
-                        if not res.get("ok"):
-                            logger.warning("PARCIAL P1 MANUAL falhou #%d %s: %s", ticket, ativo, res.get("erro"))
-                            continue
-                        vol_p1 = float(res.get("volume_fechado") or vol_p1)
-                    st["lote_atual"] = round(max(min_lote, lote_atual - vol_p1), 6)
-                    st["parcial_p1_feita"] = True
-                    mudou = True
-                    logger.info(
-                        "PARCIAL P1 MANUAL #%d %s %s fechou=%.2f restante=%.2f pnl_ref=%.2f",
-                        ticket, ativo, lado, vol_p1, st["lote_atual"], pnl_ref,
-                    )
-                    if ENVIAR_MT5:
-                        piso_be = round(max(0.05, be_usd * 0.15), 2)
-                        sl_be = self._preco_para_lucro_usd(pos_tmp, piso_be, lote_ini)
-                        if sl_be and sl_be > 0:
-                            asyncio.create_task(asyncio.to_thread(self._mover_stop_ticket_mt5_sync, ticket, sl_be))
-                    continue
-
-            # P2 (25%)
-            if st.get("parcial_p1_feita") and not st.get("parcial_p2_feita") and ts_gatilho > 0 and pnl_ref >= ts_gatilho:
-                vol_p2 = self._calcular_parcial_volume(lote_ini, lote_atual, PARCIAL_P2_FRACAO, step=step, min_lote=min_lote)
-                if vol_p2 > 0:
-                    if ENVIAR_MT5:
-                        res = await asyncio.to_thread(
-                            self._fechar_parcial_mt5_sync, ativo, lado, vol_p2, ticket, "parcial_p2"
-                        )
-                        if not res.get("ok"):
-                            logger.warning("PARCIAL P2 MANUAL falhou #%d %s: %s", ticket, ativo, res.get("erro"))
-                            continue
-                        vol_p2 = float(res.get("volume_fechado") or vol_p2)
-                    st["lote_atual"] = round(max(min_lote, lote_atual - vol_p2), 6)
-                    st["parcial_p2_feita"] = True
-                    mudou = True
-                    logger.info(
-                        "PARCIAL P2 MANUAL #%d %s %s fechou=%.2f restante=%.2f pnl_ref=%.2f",
-                        ticket, ativo, lado, vol_p2, st["lote_atual"], pnl_ref,
-                    )
+            if await self._executar_parcial_manual_ticket(
+                ticket, st, pos_tmp, pnl_ref, be_usd, ts_gatilho, step, min_lote
+            ):
+                mudou = True
 
         if mudou:
             await self._salvar_parciais_manuais()
@@ -4387,11 +4428,11 @@ class ExecutorSimulado:
             lado = str(st.get("lado") or "").upper()
             entrada = float(st.get("preco_entrada") or 0.0)
             lote_ini = float(st.get("lote_inicial") or 0.0)
-            lote_atual = float(p.get("lote") or st.get("lote_atual") or 0.0)
+            lote_mt5 = float(p.get("lote") or 0.0)
+            lote_atual = lote_mt5 if lote_mt5 > 0 else float(st.get("lote_atual") or 0.0)
             step, min_lote = self._passo_e_min_lote(ativo)
             if entrada <= 0 or lote_ini <= 0 or lote_atual < (min_lote * 2.0 - 1e-9):
                 continue
-            st["lote_atual"] = lote_atual
             seg = self._seguranca_usd_do_ativo(seg_map, ativo)
             be_usd = float(seg.get("break_even_usd") or 0.0)
             ts_gatilho = float(seg.get("trailing_gatilho_usd") or 0.0)
@@ -4405,49 +4446,11 @@ class ExecutorSimulado:
                 lote=lote_atual, lote_inicial=lote_ini, ticket=ticket,
             )
 
-            if not st.get("parcial_p1_feita") and be_usd > 0 and pnl_ref >= be_usd:
-                vol_p1 = self._calcular_parcial_volume(lote_ini, lote_atual, PARCIAL_P1_FRACAO, step=step, min_lote=min_lote)
-                if vol_p1 > 0:
-                    if ENVIAR_MT5:
-                        res = await asyncio.to_thread(
-                            self._fechar_parcial_mt5_sync, ativo, lado, vol_p1, ticket, "parcial_p1"
-                        )
-                        if not res.get("ok"):
-                            logger.warning("PARCIAL P1 MANUAL (MT5) falhou #%d %s: %s", ticket, ativo, res.get("erro"))
-                            continue
-                        vol_p1 = float(res.get("volume_fechado") or vol_p1)
-                    st["lote_atual"] = round(max(min_lote, lote_atual - vol_p1), 6)
-                    st["parcial_p1_feita"] = True
-                    mudou = True
-                    logger.info(
-                        "PARCIAL P1 MANUAL (MT5) #%d %s %s fechou=%.2f restante=%.2f pnl_ref=%.2f",
-                        ticket, ativo, lado, vol_p1, st["lote_atual"], pnl_ref,
-                    )
-                    if ENVIAR_MT5:
-                        piso_be = round(max(0.05, be_usd * 0.15), 2)
-                        sl_be = self._preco_para_lucro_usd(pos_tmp, piso_be, lote_ini)
-                        if sl_be and sl_be > 0:
-                            asyncio.create_task(asyncio.to_thread(self._mover_stop_ticket_mt5_sync, ticket, sl_be))
-                    continue
-
-            if st.get("parcial_p1_feita") and not st.get("parcial_p2_feita") and ts_gatilho > 0 and pnl_ref >= ts_gatilho:
-                vol_p2 = self._calcular_parcial_volume(lote_ini, lote_atual, PARCIAL_P2_FRACAO, step=step, min_lote=min_lote)
-                if vol_p2 > 0:
-                    if ENVIAR_MT5:
-                        res = await asyncio.to_thread(
-                            self._fechar_parcial_mt5_sync, ativo, lado, vol_p2, ticket, "parcial_p2"
-                        )
-                        if not res.get("ok"):
-                            logger.warning("PARCIAL P2 MANUAL (MT5) falhou #%d %s: %s", ticket, ativo, res.get("erro"))
-                            continue
-                        vol_p2 = float(res.get("volume_fechado") or vol_p2)
-                    st["lote_atual"] = round(max(min_lote, lote_atual - vol_p2), 6)
-                    st["parcial_p2_feita"] = True
-                    mudou = True
-                    logger.info(
-                        "PARCIAL P2 MANUAL (MT5) #%d %s %s fechou=%.2f restante=%.2f pnl_ref=%.2f",
-                        ticket, ativo, lado, vol_p2, st["lote_atual"], pnl_ref,
-                    )
+            if await self._executar_parcial_manual_ticket(
+                ticket, st, pos_tmp, pnl_ref, be_usd, ts_gatilho, step, min_lote,
+                fonte="MT5", lote_mt5=lote_mt5,
+            ):
+                mudou = True
 
         if mudou:
             await self._salvar_parciais_manuais()
@@ -5899,6 +5902,7 @@ class ExecutorSimulado:
         for tk_old in list(self._parciais_manuais.keys()):
             if tk_old not in tickets_manuais_ativos:
                 self._parciais_manuais.pop(tk_old, None)
+                self._parciais_manuais_locks.pop(tk_old, None)
                 mudou_manuais = True
         if mudou_manuais:
             await self._salvar_parciais_manuais()

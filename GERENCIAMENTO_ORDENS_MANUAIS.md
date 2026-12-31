@@ -16,9 +16,11 @@
 
 ---
 
-## 2. Saídas Parciais Automáticas (`2 / 1 / 1`) para Ordens Manuais
+## 2. Isolamento vs. Saídas Parciais Automáticas (`2 / 1 / 1`) para Ordens Manuais
 
-Sempre que uma ordem manual é aberta com **lote divisível** (`>= 2 × volume_min`, ex.: **4 contratos** na B3 ou **>= 0.02** no Forex), o executor (`core_engine/executor.py`) registra automaticamente o ticket em `b3:executor:parciais_manuais` e passa a gerenciar:
+> **Regra vigente:** Ordens manuais (`origem: MANUAL`, `magic: 0`) são **isoladas por padrão** do gerenciamento automático do robô (`EXECUTOR_PARCIAIS_MANUAIS_ATIVO=0`). O robô **não** fecha parciais nem move Stop Loss de ordens manuais automaticamente.
+
+Caso deseje reativar o gerenciamento automático de parciais (`2 / 1 / 1`) em ordens manuais com **lote divisível** (`>= 2 × volume_min`, ex.: **4 contratos** na B3 ou **>= 0.02** no Forex), basta definir `EXECUTOR_PARCIAIS_MANUAIS_ATIVO=1` no `.env` / `.env.b3`. Quando ativado, o executor (`core_engine/executor.py`) registra o ticket em `b3:executor:parciais_manuais` e gerencia:
 
 1. **P1 (`50%` do lote inicial — ex.: `2` de `4` contratos):**
    - Dispara quando o lucro equivalente ao `lote_inicial` atinge **`break_even_usd`** (regra do ativo em `core_engine/seguranca_usd.py` / `b3:config:seguranca`).
@@ -33,7 +35,7 @@ Sempre que uma ordem manual é aberta com **lote divisível** (`>= 2 × volume_m
    - Não entram em split parcial; seguem apenas com SL/TP definidos pelo operador.
 
 ### Variáveis de controle (`.env` / `.env.b3`)
-- `EXECUTOR_PARCIAIS_MANUAIS_ATIVO=1` (`0` desliga apenas em ordens manuais)
+- `EXECUTOR_PARCIAIS_MANUAIS_ATIVO=0` (**padrão atual**: ordens manuais 100% isoladas do robô; defina `1` para reativar parciais automáticas em ordens manuais)
 - `EXECUTOR_PARCIAIS_ATIVO=1` (`0` desliga nas ordens automáticas)
 - `EXECUTOR_PARCIAL_P1_FRACAO=0.50`
 - `EXECUTOR_PARCIAL_P2_FRACAO=0.25`

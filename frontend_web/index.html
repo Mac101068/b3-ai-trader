@@ -461,8 +461,14 @@
                     </div>
 
                     <div>
-                        <h2 class="text-xs font-bold uppercase tracking-wider text-[#9aa0a6] mb-2.5">Cards de Microestrutura por Ativo</h2>
-                        <div id="cards-micro" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                            <h2 class="text-xs font-bold uppercase tracking-wider text-[#9aa0a6]">Microestrutura por Ativo (em linhas recolhíveis)</h2>
+                            <div class="flex items-center gap-1.5">
+                                <button type="button" onclick="alternarGrupoLaboratorio('cards-micro', true)" class="px-2 py-1 rounded text-[11px] bg-[#2a2a2a] hover:bg-[#3a3a3a] text-slate-200 cursor-pointer">Expandir</button>
+                                <button type="button" onclick="alternarGrupoLaboratorio('cards-micro', false)" class="px-2 py-1 rounded text-[11px] bg-[#2a2a2a] hover:bg-[#3a3a3a] text-slate-200 cursor-pointer">Recolher</button>
+                            </div>
+                        </div>
+                        <div id="cards-micro" class="space-y-2.5">
                             <div class="yf-card p-5 text-sm text-[#9aa0a6]">
                                 Aguardando telemetria do motor Python...
                             </div>
@@ -735,40 +741,39 @@
                     </div>
                 </section>
 
-                <section id="view-otimizacao" class="hidden space-y-4">
-                    <div class="yf-card p-4">
-                        <div class="flex flex-wrap items-start justify-between gap-2">
+                <section id="view-otimizacao" class="hidden space-y-2.5">
+                    <div class="yf-card p-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
                             <div class="min-w-0">
-                                <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Otimização do Bloco Renko — Estratégia MACD</h2>
-                                <p class="text-[11px] text-[#9aa0a6] mt-1">
-                                    Usa os pontos de ticks já coletados em <span id="otim-fonte" class="font-mono text-slate-300">dados/caminhos</span>.
-                                    Constrói tijolos Renko e roda MACD 12/26/9 no fechamento dos tijolos; não usa velas de 1 minuto.
-                                </p>
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Otimização do Bloco Renko — MACD</h2>
+                                    <span id="otim-fonte" class="text-[11px] font-mono text-slate-300">dados/caminhos</span>
+                                </div>
                             </div>
-                            <div class="flex items-center gap-2">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <select id="otim-select-ativo" onchange="selecionarAtivoOtimizacao(this.value)" class="bg-[#121212] border border-[#333] rounded-lg px-2.5 py-1 text-xs font-mono font-bold text-white cursor-pointer"></select>
                                 <span id="otim-status" class="text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300">--</span>
                                 <button type="button" onclick="carregarOtimizacaoRenko(true)" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-[#2a2a2a] hover:bg-[#3a3a3a] text-white cursor-pointer">↻ Recalcular</button>
                             </div>
                         </div>
+                        <details class="mt-2 group">
+                            <summary class="list-none cursor-pointer flex items-center justify-between text-[11px] font-mono text-[#9aa0a6] hover:text-white select-none">
+                                <span class="flex items-center gap-1.5"><span class="text-[10px] transition-transform duration-150 group-open:rotate-90">▶</span><span>Todos os ativos</span></span>
+                                <span id="otim-resumo">--</span>
+                            </summary>
+                            <div id="otim-lista" class="mt-2 flex flex-wrap gap-1.5 text-xs font-mono">Carregando otimização...</div>
+                        </details>
                     </div>
-                    <div class="grid grid-cols-1 xl:grid-cols-[280px_minmax(0,1fr)] gap-3">
-                        <div class="yf-card p-3">
-                            <div class="flex items-center justify-between gap-2 mb-2">
-                                <h3 class="text-xs font-semibold uppercase tracking-wider text-[#9aa0a6]">Ativos</h3>
-                                <span id="otim-resumo" class="text-[11px] font-mono text-[#9aa0a6]">--</span>
-                            </div>
-                            <div id="otim-lista" class="space-y-1 max-h-[360px] overflow-y-auto pr-1 text-xs font-mono">Carregando otimização...</div>
-                        </div>
-                        <div class="space-y-3 min-w-0">
+                    <div class="space-y-2.5 min-w-0">
                             <div class="yf-card p-3">
-                                <div class="flex flex-wrap items-start justify-between gap-3">
+                                <div class="flex flex-wrap items-center justify-between gap-3">
                                     <div class="min-w-0">
                                         <div class="flex items-center gap-2 flex-wrap">
                                             <h3 id="otim-ativo-nome" class="text-base font-bold text-white">--</h3>
                                             <span id="otim-ativo-status" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#2a2a2a] text-slate-300">--</span>
                                             <span id="otim-ativo-tag" class="text-[10px] font-mono text-[#9aa0a6]">--</span>
                                         </div>
-                                        <div id="otim-vivo-metricas" class="text-[11px] font-mono text-[#9aa0a6] mt-1">Aguardando telemetria ao vivo...</div>
+                                        <div id="otim-vivo-metricas" class="text-[11px] font-mono text-[#9aa0a6] mt-0.5">Aguardando telemetria ao vivo...</div>
                                     </div>
                                     <div class="flex flex-wrap items-center gap-3">
                                         <div class="text-right">
@@ -782,12 +787,14 @@
                                         <button id="otim-btn-aplicar" type="button" onclick="aplicarBrickOtimizacaoSugerido()" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#00c805]/20 text-[#00c805] hover:opacity-90 cursor-pointer" disabled>Aplicar sugerido</button>
                                     </div>
                                 </div>
-                                <div id="otim-melhor-info" class="text-[11px] font-mono text-[#9aa0a6] mt-2">--</div>
-                                <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
-                                    <span id="otim-renko-info" class="text-[11px] font-mono text-[#9aa0a6]">Renko ao vivo (tick a tick)</span>
-                                    <span id="otim-preview-info" class="text-[11px] font-mono text-sky-300">--</span>
-                                </div>
-                                <canvas id="otim-renko-canvas" class="w-full mt-1 rounded bg-[#121212]/60 border border-[#2a2a2a] block" style="height:190px;"></canvas>
+                                <div id="otim-melhor-info" class="text-[11px] font-mono text-[#9aa0a6] mt-1.5">--</div>
+                                <details class="mt-1.5 group">
+                                    <summary class="list-none cursor-pointer flex items-center justify-between gap-2 text-[11px] font-mono text-[#9aa0a6] hover:text-white select-none">
+                                        <span class="flex items-center gap-1.5"><span class="text-[10px] transition-transform duration-150 group-open:rotate-90">▶</span><span id="otim-renko-info">Renko ao vivo (tick a tick)</span></span>
+                                        <span id="otim-preview-info" class="text-sky-300">--</span>
+                                    </summary>
+                                    <canvas id="otim-renko-canvas" class="w-full mt-1.5 rounded bg-[#121212]/60 border border-[#2a2a2a] block" style="height:120px;"></canvas>
+                                </details>
                             </div>
                             <div class="yf-card p-3">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
@@ -847,22 +854,32 @@
                     </div>
                 </section>
 
-                <section id="view-camadas" class="hidden space-y-6">
-                    <div class="yf-card p-5">
-                        <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
-                            <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Escopo das Camadas — dos Sinais à Decisão de Ordem</h2>
+                <section id="view-camadas" class="hidden space-y-4">
+                    <details class="yf-card overflow-hidden group border border-[#2a2a2a]">
+                        <summary class="list-none cursor-pointer px-4 py-3 flex flex-wrap justify-between items-center gap-2 select-none hover:bg-white/[0.02]">
+                            <div class="flex items-center gap-2.5">
+                                <span class="text-[#9aa0a6] text-xs transition-transform duration-150 group-open:rotate-90">▶</span>
+                                <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Escopo das Camadas — dos Sinais à Decisão de Ordem</h2>
+                            </div>
                             <span id="camadas-status" class="text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300">--</span>
+                        </summary>
+                        <div class="px-4 pb-4 pt-2 border-t border-[#2a2a2a] space-y-1.5 text-xs">
+                            <div class="bg-[#121212]/60 px-3 py-2 rounded-lg border border-[#2a2a2a] flex flex-wrap items-center gap-2"><span class="font-bold text-white min-w-[175px]">Camada 1 — Coleta</span><span class="text-[#9aa0a6]">EA no MT5 envia tick, bid/ask, book, volume e flags de agressão; Binance alimenta BTCUSD.</span></div>
+                            <div class="bg-[#121212]/60 px-3 py-2 rounded-lg border border-[#2a2a2a] flex flex-wrap items-center gap-2"><span class="font-bold text-white min-w-[175px]">Camada 2 — Microestrutura</span><span class="text-[#9aa0a6]">Agrega a janela de ticks em agressão compra/venda, delta, imbalance do book, amplitude (bps) e ticks/s.</span></div>
+                            <div class="bg-[#121212]/60 px-3 py-2 rounded-lg border border-[#2a2a2a] flex flex-wrap items-center gap-2"><span class="font-bold text-white min-w-[175px]">Camada 4 — Sinal</span><span class="text-[#9aa0a6]">Detector de absorção/exaustão: volume agredido alto + amplitude baixa + defesa no book (ou fluxo líquido sem book).</span></div>
+                            <div class="bg-[#121212]/60 px-3 py-2 rounded-lg border border-[#2a2a2a] flex flex-wrap items-center gap-2"><span class="font-bold text-white min-w-[175px]">Camadas 3 &amp; 5 — Contexto IA</span><span class="text-[#9aa0a6]">Regime macro (Gemini ou agente local gratuito), multiplicador de mão e motivo; filtra sinais contra tendência.</span></div>
+                            <div class="bg-[#121212]/60 px-3 py-2 rounded-lg border border-[#2a2a2a] flex flex-wrap items-center gap-2"><span class="font-bold text-white min-w-[175px]">Camada 6 — Gestão de Risco</span><span class="text-[#9aa0a6]">robo_ativo, ativos autorizados, horário B3, conta demo, Play/Pause por ativo, stop financeiro em <span id="lbl-cam6-moeda">USD</span> e pânico.</span></div>
+                            <div class="bg-[#121212]/60 px-3 py-2 rounded-lg border border-[#2a2a2a] flex flex-wrap items-center gap-2"><span class="font-bold text-white min-w-[175px]">Camada 7 — Executor → Ordem</span><span class="text-[#9aa0a6]">Entrada/saída simulada e ponte_cmd_&lt;ATIVO&gt;.txt (COMPRA/VENDA/ZERAR) para o EA no MT5 demo.</span></div>
                         </div>
-                        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 text-xs">
-                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><div class="font-bold text-white mb-1">Camada 1 — Coleta</div><div class="text-[#9aa0a6]">EA no MT5 envia tick, bid/ask, book, volume e flags de agressão; Binance alimenta BTCUSD.</div></div>
-                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><div class="font-bold text-white mb-1">Camada 2 — Microestrutura</div><div class="text-[#9aa0a6]">Agrega a janela de ticks em agressão compra/venda, delta, imbalance do book, amplitude (bps) e ticks/s.</div></div>
-                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><div class="font-bold text-white mb-1">Camada 4 — Sinal</div><div class="text-[#9aa0a6]">Detector de absorção/exaustão: volume agredido alto + amplitude baixa + defesa no book (ou fluxo líquido sem book).</div></div>
-                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><div class="font-bold text-white mb-1">Camadas 3 &amp; 5 — Contexto IA</div><div class="text-[#9aa0a6]">Regime macro (Gemini ou agente local gratuito), multiplicador de mão e motivo; filtra sinais contra tendência.</div></div>
-                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><div class="font-bold text-white mb-1">Camada 6 — Gestão de Risco</div><div class="text-[#9aa0a6]">robo_ativo, ativos autorizados, horário B3, conta demo, Play/Pause por ativo, stop financeiro em <span id="lbl-cam6-moeda">USD</span> e pânico.</div></div>
-                            <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]"><div class="font-bold text-white mb-1">Camada 7 — Executor → Ordem</div><div class="text-[#9aa0a6]">Entrada/saída simulada e ponte_cmd_&lt;ATIVO&gt;.txt (COMPRA/VENDA/ZERAR) para o EA no MT5 demo.</div></div>
+                    </details>
+                    <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+                        <span class="text-xs font-bold uppercase tracking-wider text-[#9aa0a6]">Pipeline por Ativo (em linhas recolhíveis)</span>
+                        <div class="flex items-center gap-1.5">
+                            <button type="button" onclick="alternarGrupoLaboratorio('camadas-pipeline', true)" class="px-2 py-1 rounded text-[11px] bg-[#2a2a2a] hover:bg-[#3a3a3a] text-slate-200 cursor-pointer">Expandir</button>
+                            <button type="button" onclick="alternarGrupoLaboratorio('camadas-pipeline', false)" class="px-2 py-1 rounded text-[11px] bg-[#2a2a2a] hover:bg-[#3a3a3a] text-slate-200 cursor-pointer">Recolher</button>
                         </div>
                     </div>
-                    <div id="camadas-pipeline" class="space-y-4">
+                    <div id="camadas-pipeline" class="space-y-2.5">
                         <div class="yf-card p-5 text-sm text-[#9aa0a6]">Aguardando telemetria para montar o pipeline por ativo...</div>
                     </div>
                 </section>
@@ -879,6 +896,7 @@
                             </div>
                             <div class="flex items-center gap-2">
                                 <span id="lab-status-fonte" class="text-[11px] font-bold px-2.5 py-1 rounded bg-[#2a2a2a] text-slate-300">sem dados ao vivo</span>
+                                <button id="btn-lab-aplicar-parciais" type="button" onclick="aplicarParciaisLaboratorio()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-200 cursor-pointer">⚡ Calibrar e Aplicar Parciais</button>
                                 <button type="button" onclick="carregarLaboratorio()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#2a2a2a] hover:bg-[#3a3a3a] text-white cursor-pointer">↻ Atualizar</button>
                             </div>
                         </div>
@@ -922,7 +940,7 @@
                         <div id="autocal-hist" class="text-[11px] font-mono text-[#9aa0a6] border-t border-[#2a2a2a] pt-2"></div>
                     </div>
 
-                    <div id="lab-cards-ativos" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    <div id="lab-cards-ativos" class="space-y-5">
                         <div class="yf-card p-5 text-sm text-[#9aa0a6]">Carregando dados do Laboratório...</div>
                     </div>
                 </section>
@@ -938,7 +956,10 @@
                                     Os blocos e parâmetros salvos nesta aba calibram diretamente o <strong class="text-white">Giro Hedge Renko</strong> e a <strong class="text-white">Telemetria</strong>.
                                 </p>
                             </div>
-                            <div class="flex items-center gap-2">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <select id="acfg-select-ativo" onchange="focarAtivoConfigAtivos(this.value)" class="bg-[#121212] border border-[#333] rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-white cursor-pointer"></select>
+                                <button type="button" onclick="alternarGrupoLaboratorio('ativos-cfg-lista', true)" class="px-2.5 py-1.5 rounded-lg text-xs bg-[#2a2a2a] hover:bg-[#3a3a3a] text-slate-200 cursor-pointer">Expandir</button>
+                                <button type="button" onclick="alternarGrupoLaboratorio('ativos-cfg-lista', false)" class="px-2.5 py-1.5 rounded-lg text-xs bg-[#2a2a2a] hover:bg-[#3a3a3a] text-slate-200 cursor-pointer">Recolher</button>
                                 <span id="ativos-cfg-atualizado" class="text-[11px] font-mono text-[#9aa0a6]">--</span>
                                 <button type="button" onclick="carregarConfiguracaoAtivos()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#2a2a2a] hover:bg-[#3a3a3a] text-white cursor-pointer">↻ Atualizar Estatísticas</button>
                             </div>
@@ -976,6 +997,6 @@
         </main>
     </div>
 
-    <script src="/app.js?v=20261230d"></script>
+    <script src="/app.js?v=20261231f"></script>
 </body>
 </html>

@@ -1016,80 +1016,56 @@ let parciaisManuais = {};
         }
 
         function criarCard(ativo) {
-            const secao = document.createElement("section");
+            const secao = document.createElement("details");
             secao.id = `card-${ativo}`;
-            secao.className = "yf-card p-5";
+            secao.className = "yf-card overflow-hidden group border border-[#2a2a2a] hover:border-[#3b4252] transition-colors";
             secao.innerHTML = `
-                <div class="flex justify-between items-center mb-4">
-                    <h2 class="text-sm font-semibold uppercase tracking-wider text-[#9aa0a6]">Camadas 2 &amp; 4 • Microestrutura</h2>
-                                            <div class="text-right">
-                        <div class="flex items-center justify-end gap-2">
-                            <span data-campo="status-operacao" class="text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300">--</span>
-                            <span class="text-xs font-mono font-bold bg-[#2a2a2a] px-2 py-1 rounded text-[#00c805]">${ativo}</span>
-                        </div>
-                        <div data-campo="pnl-card" class="mt-1 text-[11px] font-mono font-bold text-[#9aa0a6]">PnL: --</div>
+                <summary class="list-none cursor-pointer px-4 py-3 flex flex-wrap items-center justify-between gap-3 select-none hover:bg-white/[0.02]">
+                    <div class="flex items-center gap-2.5 min-w-[190px]">
+                        <span class="text-[#9aa0a6] text-xs transition-transform duration-150 group-open:rotate-90">▶</span>
+                        <span class="text-sm font-mono font-bold bg-[#2a2a2a] px-2 py-0.5 rounded text-[#00c805]">${ativo}</span>
+                        <span data-campo="status-operacao" class="text-[11px] font-bold px-2 py-0.5 rounded bg-[#2a2a2a] text-slate-300">--</span>
                     </div>
-                </div>
-                <div class="flex items-center gap-2 mb-4">
-                    <button data-campo="btn-play" onclick="controleAtivo('${ativo}','play')" title="Play: liberar novas entradas" class="px-2.5 py-1.5 rounded text-xs font-bold cursor-pointer">▶ Play</button>
-                    <button data-campo="btn-pause" onclick="controleAtivo('${ativo}','pause')" title="Pause: bloquear novas entradas" class="px-2.5 py-1.5 rounded text-xs font-bold cursor-pointer">⏸ Pause</button>
-                    <button onclick="controleAtivo('${ativo}','zerar')" title="Zerar: fechar a posição aberta deste ativo" class="px-2.5 py-1.5 rounded bg-[#ff3b30]/20 text-[#ff3b30] hover:bg-[#ff3b30]/30 text-xs font-bold cursor-pointer">⏹ Zerar</button>
-                    <span data-campo="controle" class="text-[10px] font-mono text-[#9aa0a6] ml-1">estado: PLAY</span>
-                </div>
-                <div class="grid grid-cols-2 gap-4 mb-4">
-                    <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]">
-                        <span class="text-xs text-[#9aa0a6] block">Último Preço</span>
-                        <span data-campo="preco" class="text-xl font-mono font-bold text-white">--</span>
-                        <span data-campo="spread" class="text-[11px] text-[#9aa0a6] block font-mono">bid -- / ask --</span>
+                    <div class="flex flex-wrap items-center gap-4 text-xs font-mono">
+                        <span><span class="text-[#9aa0a6]">Preço:</span> <b data-campo="preco" class="text-white">--</b></span>
+                        <span><span class="text-[#9aa0a6]">Delta:</span> <b data-campo="delta" class="text-slate-200">0</b></span>
+                        <span data-campo="absorcao" class="text-[11px] font-bold px-2 py-0.5 rounded bg-[#2a2a2a] text-slate-300">AGUARDAR</span>
+                        <span><span class="text-[#9aa0a6]">Gain:</span> <b data-campo="gain" class="text-slate-300">--%</b></span>
+                        <span data-campo="pnl-card" class="font-bold text-[#9aa0a6]">PnL: --</span>
                     </div>
-                    <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]">
-                        <span class="text-xs text-[#9aa0a6] block">Delta de Agressão</span>
-                        <span data-campo="delta" class="text-xl font-mono font-bold text-slate-200">0</span>
-                        <span data-campo="agressao" class="text-[11px] text-[#9aa0a6] block font-mono">C 0 / V 0</span>
+                    <div class="flex items-center gap-1.5" onclick="event.stopPropagation()">
+                        <button data-campo="btn-play" onclick="controleAtivo('${ativo}','play')" title="Play: liberar novas entradas" class="px-2 py-1 rounded text-[11px] font-bold cursor-pointer">▶</button>
+                        <button data-campo="btn-pause" onclick="controleAtivo('${ativo}','pause')" title="Pause: bloquear novas entradas" class="px-2 py-1 rounded text-[11px] font-bold cursor-pointer">⏸</button>
+                        <button onclick="controleAtivo('${ativo}','zerar')" title="Zerar: fechar a posição aberta deste ativo" class="px-2 py-1 rounded bg-[#ff3b30]/20 text-[#ff3b30] hover:bg-[#ff3b30]/30 text-[11px] font-bold cursor-pointer">⏹ Zerar</button>
                     </div>
-                </div>
-                <div class="mb-4">
-                    <div class="flex justify-between text-xs mb-1">
-                        <span class="text-[#00c805] font-medium">Compra (Bid)</span>
-                        <span data-campo="imbalance" class="font-mono text-slate-300">Imbalance: 0.00</span>
-                        <span class="text-[#ff3b30] font-medium">Venda (Ask)</span>
-                    </div>
-                    <div class="w-full h-3 bg-[#ff3b30]/40 rounded-full overflow-hidden flex">
-                        <div data-campo="barra" class="bg-[#00c805] h-full transition-all duration-150" style="width: 50%"></div>
-                    </div>
-                </div>
-                <div class="mb-4">
-                    <div class="flex justify-between items-center text-[11px] font-mono mb-1">
+                </summary>
+                <div class="px-4 pb-4 pt-3 border-t border-[#2a2a2a] space-y-2">
+                    <div class="bg-[#121212]/60 px-3 py-2.5 rounded-lg border border-[#2a2a2a] flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
+                        <span data-campo="spread" class="text-[#9aa0a6]">bid -- / ask --</span>
+                        <span data-campo="agressao" class="text-slate-200">C 0 / V 0</span>
                         <span data-campo="taxa" class="text-[#9aa0a6]">0,0 ticks/s</span>
                         <span data-campo="latencia" class="text-[#9aa0a6]">latência --</span>
                         <span data-campo="frescor" class="text-[#9aa0a6]">sem dados</span>
+                        <span data-campo="controle" class="text-[11px] text-[#9aa0a6]">estado: PLAY</span>
                     </div>
-                    <canvas data-campo="spark" class="w-full h-12 rounded bg-[#121212]/60 border border-[#2a2a2a] block"></canvas>
-                </div>
-                <div class="grid grid-cols-2 gap-3">
-                    <div class="bg-[#121212]/60 p-2.5 rounded-lg border border-[#2a2a2a]">
-                        <span class="text-xs text-[#9aa0a6] block">Detector Absorção</span>
-                        <span data-campo="absorcao" class="text-xs font-bold px-2 py-0.5 rounded bg-[#2a2a2a] text-slate-300">AGUARDAR</span>
-                    </div>
-                    <div class="bg-[#121212]/60 p-2.5 rounded-lg border border-[#2a2a2a]">
-                        <span class="text-xs text-[#9aa0a6] block">Janela / Amplitude</span>
-                        <span data-campo="janela" class="text-xs font-mono text-slate-300">0 ticks • 0.0 bps</span>
-                    </div>
-                    <div class="bg-[#121212]/60 p-2.5 rounded-lg border border-[#2a2a2a]">
-                        <span class="text-xs text-[#9aa0a6] block">Gain % (acertos)</span>
-                        <span data-campo="gain" class="text-xs font-mono font-bold text-slate-300">--%</span>
-                    </div>
-                    <div class="bg-[#121212]/60 p-2.5 rounded-lg border border-[#2a2a2a]">
-                        <span class="text-xs text-[#9aa0a6] block">PnL Realizado (${ehAtivoB3(ativo) ? "R$" : "US$"})</span>
-                        <span data-campo="pnl-ativo" class="text-xs font-mono font-bold text-slate-300">--</span>
-                    </div>
-                    <div class="col-span-2 bg-[#121212]/60 p-2.5 rounded-lg border border-[#2a2a2a] flex items-center justify-between gap-2">
-                        <div>
-                            <span class="text-xs text-[#9aa0a6] block">Bloco Robô (Giro)</span>
-                            <span data-campo="renko-pts" class="text-[10px] font-mono text-[#9aa0a6]">-- pts</span>
+                    <div class="bg-[#121212]/60 px-3 py-2.5 rounded-lg border border-[#2a2a2a] space-y-2">
+                        <div class="flex justify-between text-xs">
+                            <span class="text-[#00c805] font-medium">Compra (Bid)</span>
+                            <span data-campo="imbalance" class="font-mono text-slate-300">Imbalance: 0.00</span>
+                            <span class="text-[#ff3b30] font-medium">Venda (Ask)</span>
                         </div>
+                        <div class="w-full h-2.5 bg-[#ff3b30]/40 rounded-full overflow-hidden flex">
+                            <div data-campo="barra" class="bg-[#00c805] h-full transition-all duration-150" style="width: 50%"></div>
+                        </div>
+                        <canvas data-campo="spark" class="w-full h-11 rounded bg-[#121212]/80 border border-[#2a2a2a] block"></canvas>
+                    </div>
+                    <div class="bg-[#121212]/60 px-3 py-2.5 rounded-lg border border-[#2a2a2a] flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
+                        <span><span class="text-[#9aa0a6]">Janela:</span> <b data-campo="janela" class="text-slate-300">0 ticks • 0.0 bps</b></span>
+                        <span><span class="text-[#9aa0a6]">PnL Realizado (${ehAtivoB3(ativo) ? "R$" : "US$"}):</span> <b data-campo="pnl-ativo" class="text-slate-300">--</b></span>
                         <div class="flex items-center gap-2">
-                            <span data-campo="renko-brick-robo" class="text-xs font-mono font-bold text-white">--</span>
+                            <span class="text-[#9aa0a6]">Bloco Robô:</span>
+                            <b data-campo="renko-brick-robo" class="text-white">--</b>
+                            <span data-campo="renko-pts" class="text-[11px] text-[#9aa0a6]">-- pts</span>
                             <button type="button" onclick="mostrarAba('ativos')" title="Editar calibração e ver estatísticas na aba Configuração dos Ativos" class="px-2 py-1 rounded bg-[#2a2a2a] hover:bg-[#3a3a3a] text-[11px] font-semibold text-slate-200 cursor-pointer">⚙ Configurar</button>
                         </div>
                     </div>
@@ -1418,96 +1394,212 @@ let parciaisManuais = {};
             const caixa = document.getElementById("lab-cards-ativos");
             if (!caixa) return;
             const ativos = Array.isArray(dados.ativos) ? dados.ativos : [];
-            caixa.innerHTML = ativos.map((item) => {
+            const fmtOpt = (v, suf = "") => (v !== null && v !== undefined && isFinite(Number(v))) ? `${v}${suf}` : "—";
+
+            const renderLinhaAtivo = (item) => {
                 const med = item.medicao_inicial || {};
                 const vivo = item.ao_vivo || {};
                 const csvEst = item.estatisticas_csv || null;
+                const cp = item.calibracao_parciais || null;
+                const maos = cp && cp.maos ? cp.maos : null;
+                const sif = (maos && maos.moeda === "BRL") || item.mercado === "B3" ? "R$" : "US$";
                 const medBadge = med.disponivel
                     ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">Medição inicial</span>`
                     : `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#2a2a2a] text-[#9aa0a6]">Medição ao vivo</span>`;
                 const trailingBadge = item.trailing_a_calibrar
                     ? `<span class="text-amber-300">${esc(item.trailing)}</span>`
                     : `<span class="text-emerald-400">${esc(item.trailing)}</span>`;
-                const fmtOpt = (v, suf = "") => (v !== null && v !== undefined && isFinite(Number(v))) ? `${v}${suf}` : "—";
+
+                const resumoLab = cp
+                    ? `<span class="text-emerald-300">P1: <b>${esc(cp.p1_pts)}</b> · P2: <b>${esc(cp.p2_pts)}</b> · Alvo: <b>${esc(cp.alvo_pts)}</b></span>`
+                    : `<span class="text-slate-400">${esc(item.primeira_parcial)}</span>`;
+
+                const resumoMaos = (maos && maos.minima && maos.media && maos.maxima)
+                    ? `<span class="text-sky-200">Mãos: <b>${esc(maos.minima.lote)}</b> / <b class="text-emerald-300">${esc(maos.media.lote)}</b> (${sif} ${esc(maos.media.total_211)}) / <b>${esc(maos.maxima.lote)}</b></span>`
+                    : `<span class="text-[#9aa0a6]">${esc(item.meta)}</span>`;
+
+                const resumoAmostras = csvEst && csvEst.n > 0
+                    ? `<span class="px-2 py-0.5 rounded bg-[#121212] border border-[#2a2a2a] text-slate-200">${esc(csvEst.n)} trades · WR ${esc(fmtOpt(csvEst.win_rate_real_pct, "%"))}</span>`
+                    : `<span class="px-2 py-0.5 rounded bg-[#121212] border border-[#2a2a2a] text-[#9aa0a6]">sem CSV</span>`;
+
                 const csvBloco = csvEst && csvEst.n > 0
                     ? `
-                        <div class="bg-[#121212]/70 p-3 rounded-lg border border-emerald-500/25 space-y-1">
-                            <div class="flex items-center justify-between gap-2">
-                                <span class="text-[10px] uppercase tracking-wider text-emerald-400 font-bold">Histórico Real (CSV)</span>
-                                <span class="text-[10px] font-mono text-slate-300">${esc(csvEst.n)} trades</span>
+                        <div class="bg-[#121212]/70 px-3 py-2.5 rounded-lg border border-emerald-500/25 flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono">
+                            <div class="flex items-center gap-2 min-w-[155px]">
+                                <span class="text-[10px] uppercase tracking-wider text-emerald-400 font-bold">Histórico CSV</span>
+                                <span class="text-slate-300">(${esc(csvEst.n)} trades)</span>
                             </div>
-                            <div class="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] font-mono">
-                                <div class="flex justify-between"><span class="text-[#9aa0a6]">MFE méd:</span><span class="text-emerald-400">${esc(fmtOpt(csvEst.mfe_medio))}</span></div>
-                                <div class="flex justify-between"><span class="text-[#9aa0a6]">MAE méd:</span><span class="text-rose-400">${esc(fmtOpt(csvEst.mae_medio))}</span></div>
-                                <div class="flex justify-between"><span class="text-[#9aa0a6]">P1 / P2:</span><span class="text-white">${esc(fmtOpt(csvEst.p1_pct, "%"))} / ${esc(fmtOpt(csvEst.p2_pct, "%"))}</span></div>
-                                <div class="flex justify-between"><span class="text-[#9aa0a6]">TS / WR:</span><span class="text-slate-200">${esc(fmtOpt(csvEst.trailing_pct, "%"))} / ${esc(fmtOpt(csvEst.win_rate_real_pct, "%"))}</span></div>
-                                <div class="flex justify-between"><span class="text-[#9aa0a6]">PnL Real:</span><span class="${Number(csvEst.pnl_real_medio) >= 0 ? "text-emerald-400" : "text-rose-400"}">${esc(fmtOpt(csvEst.pnl_real_medio))}</span></div>
-                                <div class="flex justify-between"><span class="text-[#9aa0a6]">PnL Regr:</span><span class="${Number(csvEst.pnl_regras_medio) >= 0 ? "text-emerald-400" : "text-amber-300"}">${esc(fmtOpt(csvEst.pnl_regras_medio))}</span></div>
+                            <div class="flex flex-wrap items-center gap-x-5 gap-y-1">
+                                <span><span class="text-[#9aa0a6]">MFE:</span> <b class="text-emerald-400">${esc(fmtOpt(csvEst.mfe_medio))}</b></span>
+                                <span><span class="text-[#9aa0a6]">MAE:</span> <b class="text-rose-400">${esc(fmtOpt(csvEst.mae_medio))}</b></span>
+                                <span><span class="text-[#9aa0a6]">P1/P2:</span> <b class="text-white">${esc(fmtOpt(csvEst.p1_pct, "%"))} / ${esc(fmtOpt(csvEst.p2_pct, "%"))}</b></span>
+                                <span><span class="text-[#9aa0a6]">TS/WR:</span> <b class="text-slate-200">${esc(fmtOpt(csvEst.trailing_pct, "%"))} / ${esc(fmtOpt(csvEst.win_rate_real_pct, "%"))}</b></span>
+                                <span><span class="text-[#9aa0a6]">PnL Real:</span> <b class="${Number(csvEst.pnl_real_medio) >= 0 ? "text-emerald-400" : "text-rose-400"}">${esc(fmtOpt(csvEst.pnl_real_medio))}</b></span>
+                                <span><span class="text-[#9aa0a6]">PnL Regr:</span> <b class="${Number(csvEst.pnl_regras_medio) >= 0 ? "text-emerald-400" : "text-amber-300"}">${esc(fmtOpt(csvEst.pnl_regras_medio))}</b></span>
                             </div>
                         </div>
                     `
                     : "";
+
                 const vivoBloco = vivo.disponivel
                     ? `
-                        <div class="bg-[#0f172a]/50 p-3 rounded-lg border border-sky-500/25 space-y-1">
-                            <div class="flex items-center justify-between gap-2">
-                                <span class="text-[10px] uppercase tracking-wider text-sky-300 font-bold">Medição ao vivo (Redis)</span>
-                                <span class="text-[10px] font-mono text-emerald-400">ativo · ${esc(vivo.velas_m1 || 0)} velas M1</span>
+                        <div class="bg-[#0f172a]/50 px-3 py-2.5 rounded-lg border border-sky-500/25 flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono">
+                            <div class="flex items-center gap-2 min-w-[155px]">
+                                <span class="text-[10px] uppercase tracking-wider text-sky-300 font-bold">Ao Vivo (Redis)</span>
+                                <span class="text-emerald-400">${esc(vivo.velas_m1 || 0)} velas M1</span>
                             </div>
-                            <div class="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] font-mono">
-                                <div class="flex justify-between"><span class="text-[#9aa0a6]">Last:</span><span class="text-white">${esc(fmtOpt(vivo.last))}</span></div>
-                                <div class="flex justify-between"><span class="text-[#9aa0a6]">Spread:</span><span class="text-slate-200">${esc(fmtOpt(vivo.spread_bps, " bps"))}</span></div>
-                                <div class="flex justify-between"><span class="text-[#9aa0a6]">Delta:</span><span class="text-slate-200">${esc(fmtOpt(vivo.delta))}</span></div>
-                                <div class="flex justify-between"><span class="text-[#9aa0a6]">Bricks (${esc(vivo.brick_ref)}):</span><span class="text-slate-200">${esc(vivo.bricks_medidos || 0)}</span></div>
-                                <div class="flex justify-between"><span class="text-[#9aa0a6]">Conv. Alta:</span><span class="text-emerald-400">${esc(fmtOpt(vivo.conv_alta_pct, "%"))}</span></div>
-                                <div class="flex justify-between"><span class="text-[#9aa0a6]">Conv. Baixa:</span><span class="text-rose-400">${esc(fmtOpt(vivo.conv_baixa_pct, "%"))}</span></div>
+                            <div class="flex flex-wrap items-center gap-x-5 gap-y-1">
+                                <span><span class="text-[#9aa0a6]">Last:</span> <b class="text-white">${esc(fmtOpt(vivo.last))}</b></span>
+                                <span><span class="text-[#9aa0a6]">Spread:</span> <b class="text-slate-200">${esc(fmtOpt(vivo.spread_bps, " bps"))}</b></span>
+                                <span><span class="text-[#9aa0a6]">Delta:</span> <b class="text-slate-200">${esc(fmtOpt(vivo.delta))}</b></span>
+                                <span><span class="text-[#9aa0a6]">Bricks (${esc(vivo.brick_ref)}):</span> <b class="text-slate-200">${esc(vivo.bricks_medidos || 0)}</b></span>
+                                <span><span class="text-[#9aa0a6]">Conv A/B:</span> <b class="text-emerald-400">${esc(fmtOpt(vivo.conv_alta_pct, "%"))}</b> / <b class="text-rose-400">${esc(fmtOpt(vivo.conv_baixa_pct, "%"))}</b></span>
+                                <span><span class="text-[#9aa0a6]">Ext. média:</span> <b class="text-slate-200">${esc(fmtOpt(vivo.extensao_media_pts, " pts"))}</b></span>
+                                ${vivo.trailing_sugerido_pts !== null && vivo.trailing_sugerido_pts !== undefined
+                                    ? `<span class="text-amber-300 font-bold">TS sug: ${esc(vivo.trailing_sugerido_pts)} pts</span>`
+                                    : ""}
                             </div>
-                            <div class="flex justify-between text-[10px] font-mono text-[#9aa0a6] pt-0.5">
-                                <span>Extensão média perna:</span>
-                                <span class="text-slate-200">${esc(fmtOpt(vivo.extensao_media_pts, " pts"))}</span>
-                            </div>
-                            ${vivo.trailing_sugerido_pts !== null && vivo.trailing_sugerido_pts !== undefined
-                                ? `<div class="text-[11px] font-mono text-amber-300 font-bold pt-0.5">Trailing sugerido (dados): ${esc(vivo.trailing_sugerido_pts)} pts</div>`
-                                : ""}
                         </div>
                     `
                     : `
-                        <div class="flex items-center justify-between text-[10px] font-mono text-[#9aa0a6] pt-1 border-t border-[#2a2a2a]">
+                        <div class="bg-[#121212]/40 px-3 py-2 rounded-lg border border-[#2a2a2a] flex items-center justify-between text-[11px] font-mono text-[#9aa0a6]">
                             <span>Ao vivo (Redis):</span>
                             <span>sem dados ao vivo nesta instância</span>
                         </div>
                     `;
+
+                const maosDetalhe = (maos && maos.minima && maos.media && maos.maxima)
+                    ? `
+                        <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-3 py-2.5 text-[11px] font-mono flex flex-wrap items-center justify-between gap-3">
+                            <div class="space-y-0.5">
+                                <div class="font-bold text-[10px] uppercase tracking-wider text-emerald-300">Calibrado Lab (${esc(cp.amostras)} amostras)</div>
+                                <div class="text-emerald-200">P1 <b>${esc(cp.p1_pts)}</b> · P2 <b>${esc(cp.p2_pts)}</b> · TS <b>${esc(cp.trailing_dist_pts)}</b> · Alvo <b>${esc(cp.alvo_pts)}</b></div>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-3">
+                                <span class="bg-[#121212]/60 rounded px-2.5 py-1">Mín <b>${esc(maos.minima.lote)}</b>: <b class="text-white">${sif} ${esc(maos.minima.total_211)}</b> <span class="text-rose-300">(Stop -${sif} ${esc(maos.minima.stop_ref)})</span></span>
+                                <span class="bg-[#121212]/85 border border-emerald-500/35 rounded px-2.5 py-1">Méd <b class="text-emerald-300">${esc(maos.media.lote)}</b>: <b class="text-emerald-300">${sif} ${esc(maos.media.total_211)}</b> <span class="text-rose-300">(Stop -${sif} ${esc(maos.media.stop_ref)})</span></span>
+                                <span class="bg-[#121212]/60 rounded px-2.5 py-1">Máx <b>${esc(maos.maxima.lote)}</b>: <b class="text-sky-300">${sif} ${esc(maos.maxima.total_211)}</b> <span class="text-rose-300">(Stop -${sif} ${esc(maos.maxima.stop_ref)})</span></span>
+                            </div>
+                        </div>
+                    `
+                    : "";
+
                 return `
-                    <div class="yf-card p-4 flex flex-col justify-between gap-3">
-                        <div>
-                            <div class="flex items-start justify-between gap-2 mb-2">
+                    <details class="yf-card overflow-hidden group border border-[#2a2a2a] hover:border-[#3b4252] transition-colors">
+                        <summary class="list-none cursor-pointer px-4 py-3 flex flex-wrap items-center justify-between gap-3 select-none hover:bg-white/[0.02]">
+                            <div class="flex items-center gap-3 min-w-[210px]">
+                                <span class="text-[#9aa0a6] text-xs transition-transform duration-150 group-open:rotate-90">▶</span>
+                                <span class="w-2 h-2 rounded-full ${vivo.disponivel ? "bg-[#00c805]" : "bg-slate-600"}"></span>
                                 <div>
-                                    <h4 class="text-base font-bold text-white">${esc(item.ativo)}</h4>
+                                    <div class="flex items-center gap-2">
+                                        <span class="text-sm font-bold text-white font-mono">${esc(item.ativo)}</span>
+                                        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded ${item.mercado === "B3" ? "bg-amber-500/15 text-amber-300" : "bg-sky-500/15 text-sky-300"}">${esc(sif)}</span>
+                                    </div>
                                     <div class="text-[11px] text-[#9aa0a6]">${esc(item.nome)}</div>
                                 </div>
-                                <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-[#00c805]/15 text-[#00c805]">${esc(item.meta)}</span>
                             </div>
-                            <div class="space-y-1.5 text-xs font-mono bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]">
-                                <div class="flex justify-between gap-2"><span class="text-[#9aa0a6]">Posição máxima:</span><span class="text-sky-300 font-bold text-right">${esc(item.posicao_maxima_contratos || 4)} contratos</span></div>
-                                <div class="flex justify-between gap-2"><span class="text-[#9aa0a6]">1ª parcial:</span><span class="text-white text-right">${esc(item.primeira_parcial)}</span></div>
-                                <div class="flex justify-between gap-2"><span class="text-[#9aa0a6]">2ª parcial (+ BE):</span><span class="text-white text-right">${esc(item.segunda_parcial_breakeven)}</span></div>
-                                <div class="flex justify-between gap-2"><span class="text-[#9aa0a6]">Resto:</span><span class="text-slate-200 text-right">${esc(item.resto)}</span></div>
-                                <div class="flex justify-between gap-2"><span class="text-[#9aa0a6]">Trailing:</span><span class="text-right">${trailingBadge}</span></div>
+                            <div class="flex flex-wrap items-center gap-3 text-xs font-mono">
+                                ${resumoLab}
+                                ${resumoMaos}
+                                ${resumoAmostras}
+                            </div>
+                        </summary>
+                        <div class="px-4 pb-4 pt-3 border-t border-[#2a2a2a] space-y-2">
+                            <div class="bg-[#121212]/60 px-3 py-2.5 rounded-lg border border-[#2a2a2a] flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono">
+                                <span class="text-[10px] uppercase tracking-wider text-[#9aa0a6] font-bold min-w-[110px]">Regras 2/1/1</span>
+                                <div class="flex flex-wrap items-center gap-x-5 gap-y-1">
+                                    <span><span class="text-[#9aa0a6]">Máx:</span> <b class="text-sky-300">${esc(item.posicao_maxima_contratos || 4)} ctrs</b></span>
+                                    <span><span class="text-[#9aa0a6]">1ª parcial:</span> <b class="text-white">${esc(item.primeira_parcial)}</b></span>
+                                    <span><span class="text-[#9aa0a6]">2ª parcial:</span> <b class="text-white">${esc(item.segunda_parcial_breakeven)}</b></span>
+                                    <span><span class="text-[#9aa0a6]">Resto:</span> <b class="text-slate-200">${esc(item.resto)}</b></span>
+                                    <span><span class="text-[#9aa0a6]">Trailing:</span> <b>${trailingBadge}</b></span>
+                                </div>
+                            </div>
+                            ${maosDetalhe}
+                            ${csvBloco}
+                            ${vivoBloco}
+                            <div class="bg-[#121212]/50 px-3 py-2 rounded-lg border border-[#2a2a2a] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                                <div class="flex items-center gap-2">
+                                    ${medBadge}
+                                    <span class="text-slate-300">${esc(med.resumo)}</span>
+                                </div>
+                                <span class="text-[10px] text-[#9aa0a6]">Fonte: ${esc(med.fonte)} · Data: ${esc(med.data)}</span>
                             </div>
                         </div>
-                        <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a] space-y-1">
-                            <div class="flex items-center justify-between gap-2">
-                                <span class="text-[10px] uppercase tracking-wider text-[#9aa0a6] font-bold">Medição inicial</span>
-                                ${medBadge}
+                    </details>
+                `;
+            };
+
+            const ativosB3 = ativos.filter((a) => String(a.mercado || "").toUpperCase() === "B3");
+            const ativosForex = ativos.filter((a) => String(a.mercado || "").toUpperCase() !== "B3");
+
+            const renderGrupo = (idGrupo, titulo, subtitulo, corBorda, lista) => {
+                if (!lista.length) return "";
+                return `
+                    <div id="${idGrupo}" class="space-y-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2 px-1 border-l-4 ${corBorda} pl-3">
+                            <div>
+                                <h3 class="text-sm font-bold text-white">${titulo} <span class="text-xs font-mono text-[#9aa0a6]">(${lista.length})</span></h3>
+                                <p class="text-[11px] text-[#9aa0a6]">${subtitulo}</p>
                             </div>
-                            <div class="text-[11px] font-mono text-slate-300">${esc(med.resumo)}</div>
-                            <div class="text-[10px] font-mono text-[#9aa0a6]">Fonte: ${esc(med.fonte)} · Data: ${esc(med.data)}</div>
+                            <div class="flex items-center gap-1.5">
+                                <button type="button" onclick="alternarGrupoLaboratorio('${idGrupo}', true)" class="px-2 py-1 rounded text-[11px] bg-[#2a2a2a] hover:bg-[#3a3a3a] text-slate-200 cursor-pointer">Expandir</button>
+                                <button type="button" onclick="alternarGrupoLaboratorio('${idGrupo}', false)" class="px-2 py-1 rounded text-[11px] bg-[#2a2a2a] hover:bg-[#3a3a3a] text-slate-200 cursor-pointer">Recolher</button>
+                            </div>
                         </div>
-                        ${csvBloco}
-                        ${vivoBloco}
+                        <div class="space-y-2">${lista.map(renderLinhaAtivo).join("")}</div>
                     </div>
                 `;
-            }).join("");
+            };
+
+            caixa.innerHTML = [
+                renderGrupo(
+                    "lab-grupo-forex",
+                    "Forex · Índices EUA · Ouro · Cripto (USD)",
+                    "Tickmill DEMO 25408677 — clique na linha para expandir regras, histórico CSV e telemetria",
+                    "border-sky-400",
+                    ativosForex
+                ),
+                renderGrupo(
+                    "lab-grupo-b3",
+                    "B3 — Mini Índice & Mini Dólar (BRL)",
+                    "XP Investimentos DEMO 50534540 — clique na linha para expandir regras, histórico CSV e telemetria",
+                    "border-amber-400",
+                    ativosB3
+                ),
+            ].join("");
+        }
+
+        function alternarGrupoLaboratorio(idGrupo, abrir) {
+            const grp = document.getElementById(idGrupo);
+            if (!grp) return;
+            grp.querySelectorAll("details").forEach((d) => { d.open = Boolean(abrir); });
+        }
+
+        async function aplicarParciaisLaboratorio() {
+            const btn = document.getElementById("btn-lab-aplicar-parciais");
+            const textoOrig = btn ? btn.textContent : "";
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = "⏳ Calibrando (1-2 min)...";
+            }
+            try {
+                const resp = await fetch(`${API_URL}/api/laboratorio/aplicar-parciais`, { method: "POST" });
+                const dados = await resp.json();
+                if (!resp.ok || !dados.ok) {
+                    throw new Error(dados.detail || dados.erro || `HTTP ${resp.status}`);
+                }
+                adicionarLog("LAB", `Parciais e alvos calibrados aplicados para ${dados.total || 0} ativo(s): ${(dados.aplicados || []).join(", ")}`);
+                if (btn) btn.textContent = `✓ Aplicado (${dados.total || 0})`;
+                await carregarLaboratorio();
+                setTimeout(() => { if (btn) btn.textContent = textoOrig; }, 3500);
+            } catch (e) {
+                adicionarLog("LAB", `Erro ao calibrar parciais: ${(e && e.message) || e}`);
+                if (btn) btn.textContent = "✕ Erro ao calibrar";
+                setTimeout(() => { if (btn) btn.textContent = textoOrig; }, 3500);
+            } finally {
+                if (btn) btn.disabled = false;
+            }
         }
 
         // ---------- Auto-Calibrador por Regime (aba Laboratorio) ----------
@@ -1656,18 +1748,26 @@ let parciaisManuais = {};
             }
         }
 
+        const camadasExpandidasUI = new Set();
         function renderizarCamadas() {
             const caixa = document.getElementById("camadas-pipeline");
             if (!caixa) return;
+            caixa.querySelectorAll("details[data-cam-ativo]").forEach((det) => {
+                const sym = det.getAttribute("data-cam-ativo");
+                if (sym) {
+                    if (det.open) camadasExpandidasUI.add(sym);
+                    else camadasExpandidasUI.delete(sym);
+                }
+            });
             const status = document.getElementById("camadas-status");
             const ativos = ativosConhecidos.slice();
             if (!ativos.length) return;
             if (status) { status.innerText = `${ativos.length} ativo(s)`; status.className = "text-xs font-bold px-2 py-1 rounded bg-[#00c805]/20 text-[#00c805]"; }
             const esc = (v) => String(v ?? "--").replace(/</g, "&lt;");
-            const cel = (titulo, linhas, cor = "text-slate-300") => `
-                <div class="bg-[#121212]/60 p-3 rounded-lg border border-[#2a2a2a]">
-                    <div class="text-[10px] uppercase tracking-wider text-[#9aa0a6] font-bold mb-1">${titulo}</div>
-                    <div class="font-mono text-[11px] ${cor} space-y-0.5">${linhas.map((l) => `<div>${l}</div>`).join("")}</div>
+            const linhaCamada = (titulo, linhas, cor = "text-slate-300") => `
+                <div class="bg-[#121212]/60 px-3 py-2 rounded-lg border border-[#2a2a2a] flex flex-wrap items-center justify-between gap-3">
+                    <span class="text-[10px] uppercase tracking-wider text-[#9aa0a6] font-bold min-w-[165px]">${titulo}</span>
+                    <div class="font-mono text-[11px] ${cor} flex flex-wrap items-center gap-x-4 gap-y-0.5 flex-1">${linhas.map((l) => `<span>${l}</span>`).join("")}</div>
                 </div>`;
             const config = configAtual || {};
             const listaGiroAuth = ativosAutorizadosGiro();
@@ -1741,21 +1841,31 @@ let parciaisManuais = {};
                     : ((teleOk || giroOk)
                         ? "bg-[#00c805]/20 text-[#00c805]"
                         : "bg-[#2a2a2a] text-slate-300");
+                const resumoCam = d
+                    ? `<span>last <b class="text-white">${formatarPreco(Number(d.last) || NaN)}</b></span><span>delta <b>${formatarNumero(Number(d.delta) || 0)}</b></span><span>${absorcao ? `<b class="text-[#00c805]">${absorcao.lado === "COMPRA" ? "ABS COMPRA" : "EXAUST VENDA"}</b>` : "sem sinal"}</span>${hGiro ? `<span class="text-sky-300">GIRO ${hGiro.qtd_compra || 0}C/${hGiro.qtd_venda || 0}V</span>` : ""}`
+                    : `<span class="text-[#9aa0a6]">sem telemetria</span>`;
+                const estaAberta = camadasExpandidasUI.has(ativo) ? " open" : "";
                 return `
-                    <div class="yf-card p-4">
-                        <div class="flex items-center justify-between mb-3">
-                            <div class="text-sm font-bold text-white">${ativo}</div>
-                            <span class="text-[11px] font-bold px-2 py-0.5 rounded ${badgeCls}">${badgeTxt}</span>
+                    <details data-cam-ativo="${esc(ativo)}"${estaAberta} class="yf-card overflow-hidden group border border-[#2a2a2a] hover:border-[#3b4252] transition-colors">
+                        <summary class="list-none cursor-pointer px-4 py-3 flex flex-wrap items-center justify-between gap-3 select-none hover:bg-white/[0.02]">
+                            <div class="flex items-center gap-2.5 min-w-[160px]">
+                                <span class="text-[#9aa0a6] text-xs transition-transform duration-150 group-open:rotate-90">▶</span>
+                                <span class="text-sm font-bold font-mono text-white">${ativo}</span>
+                                <span class="text-[11px] font-bold px-2 py-0.5 rounded ${badgeCls}">${badgeTxt}</span>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-4 text-xs font-mono text-slate-300">
+                                ${resumoCam}
+                            </div>
+                        </summary>
+                        <div class="px-4 pb-4 pt-3 border-t border-[#2a2a2a] space-y-1.5">
+                            ${linhaCamada("1 · Coleta EA/MT5", col1)}
+                            ${linhaCamada("2 · Microestrutura", col2)}
+                            ${linhaCamada("4 · Sinal / Absorção", col4, absorcao ? "text-[#00c805]" : "text-slate-300")}
+                            ${linhaCamada("3 & 5 · Contexto IA", colIA, "text-indigo-300")}
+                            ${linhaCamada("6 · Gestão de Risco", col6)}
+                            ${linhaCamada("7 · Executor → Ordem", [...colAberta, ...colGiro, ...colExec], (dec || colGiro.length) ? "text-slate-200" : "text-[#9aa0a6]")}
                         </div>
-                        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
-                            ${cel("1 · Coleta EA/MT5", col1)}
-                            ${cel("2 · Microestrutura", col2)}
-                            ${cel("4 · Sinal / Absorção", col4, absorcao ? "text-[#00c805]" : "text-slate-300")}
-                            ${cel("3 & 5 · Contexto IA", colIA, "text-indigo-300")}
-                            ${cel("6 · Gestão de Risco", col6)}
-                            ${cel("7 · Executor → Ordem", [...colAberta, ...colGiro, ...colExec], (dec || colGiro.length) ? "text-slate-200" : "text-[#9aa0a6]")}
-                        </div>
-                    </div>`;
+                    </details>`;
             }).join("");
         }
 
@@ -3807,6 +3917,14 @@ let parciaisManuais = {};
             if (fonte) fonte.innerText = otimDados.fonte || "dados/caminhos";
             const resumo = document.getElementById("otim-resumo");
             if (resumo) resumo.innerText = `${itens.filter((it) => !it.sem_dados).length} com ticks`;
+            const selEl = document.getElementById("otim-select-ativo");
+            if (selEl) {
+                selEl.innerHTML = itens.map((it) => {
+                    const cur = otimFmtBrick(it.brick_atual, it.ativo);
+                    const sug = otimFmtBrick(it.brick_sugerido, it.ativo);
+                    return `<option value="${it.ativo}" ${it.ativo === otimAtivoSel ? "selected" : ""}>${it.ativo} (${cur} → ${sug})</option>`;
+                }).join("");
+            }
             const lista = document.getElementById("otim-lista");
             if (lista) {
                 lista.innerHTML = itens.length ? itens.map((it) => {
@@ -3815,10 +3933,10 @@ let parciaisManuais = {};
                     const preco = Number(live.last || it.preco_atual || it.preco_ref || 0);
                     const cur = otimFmtBrick(it.brick_atual, it.ativo);
                     const sug = otimFmtBrick(it.brick_sugerido, it.ativo);
-                    const tem = !it.sem_dados && Number(it.pontos || 0) > 0;
-                    return `<button type="button" onclick="selecionarAtivoOtimizacao('${it.ativo}')" class="w-full text-left px-2 py-1.5 rounded-lg border ${sel ? "border-[#00c805]/60 bg-[#00c805]/10" : "border-[#2a2a2a] bg-[#121212]/50 hover:bg-[#1e1e1e]"} cursor-pointer">
-                        <div class="flex justify-between gap-1"><span class="font-bold ${sel ? "text-white" : "text-slate-200"}">${it.ativo}</span><span id="otim-preco-${it.ativo}" class="text-slate-300">${preco > 0 ? formatarPreco(preco, it.ativo) : "--"}</span></div>
-                        <div class="flex justify-between gap-1 text-[10px] text-[#9aa0a6]"><span>${tem ? formatarNumero(Number(it.pontos) || 0) + " ticks" : "sem dados"}</span><span>${cur} → <span class="text-emerald-400">${sug}</span></span></div>
+                    return `<button type="button" onclick="selecionarAtivoOtimizacao('${it.ativo}')" class="px-2.5 py-1 rounded-lg border flex items-center gap-2 ${sel ? "border-[#00c805]/60 bg-[#00c805]/10 text-white" : "border-[#2a2a2a] bg-[#121212]/50 hover:bg-[#1e1e1e] text-slate-300"} cursor-pointer">
+                        <span class="font-bold">${it.ativo}</span>
+                        <span id="otim-preco-${it.ativo}" class="text-[11px] text-[#9aa0a6]">${preco > 0 ? formatarPreco(preco, it.ativo) : "--"}</span>
+                        <span class="text-[10px] text-[#9aa0a6]">${cur}→<span class="text-emerald-400">${sug}</span></span>
                     </button>`;
                 }).join("") : '<div class="text-[11px] text-[#9aa0a6]">Nenhum ativo disponível.</div>';
             }
@@ -4372,14 +4490,23 @@ let parciaisManuais = {};
 
             const lista = document.getElementById("ativos-cfg-lista");
             if (!lista) return;
+            const abertosPrev = new Set();
+            lista.querySelectorAll("details[data-acfg-card]").forEach((det) => {
+                if (det.open) abertosPrev.add(det.getAttribute("data-acfg-card"));
+            });
             const itens = Array.isArray(dados.ativos) ? dados.ativos : [];
+            const selCfg = document.getElementById("acfg-select-ativo");
+            if (selCfg) {
+                const atualSel = selCfg.value;
+                selCfg.innerHTML = itens.map((it) => `<option value="${it.ativo}" ${it.ativo === atualSel ? "selected" : ""}>${it.ativo}</option>`).join("");
+            }
             if (!itens.length) {
                 lista.innerHTML = `<div class="yf-card p-5 text-sm text-[#9aa0a6]">Nenhum ativo encontrado neste perfil.</div>`;
                 return;
             }
 
             const corPnl = (v) => (Number(v) > 0 ? "text-[#00c805]" : (Number(v) < 0 ? "text-[#ff3b30]" : "text-slate-300"));
-            lista.innerHTML = itens.map((it) => {
+            lista.innerHTML = itens.map((it, idx) => {
                 const sym = it.ativo;
                 const m = it.mercado || {};
                 const g = it.giro || {};
@@ -4393,6 +4520,7 @@ let parciaisManuais = {};
                 const casas = Math.max(pf.precision, 2);
                 const brickVal = g.brick_operacional > 0 ? Number(Number(g.brick_operacional).toFixed(casas)) : "";
                 const passo = passoBlocoRenko(sym, Number(g.brick_operacional) || 1);
+                const estaAberto = abertosPrev.has(sym) || (abertosPrev.size === 0 && idx === 0);
 
                 const badgeTele = it.autorizado
                     ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300">TELE ON</span>`
@@ -4411,100 +4539,81 @@ let parciaisManuais = {};
                     : `<button type="button" onclick="alternarControleConfigAtivo('${sym}','pause')" class="px-2.5 py-1 rounded text-[11px] font-bold bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 cursor-pointer">⏸ Pausar</button>`;
 
                 return `
-                <div class="yf-card p-4 space-y-3" data-acfg-card="${sym}">
-                    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#2a2a2a]">
+                <details class="yf-card overflow-hidden group border border-[#2a2a2a] hover:border-[#3b4252] transition-colors" data-acfg-card="${sym}"${estaAberto ? " open" : ""}>
+                    <summary class="list-none cursor-pointer px-4 py-3 flex flex-wrap items-center justify-between gap-2 select-none hover:bg-white/[0.02]">
                         <div class="flex flex-wrap items-center gap-2">
-                            <span class="text-base font-extrabold font-mono text-white">${sym}</span>
+                            <span class="text-[#9aa0a6] text-xs transition-transform duration-150 group-open:rotate-90">▶</span>
+                            <span class="text-sm font-extrabold font-mono text-white">${sym}</span>
                             ${badgeTele}${badgeGiro}${badgeMacdZero}${badgeModo}
                             <span class="text-xs font-mono text-slate-300 ml-1">Preço: <strong>${m.preco > 0 ? formatarPreco(m.preco) : "--"}</strong></span>
-                            <span class="text-[11px] font-mono text-[#9aa0a6]">Spread: ${m.spread_bps != null ? m.spread_bps + " bps" : "--"}</span>
-                            <span class="text-[11px] font-mono text-[#9aa0a6]">ATR 1m: ${m.atr_m1_bps != null ? m.atr_m1_bps + " bps" : "--"}</span>
+                            <span class="text-[11px] font-mono text-[#9aa0a6]">Brick: <strong class="text-white">${brickVal || "--"}</strong></span>
+                            <span class="text-[11px] font-mono text-[#9aa0a6]">Lote Tel: <strong class="text-emerald-300">${t.lote ?? "--"}</strong></span>
+                            <span class="text-[11px] font-mono text-[#9aa0a6]">Hoje: <strong class="${corPnl(h.realizado)}">${fmtVal(h.realizado || 0)}</strong></span>
                         </div>
-                        <div class="flex items-center gap-2">
+                        <div class="flex items-center gap-2" onclick="event.stopPropagation()">
                             ${btnPlay}
                             <button type="button" onclick="selecionarAtivo('${sym}');mostrarPagina('grafico');" class="px-2.5 py-1 rounded text-[11px] font-semibold bg-[#2a2a2a] hover:bg-[#3a3a3a] text-slate-200 cursor-pointer">📈 Gráfico</button>
                         </div>
-                    </div>
+                    </summary>
 
-                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
-                        <!-- Coluna 1: Giro Hedge Renko (Robo) -->
-                        <div class="bg-[#121212]/70 border border-[#2a2a2a] rounded-lg p-3 space-y-2">
-                            <div class="flex items-center justify-between">
-                                <span class="text-[11px] uppercase font-bold tracking-wider text-sky-300">Giro Hedge Renko (Robô)</span>
+                    <div class="px-4 pb-4 pt-3 border-t border-[#2a2a2a] space-y-2">
+                        <!-- Linha 1: Giro Hedge Renko (Robo) -->
+                        <div class="bg-[#121212]/70 border border-[#2a2a2a] rounded-lg px-3 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                            <div class="flex items-center gap-2 min-w-[190px]">
+                                <span class="text-[11px] uppercase font-bold tracking-wider text-sky-300">Giro Hedge Renko</span>
                                 <span class="text-[10px] font-mono text-[#9aa0a6]">Lote ${g.lote ?? "--"} · ${g.max_lado || 5}×${g.max_lado || 5} · ${g.espaco_bricks || 2}×</span>
                             </div>
-                            <div class="flex items-center gap-1.5">
-                                <label class="text-[11px] text-[#9aa0a6] shrink-0">Brick:</label>
-                                <input id="acfg-brick-${sym}" type="number" step="${passo}" min="0.00001" value="${brickVal}" oninput="atualizarPreviewBrickAtivo('${sym}', ${g.val_ponto || 0}, ${g.lote || 0}, ${m.preco || 0}, ${m.point || 0}, '${moeda}')" class="w-28 bg-[#1e1e1e] border border-[#333] rounded px-2 py-1 text-xs font-mono text-right text-white focus:outline-none focus:border-[#00c805]" />
+                            <div class="flex flex-wrap items-center gap-2">
+                                <label class="text-[11px] text-[#9aa0a6]">Brick:</label>
+                                <input id="acfg-brick-${sym}" type="number" step="${passo}" min="0.00001" value="${brickVal}" oninput="atualizarPreviewBrickAtivo('${sym}', ${g.val_ponto || 0}, ${g.lote || 0}, ${m.preco || 0}, ${m.point || 0}, '${moeda}')" class="w-24 bg-[#1e1e1e] border border-[#333] rounded px-2 py-1 text-xs font-mono text-right text-white focus:outline-none focus:border-[#00c805]" />
                                 <button type="button" onclick="salvarBrickConfigAtivo('${sym}', this)" class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-[11px] font-bold text-white cursor-pointer">Salvar Brick</button>
                             </div>
                             <div id="acfg-brick-info-${sym}" class="text-[11px] font-mono text-slate-300">
                                 ${g.brick_pts != null ? formatarNumero(g.brick_pts, 1) + " pts" : "--"} · ${g.brick_bps != null ? g.brick_bps + " bps" : "--"} · TP est.: <strong class="text-emerald-400">${g.tp_estimado != null ? fmtAbs(g.tp_estimado) : "--"}</strong>
                             </div>
-                            <div class="text-[11px] font-mono text-[#9aa0a6] flex flex-wrap gap-x-3 gap-y-0.5">
-                                <span>val_pt: ${fmtAbs(g.val_ponto || 0)}</span>
+                            <div class="text-[11px] font-mono text-[#9aa0a6] flex flex-wrap gap-x-3">
                                 <span>Stop Emerg.: <strong class="text-amber-300">-${fmtAbs(g.stop_emerg || 0)}</strong></span>
                                 <span>Pernas: <strong class="text-white">${g.qtd_compra || 0}C / ${g.qtd_venda || 0}V</strong></span>
                             </div>
                         </div>
 
-                        <!-- Coluna 2: Telemetria (Risco Individual) -->
-                        <div class="bg-[#121212]/70 border border-[#2a2a2a] rounded-lg p-3 space-y-2">
-                            <div class="flex items-center justify-between">
-                                <span class="text-[11px] uppercase font-bold tracking-wider text-emerald-300">Telemetria (Risco Individual)</span>
-                                <span class="text-[10px] font-mono text-[#9aa0a6]">Efetivo: ${t.stop_bps_efetivo ?? "--"}/${t.gain_bps_efetivo ?? "--"} bps${t.override_env_bps ? " (.env)" : ""}</span>
+                        <!-- Linha 2: Telemetria (Risco Individual) -->
+                        <div class="bg-[#121212]/70 border border-[#2a2a2a] rounded-lg px-3 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                            <div class="min-w-[190px]">
+                                <span class="text-[11px] uppercase font-bold tracking-wider text-emerald-300 block">Telemetria (Risco)</span>
+                                <span class="text-[10px] font-mono text-[#9aa0a6]">Efetivo: ${t.stop_bps_efetivo ?? "--"}/${t.gain_bps_efetivo ?? "--"} bps${t.override_env_bps ? " (.env)" : ""} · ${it.modo_telemetria}</span>
                             </div>
-                            <div class="grid grid-cols-4 gap-1.5">
-                                <div>
-                                    <label class="text-[10px] text-[#9aa0a6] block">SL (%)</label>
-                                    <input id="acfg-sl-${sym}" type="number" step="0.001" min="0.001" value="${t.stop_loss_pct ?? 0.15}" class="w-full bg-[#1e1e1e] border border-[#333] rounded px-1.5 py-1 text-xs font-mono text-right text-white" />
-                                </div>
-                                <div>
-                                    <label class="text-[10px] text-[#9aa0a6] block">TP (%)</label>
-                                    <input id="acfg-tp-${sym}" type="number" step="0.001" min="0.001" value="${t.take_profit_pct ?? 0.30}" class="w-full bg-[#1e1e1e] border border-[#333] rounded px-1.5 py-1 text-xs font-mono text-right text-white" />
-                                </div>
-                                <div>
-                                    <label class="text-[10px] text-[#9aa0a6] block">Lote</label>
-                                    <input id="acfg-lote-${sym}" type="number" step="0.01" min="0.01" value="${t.lote ?? 0.1}" class="w-full bg-[#1e1e1e] border border-[#333] rounded px-1.5 py-1 text-xs font-mono text-right text-white" />
-                                </div>
-                                <div>
-                                    <label class="text-[10px] text-[#9aa0a6] block">Cool (s)</label>
-                                    <input id="acfg-cool-${sym}" type="number" step="1" min="0" value="${t.cooldown_s ?? 120}" class="w-full bg-[#1e1e1e] border border-[#333] rounded px-1.5 py-1 text-xs font-mono text-right text-white" />
-                                </div>
+                            <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
+                                <label class="text-[10px] text-[#9aa0a6]">SL% <input id="acfg-sl-${sym}" type="number" step="0.001" min="0.001" value="${t.stop_loss_pct ?? 0.15}" class="w-16 ml-1 bg-[#1e1e1e] border border-[#333] rounded px-1.5 py-1 text-xs text-right text-white" /></label>
+                                <label class="text-[10px] text-[#9aa0a6]">TP% <input id="acfg-tp-${sym}" type="number" step="0.001" min="0.001" value="${t.take_profit_pct ?? 0.30}" class="w-16 ml-1 bg-[#1e1e1e] border border-[#333] rounded px-1.5 py-1 text-xs text-right text-white" /></label>
+                                <label class="text-[10px] text-[#9aa0a6]">Lote <input id="acfg-lote-${sym}" type="number" step="0.01" min="0.01" value="${t.lote ?? 0.1}" class="w-16 ml-1 bg-[#1e1e1e] border border-[#333] rounded px-1.5 py-1 text-xs text-right text-white" /></label>
+                                <label class="text-[10px] text-[#9aa0a6]">Cool(s) <input id="acfg-cool-${sym}" type="number" step="1" min="0" value="${t.cooldown_s ?? 120}" class="w-16 ml-1 bg-[#1e1e1e] border border-[#333] rounded px-1.5 py-1 text-xs text-right text-white" /></label>
                             </div>
-                            <div class="flex items-center justify-between pt-0.5">
-                                <span class="text-[10px] font-mono text-[#9aa0a6]">Modo: <strong class="text-slate-200">${it.modo_telemetria}</strong></span>
-                                <button type="button" onclick="salvarRiscoConfigAtivo('${sym}', this)" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-[11px] font-bold text-white cursor-pointer">Salvar Risco</button>
-                            </div>
+                            <button type="button" onclick="salvarRiscoConfigAtivo('${sym}', this)" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-[11px] font-bold text-white cursor-pointer">Salvar Risco</button>
                         </div>
 
-                        <!-- Coluna 3: Estatisticas Reais -->
-                        <div class="bg-[#121212]/70 border border-[#2a2a2a] rounded-lg p-3 space-y-1.5 text-[11px] font-mono">
-                            <div class="text-[11px] uppercase font-bold tracking-wider text-amber-300 font-sans">Estatísticas Reais</div>
-                            <div class="flex justify-between">
-                                <span class="text-[#9aa0a6]">Hoje (MT5):</span>
-                                <span>${h.fechados || 0} (${h.wins || 0}W/${h.losses || 0}L${h.wr_pct != null ? " · " + h.wr_pct + "%" : ""}) · <strong class="${corPnl(h.realizado)}">${fmtVal(h.realizado || 0)}</strong></span>
-                            </div>
-                            <div class="flex justify-between">
-                                <span class="text-[#9aa0a6]">Flutuante (${h.posicoes_abertas || 0} ab.):</span>
-                                <strong class="${corPnl(h.flutuante_mt5)}">${fmtVal(h.flutuante_mt5 || 0)}</strong>
-                            </div>
-                            <div class="flex justify-between">
-                                <span class="text-[#9aa0a6]">Histórico (${hist.dias || 0}d):</span>
-                                <span>${hist.fechados || 0} (${hist.wr_pct != null ? hist.wr_pct + "%" : "--"}) · <strong class="${corPnl(hist.realizado)}">${fmtVal(hist.realizado || 0)}</strong></span>
-                            </div>
-                            <div class="flex justify-between">
-                                <span class="text-[#9aa0a6]">Caminhos (${cam.total || 0} / ${cam.executados || 0} ex.):</span>
-                                <span>WR ${cam.wr_pct != null ? cam.wr_pct + "%" : "--"} · Score <strong class="text-sky-300">${cam.score_medio != null ? cam.score_medio : "--"}</strong></span>
-                            </div>
-                            <div class="flex justify-between text-[10px] text-[#9aa0a6]">
-                                <span>MFE / MAE médio:</span>
-                                <span>+${cam.mfe_medio_bps != null ? cam.mfe_medio_bps : "--"} / ${cam.mae_medio_bps != null ? cam.mae_medio_bps : "--"} bps</span>
+                        <!-- Linha 3: Estatisticas Reais -->
+                        <div class="bg-[#121212]/70 border border-[#2a2a2a] rounded-lg px-3 py-2.5 flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono">
+                            <span class="text-[11px] uppercase font-bold tracking-wider text-amber-300 font-sans min-w-[140px]">Estatísticas Reais</span>
+                            <div class="flex flex-wrap items-center gap-x-5 gap-y-1">
+                                <span><span class="text-[#9aa0a6]">Spread:</span> ${m.spread_bps != null ? m.spread_bps + " bps" : "--"} · <span class="text-[#9aa0a6]">ATR 1m:</span> ${m.atr_m1_bps != null ? m.atr_m1_bps + " bps" : "--"}</span>
+                                <span><span class="text-[#9aa0a6]">Hoje:</span> ${h.fechados || 0} (${h.wins || 0}W/${h.losses || 0}L${h.wr_pct != null ? " · " + h.wr_pct + "%" : ""}) · <strong class="${corPnl(h.realizado)}">${fmtVal(h.realizado || 0)}</strong></span>
+                                <span><span class="text-[#9aa0a6]">Flut (${h.posicoes_abertas || 0}):</span> <strong class="${corPnl(h.flutuante_mt5)}">${fmtVal(h.flutuante_mt5 || 0)}</strong></span>
+                                <span><span class="text-[#9aa0a6]">Hist (${hist.dias || 0}d):</span> ${hist.fechados || 0} (${hist.wr_pct != null ? hist.wr_pct + "%" : "--"}) · <strong class="${corPnl(hist.realizado)}">${fmtVal(hist.realizado || 0)}</strong></span>
+                                <span><span class="text-[#9aa0a6]">Caminhos:</span> ${cam.total || 0}/${cam.executados || 0}ex · Score <strong class="text-sky-300">${cam.score_medio != null ? cam.score_medio : "--"}</strong></span>
                             </div>
                         </div>
                     </div>
-                </div>`;
+                </details>`;
             }).join("");
+        }
+        function focarAtivoConfigAtivos(sym) {
+            if (!sym) return;
+            const el = document.querySelector(`details[data-acfg-card="${sym}"]`);
+            if (el) {
+                el.open = true;
+                el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            }
         }
         function atualizarPreviewBrickAtivo(sym, valPt, lote, preco, point, moeda) {
             const inp = document.getElementById(`acfg-brick-${sym}`);

@@ -1,9 +1,13 @@
+import asyncio
 import os
+import time
 import unittest
 from datetime import datetime, timezone, timedelta
+from unittest.mock import AsyncMock, patch
 
 os.environ.setdefault("PONTE_DIR_MT5", ".")
 
+import core_engine.executor as executor_mod
 from core_engine.executor import ExecutorSimulado
 
 
@@ -48,6 +52,128 @@ class TestParciaisExecutor(unittest.TestCase):
                 os.environ.pop("EXECUTOR_MACD_JANELA_BRT", None)
             else:
                 os.environ["EXECUTOR_MACD_JANELA_BRT"] = ant
+
+    def test_parciais_manuais_concorrentes_nao_duplicam_p1_ou_p2(self):
+        async def _run():
+            ex = ExecutorSimulado.__new__(ExecutorSimulado)
+            ex._parciais_manuais = {
+                410641384: {
+                    "ticket": 410641384,
+                    "ativo": "BTCUSD",
+                    "lado": "VENDA",
+                    "preco_entrada": 50672.5,
+                    "lote_inicial": 1.0,
+                    "lote_atual": 1.0,
+                    "parcial_p1_feita": False,
+                    "parcial_p2_feita": False,
+                }
+            }
+            ex._parciais_manuais_locks = {}
+            ex._ler_seguranca_usd = AsyncMock(
+                return_value={"BTCUSD": {"break_even_usd": 5.0, "trailing_gatilho_usd": 15.0}}
+            )
+            ex._seguranca_usd_do_ativo = lambda seg_map, ativo: seg_map.get(ativo, {})
+            ex._passo_e_min_lote = lambda ativo: (0.01, 0.01)
+            ex._preco_para_lucro_usd = lambda pos, usd, lote=None: 50660.0
+            pnl_atual = {"val": 8.0}
+            ex._pnl_usd = lambda pos, preco, lote=None: pnl_atual["val"]
+            ex._salvar_parciais_manuais = AsyncMock()
+            ex._mover_stop_ticket_mt5_sync = lambda ticket, sl: None
+
+            chamadas = []
+
+            def _fake_fechar(ativo, lado, vol, ticket, motivo):
+                time.sleep(0.03)
+                chamadas.append((ticket, motivo, vol))
+                return {"ok": True, "volume_fechado": vol}
+
+            ex._fechar_parcial_mt5_sync = _fake_fechar
+
+            payload_tick = {"bid": 50640.0, "ask": 50641.0, "preco": 50640.0}
+            dados_mt5 = {
+                "posicoes": [
+                    {
+                        "ticket": 410641384,
+                        "origem": "MANUAL",
+                        "ativo": "BTCUSD",
+                        "lote": 1.0,
+                        "lucro_usd": 8.0,
+                        "preco_atual": 50641.0,
+                    }
+                ]
+            }
+
+            with patch.object(executor_mod, "PARCIAIS_MANUAIS_ATIVO", True), patch.object(
+                executor_mod, "ENVIAR_MT5", True
+            ):
+                # Dispara P1 concorrente (tick + telemetria MT5): apenas 1 P1 deve executar
+                await asyncio.gather(
+                    ex._processar_parciais_manuais("BTCUSD", payload_tick),
+                    ex._processar_parciais_manuais_mt5(dados_mt5),
+                )
+                self.assertEqual(chamadas, [(410641384, "parcial_p1", 0.5)])
+                self.assertAlmostEqual(ex._parciais_manuais[410641384]["lote_atual"], 0.5)
+                self.assertTrue(ex._parciais_manuais[410641384]["parcial_p1_feita"])
+
+                # Dispara P2 concorrente (tick + telemetria MT5): apenas 1 P2 deve executar
+                pnl_atual["val"] = 20.0
+                dados_mt5["posicoes"][0]["lote"] = 0.5
+                dados_mt5["posicoes"][0]["lucro_usd"] = 10.0
+                await asyncio.gather(
+                    ex._processar_parciais_manuais("BTCUSD", payload_tick),
+                    ex._processar_parciais_manuais_mt5(dados_mt5),
+                )
+                self.assertEqual(
+                    chamadas,
+                    [(410641384, "parcial_p1", 0.5), (410641384, "parcial_p2", 0.25)],
+                )
+                self.assertAlmostEqual(ex._parciais_manuais[410641384]["lote_atual"], 0.25)
+                self.assertTrue(ex._parciais_manuais[410641384]["parcial_p2_feita"])
+
+        asyncio.run(_run())
+
+    def test_parciais_manuais_desativadas_nao_encerram_ordens_manuais(self):
+        async def _run():
+            ex = ExecutorSimulado.__new__(ExecutorSimulado)
+            ex._parciais_manuais = {
+                410641384: {
+                    "ticket": 410641384,
+                    "ativo": "BTCUSD",
+                    "lado": "VENDA",
+                    "preco_entrada": 50672.5,
+                    "lote_inicial": 1.0,
+                    "lote_atual": 1.0,
+                    "parcial_p1_feita": False,
+                    "parcial_p2_feita": False,
+                }
+            }
+            ex._parciais_manuais_locks = {}
+            chamadas = []
+            ex._fechar_parcial_mt5_sync = lambda *a, **kw: chamadas.append(a)
+
+            payload_tick = {"bid": 50640.0, "ask": 50641.0, "preco": 50640.0}
+            dados_mt5 = {
+                "posicoes": [
+                    {
+                        "ticket": 410641384,
+                        "origem": "MANUAL",
+                        "ativo": "BTCUSD",
+                        "lote": 1.0,
+                        "lucro_usd": 20.0,
+                        "preco_atual": 50641.0,
+                    }
+                ]
+            }
+
+            with patch.object(executor_mod, "PARCIAIS_MANUAIS_ATIVO", False):
+                await ex._processar_parciais_manuais("BTCUSD", payload_tick)
+                await ex._processar_parciais_manuais_mt5(dados_mt5)
+                self.assertEqual(chamadas, [])
+                self.assertAlmostEqual(ex._parciais_manuais[410641384]["lote_atual"], 1.0)
+                self.assertFalse(ex._parciais_manuais[410641384]["parcial_p1_feita"])
+
+        self.assertFalse(executor_mod.PARCIAIS_MANUAIS_ATIVO)
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":
