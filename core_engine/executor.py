@@ -118,6 +118,7 @@ try:
     from caminhos_mt5 import dir_mt5_files
     from giro_renko import GiroRenko
     from seguranca_usd import calcular_seguranca_usd, normalizar_parametros
+    from tendencia_macro import calcular_tendencia_perna_maior, tendencia_permite_lado
 
 except ImportError:  # executado como modulo (python -m core_engine.executor)
 
@@ -132,6 +133,7 @@ except ImportError:  # executado como modulo (python -m core_engine.executor)
     from core_engine.caminhos_mt5 import dir_mt5_files
     from core_engine.giro_renko import GiroRenko
     from core_engine.seguranca_usd import calcular_seguranca_usd, normalizar_parametros
+    from core_engine.tendencia_macro import calcular_tendencia_perna_maior, tendencia_permite_lado
 
 def _resolver_env_file() -> Optional[str]:
     for i, arg in enumerate(sys.argv[1:], start=1):
@@ -190,6 +192,7 @@ PANICO_ESPERA_S = 2.0
 CHAVE_CONFIG_RENKO = "b3:config:renko"
 
 CHAVE_CONFIG_SEGURANCA = "b3:config:seguranca"
+CHAVE_CONFIG_GIRO_LAB = "b3:config:giro_lab"
 
 # Posicoes reais lidas do MT5 (MetaTrader5 no host) para o painel.
 
@@ -261,6 +264,12 @@ MACD_HIST_MAX_BPS = max(0.0, float(os.getenv("EXECUTOR_MACD_HIST_MAX_BPS", "0.0"
 MACD_SAIDA_BARRA_FECHADA = os.getenv("EXECUTOR_MACD_SAIDA_BARRA_FECHADA", "1").strip().lower() not in {
     "0", "false", "nao", "off"
 }
+
+# Filtro de tendencia macro por Pernas Maiores (ZigZag em multiplos de brick)
+FILTRO_PERNA_MAIOR = os.getenv("EXECUTOR_FILTRO_PERNA_MAIOR", "1").strip().lower() not in {
+    "0", "false", "nao", "off"
+}
+PERNA_MAIOR_BRICKS = max(2.0, float(os.getenv("EXECUTOR_PERNA_MAIOR_BRICKS", "8.0")))
 
 # Saidas parciais automaticas (2/1/1 -> 50% na P1, 25% na P2, 25% no trailing).
 PARCIAIS_ATIVO = os.getenv("EXECUTOR_PARCIAIS_ATIVO", "1").strip().lower() not in {
@@ -1481,6 +1490,75 @@ class ExecutorSimulado:
 
             return None
 
+    async def _verificar_fechamento_b3_diario(self, dados_mt5: Dict[str, Any]) -> None:
+        """As 18:00 BRT (configuravel via EXECUTOR_B3_ZERAR_HORA), encerra todas as ordens B3 (auto, manual e pendentes)."""
+        cfg = os.getenv("EXECUTOR_B3_ZERAR_HORA", "").strip().lower()
+        if cfg in ("0", "off", "false", "nao", "no"):
+            return
+        eh_perfil_b3 = str(os.getenv("EXECUTOR_DIR_CAMINHOS", "")).lower().endswith("caminhos_b3") or str(
+            dados_mt5.get("moeda") or ""
+        ).strip().upper() == "BRL"
+        if not cfg and not eh_perfil_b3:
+            return
+        hora_str = cfg if (":" in cfg) else "18:00"
+        try:
+            hh, mm = [int(x) for x in hora_str.split(":", 1)]
+        except Exception:
+            hh, mm = 18, 0
+
+        dt = datetime.now(TZ_BRT)
+        if (dt.hour, dt.minute) < (hh, mm):
+            return
+
+        hoje = dt.strftime("%Y-%m-%d")
+        agora_mono = asyncio.get_running_loop().time()
+        if getattr(self, "_b3_zerado_dia", None) == hoje and (agora_mono - getattr(self, "_b3_zerado_ts", 0.0)) < 30.0:
+            return
+
+        posicoes = dados_mt5.get("posicoes") or []
+        alvos = {self._ativo_da_posicao(p) for p in posicoes}
+        alvos |= set(self.abertas)
+        for sym, est in self.giro.ativos.items():
+            if est.get("giro") or (est.get("hedge") or {}).get("abertas"):
+                alvos.add(sym)
+        alvos.discard("")
+        # Em conta mista sem cfg explicita, filtra apenas ativos B3; com perfil B3/cfg explicita, zera tudo.
+        if not cfg:
+            alvos = {s for s in alvos if s.startswith(("WIN", "WDO", "IND", "DOL"))}
+
+        if not alvos and not (eh_perfil_b3 and getattr(self, "_b3_zerado_dia", None) != hoje):
+            return
+
+        self._b3_zerado_dia = hoje
+        self._b3_zerado_ts = agora_mono
+
+        erros: List[str] = []
+        for sym in sorted(alvos):
+            try:
+                await self._zerar_ativo(sym)
+            except Exception as exc:
+                erros.append(f"{sym}: {exc}")
+            if ENVIAR_MT5:
+                try:
+                    res_m = await asyncio.to_thread(self._zerar_manual_ativo_mt5_sync, sym)
+                    if res_m.get("erro"):
+                        erros.append(f"{sym} manual: {res_m['erro']}")
+                except Exception as exc:
+                    erros.append(f"{sym} manual: {exc}")
+        if ENVIAR_MT5:
+            try:
+                res_p = await asyncio.to_thread(self._cancelar_todas_pendentes_mt5_sync)
+                if res_p.get("erro"):
+                    erros.append(f"pendentes: {res_p['erro']}")
+            except Exception as exc:
+                erros.append(f"pendentes: {exc}")
+
+        if alvos or erros:
+            logger.warning(
+                "FECHAMENTO B3 (%02d:%02d BRT): encerradas ordens auto/manuais/pendentes alvos=%s erros=%s",
+                hh, mm, sorted(alvos), erros,
+            )
+
     async def _verificar_virada_dia(self) -> bool:
 
         """Na virada do dia (00:00 BRT), zera contadores diarios preservando posicoes abertas."""
@@ -1895,6 +1973,21 @@ class ExecutorSimulado:
 
             return
 
+        await self._aplicar_giro_lab()
+        if FILTRO_PERNA_MAIOR:
+            px_g = float(payload.get("last") or payload.get("bid") or 0.0)
+            _, info_macro = await self._tendencia_macro_permite(ativo, "COMPRA", px_g)
+            dir_macro = str(info_macro.get("direcao") or "NEUTRO").upper()
+            payload = {**payload, "tendencia_macro": dir_macro}
+            pos_mae = self.abertas.get(ativo)
+            if pos_mae and dir_macro in ("ALTA", "BAIXA"):
+                lado_mae = str(pos_mae.get("lado") or "").upper()
+                if (dir_macro == "ALTA" and lado_mae == "VENDA") or (dir_macro == "BAIXA" and lado_mae == "COMPRA"):
+                    logger.warning(
+                        "REVERSAO_MACRO ativo=%s: encerrando ordem mae %s contraria a tendencia %s",
+                        ativo, lado_mae, dir_macro,
+                    )
+                    await self._fechar_telemetria(ativo)
         seguranca_giro = self._seguranca_usd_do_ativo(await self._ler_seguranca_usd(), ativo)
 
         mudou, comandos = self.giro.processar(
@@ -2456,6 +2549,17 @@ class ExecutorSimulado:
                 logger.info("IGNORADO ativo=%s estrategia=MACD_ZERO motivo=sem_permissao", ativo)
             return
 
+        if FILTRO_PERNA_MAIOR:
+            px_mac = float(payload.get("last") or payload.get("bid") or 0.0)
+            ok_macro, info_macro = await self._tendencia_macro_permite(ativo, lado, px_mac)
+            if not ok_macro:
+                if self._deve_logar(ativo, "macd_zero_contra_perna_maior"):
+                    logger.info(
+                        "IGNORADO ativo=%s estrategia=MACD_ZERO motivo=contra_perna_maior lado=%s macro=%s (%s)",
+                        ativo, lado, info_macro.get("direcao"), info_macro.get("motivo"),
+                    )
+                return
+
         # Ordem mae: nao depende do limite de contratos nem do estado do Giro.
         await self._abrir_macd_zero(ativo, lado, payload, hist_anterior, anterior)
 
@@ -2646,6 +2750,17 @@ class ExecutorSimulado:
             return
         if not await self._filtrar_entrada(ativo, payload, lado_original, lado, invertido, features):
             return
+        if FILTRO_PERNA_MAIOR:
+            px_tel = float(payload.get("last") or payload.get("bid") or 0.0)
+            ok_macro, info_macro = await self._tendencia_macro_permite(ativo, lado, px_tel)
+            if not ok_macro:
+                if self._deve_logar(ativo, "telemetria_contra_perna_maior"):
+                    logger.info(
+                        "IGNORADO ativo=%s estrategia=TELEMETRIA motivo=contra_perna_maior lado=%s macro=%s (%s)",
+                        ativo, lado, info_macro.get("direcao"), info_macro.get("motivo"),
+                    )
+                return
+
         self._em_absorcao.add(ativo)
         await self._abrir(ativo, lado, payload, contexto)
 
@@ -2661,13 +2776,21 @@ class ExecutorSimulado:
         if not sym.startswith(("WIN", "WDO", "IND", "DOL")):
             return False
         cfg = os.getenv("EXECUTOR_B3_HORA_LIMITE_ENTRADA", "12:45").strip().lower()
+        dt = agora_dt if agora_dt is not None else datetime.now(TZ_BRT)
+        cfg_zerar = os.getenv("EXECUTOR_B3_ZERAR_HORA", "18:00").strip().lower()
+        if cfg_zerar not in ("", "0", "off", "false", "nao", "no") and ":" in cfg_zerar:
+            try:
+                zh, zm = [int(x) for x in cfg_zerar.split(":", 1)]
+                if (dt.hour, dt.minute) >= (zh, zm):
+                    return True
+            except Exception:
+                pass
         if cfg in ("", "0", "off", "false", "nao", "no"):
             return False
         try:
             hh, mm = [int(x) for x in cfg.split(":", 1)]
         except Exception:
             hh, mm = 12, 45
-        dt = agora_dt if agora_dt is not None else datetime.now(TZ_BRT)
         return (dt.hour, dt.minute) >= (hh, mm)
 
     @staticmethod
@@ -3876,6 +3999,69 @@ class ExecutorSimulado:
                     alterou = True
 
         return alterou
+
+    async def _tendencia_macro_permite(self, ativo: str, lado: str, preco_atual: float = 0.0) -> Tuple[bool, Dict[str, Any]]:
+        """Verifica com cache de 5s se a perna maior (ZigZag) permite o lado desejado."""
+        sym = str(ativo or "").strip().upper()
+        cache = getattr(self, "_tendencia_macro_cache", None)
+        if cache is None:
+            cache = {}
+            self._tendencia_macro_cache = cache
+        agora = asyncio.get_running_loop().time()
+        item = cache.get(sym)
+        if item and (agora - item[0]) < 5.0:
+            info = item[1]
+        else:
+            velas: List[Any] = []
+            try:
+                bruto = await self.redis.get(f"b3:historico:velas1m:{sym}")
+                if bruto:
+                    dec = json.loads(bruto)
+                    if isinstance(dec, list):
+                        velas = dec
+            except Exception:
+                pass
+            brick = float((self.giro._spec_hedge_b3(sym, preco_atual) or {}).get("brick") or 1.0)
+            info = calcular_tendencia_perna_maior(velas, brick, PERNA_MAIOR_BRICKS, preco_atual)
+            cache[sym] = (agora, info)
+        return tendencia_permite_lado(str(info.get("direcao") or "NEUTRO"), lado), info
+
+    async def _aplicar_giro_lab(self) -> None:
+        """Le b3:config:giro_lab com cache de 2 s e aplica max_lado, espaco e stop_emerg por ativo."""
+        agora = asyncio.get_running_loop().time()
+        if agora - getattr(self, "_giro_lab_ts", 0.0) < 2.0:
+            return
+        self._giro_lab_ts = agora
+        try:
+            bruto = await self.redis.hgetall(CHAVE_CONFIG_GIRO_LAB)
+        except Exception:
+            return
+        for chave, valor in (bruto or {}).items():
+            if isinstance(valor, (bytes, bytearray)):
+                try:
+                    valor = valor.decode("utf-8")
+                except Exception:
+                    continue
+            if not isinstance(valor, str):
+                continue
+            try:
+                dec = json.loads(valor)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(dec, dict):
+                continue
+            sym = str(chave).strip().upper()
+            if not sym:
+                continue
+            ml = int(dec.get("max_lado") or 0)
+            esp = float(dec.get("espaco_bricks") or 0.0)
+            stop_em = float(dec.get("stop_emerg_usd") or 0.0)
+            if ml >= 1:
+                self.giro.hedge_max_lado_por_ativo[sym] = ml
+            if esp >= 1.0:
+                self.giro.hedge_espaco_por_ativo[sym] = esp
+            if stop_em > 0.0:
+                self.giro.hedge_stop_emerg_por_ativo[sym] = stop_em
 
     async def _ler_seguranca_usd(self) -> Dict[str, Any]:
         """Le b3:config:seguranca com cache de 1 s (hash ativo -> JSON)."""
@@ -5998,6 +6184,8 @@ class ExecutorSimulado:
                     agora = asyncio.get_running_loop().time()
 
                     await self._verificar_virada_dia()
+
+                    await self._verificar_fechamento_b3_diario(dados)
 
                     if self._ultimo_hist_dia_ts == 0.0 or (agora - self._ultimo_hist_dia_ts) >= 30.0:
 

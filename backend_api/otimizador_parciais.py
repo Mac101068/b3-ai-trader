@@ -541,7 +541,75 @@ def otimizar_ativo_parciais(
             "alvo_usd": alvo_usd,
         },
         "seguranca_padrao_atual": padrao_para_ativo(sym),
+        "giro_sugerido": otimizar_giro_ativo(sym, caminhos),
     }
+
+
+def otimizar_giro_ativo(
+    ativo: str,
+    caminhos: Sequence[Dict[str, Any]],
+    max_caminhos: int = 6,
+) -> Optional[Dict[str, Any]]:
+    """Calibra max_lado (numero de giros), espaco_bricks e stop_emerg por ativo nos caminhos."""
+    try:
+        from core_engine.giro_renko import GiroRenko
+    except ImportError:
+        return None
+
+    sym = (ativo or "").strip().upper()
+    validos = [c for c in caminhos if isinstance(c.get("precos"), list) and len(c["precos"]) >= 50]
+    if not validos:
+        return None
+    amostra = validos[-max_caminhos:]
+    eh_b3 = sym.startswith("WIN") or sym.startswith("IND") or sym.startswith("WDO") or sym.startswith("DOL")
+    stops = (120.0, 200.0) if eh_b3 else (15.0, 25.0)
+
+    melhor: Optional[Dict[str, Any]] = None
+    for esp in (1.0, 1.5, 2.0):
+        for max_lado in (1, 2, 3):
+            for stop_em in stops:
+                pnl_tot = 0.0
+                pior_flut = 0.0
+                tps_tot = 0
+                for idx_c, cam in enumerate(amostra):
+                    giro = GiroRenko()
+                    giro.hedge_espaco_bricks = esp
+                    giro.hedge_espaco_por_ativo[sym] = esp
+                    giro.hedge_max_por_lado = max_lado
+                    giro.hedge_max_lado_por_ativo[sym] = max_lado
+                    giro.hedge_stop_emerg_usd = stop_em
+                    giro.hedge_stop_emerg_por_ativo[sym] = stop_em
+                    t0 = 1700000000.0 + idx_c * 3600.0
+                    for i, px in enumerate(cam["precos"]):
+                        fpx = float(px)
+                        giro.processar(
+                            sym,
+                            {"bid": fpx, "ask": fpx, "last": fpx, "dentro_horario": True, "delta": 0.0},
+                            pausado=False,
+                            agora=t0 + i * 0.5,
+                        )
+                        fl = float((giro._estado(sym).get("hedge") or {}).get("flutuante_brl") or 0.0)
+                        if fl < pior_flut:
+                            pior_flut = fl
+                    h = giro._estado(sym).get("hedge") or {}
+                    pnl_tot += float(h.get("pnl_total_brl") or 0.0) + float(h.get("flutuante_brl") or 0.0)
+                    tps_tot += int(h.get("tps") or 0)
+
+                cand = {
+                    "max_lado": int(max_lado),
+                    "espaco_bricks": float(esp),
+                    "stop_emerg_usd": float(stop_em),
+                    "pnl_simulado": round(pnl_tot, 2),
+                    "pior_flutuante": round(pior_flut, 2),
+                    "tps": int(tps_tot),
+                    "caminhos_avaliados": len(amostra),
+                }
+                if melhor is None or (cand["pnl_simulado"], cand["pior_flutuante"]) > (
+                    melhor["pnl_simulado"],
+                    melhor["pior_flutuante"],
+                ):
+                    melhor = cand
+    return melhor
 
 
 def ler_cache_otimizacao_parciais(cache_path: str = CACHE_OTIMIZACAO_PATH) -> Optional[Dict[str, Any]]:
@@ -556,11 +624,26 @@ def ler_cache_otimizacao_parciais(cache_path: str = CACHE_OTIMIZACAO_PATH) -> Op
         return None
 
 
+def contar_caminhos_disponiveis(pastas: Optional[Sequence[str]] = None) -> int:
+    """Conta rapidamente quantos caminhos JSON existem nas pastas monitoradas."""
+    dirs = pastas if pastas is not None else PASTAS_CAMINHOS_PADRAO
+    total = 0
+    for pasta in dirs:
+        if not pasta or not os.path.isdir(pasta):
+            continue
+        try:
+            total += sum(1 for nome in os.listdir(pasta) if nome.endswith(".json"))
+        except Exception:
+            continue
+    return total
+
+
 def otimizar_parciais_laboratorio(
     pastas: Optional[Sequence[str]] = None,
     lotes_por_ativo: Optional[Dict[str, float]] = None,
     min_trades: int = MIN_TRADES_PADRAO,
     salvar_cache: bool = True,
+    janela_recente: int = 0,
 ) -> Dict[str, Any]:
     """Otimiza P1, P2, trailing e alvo individualmente para todos os ativos medidos."""
     por_ativo = carregar_caminhos_por_ativo(pastas=pastas)
@@ -569,6 +652,8 @@ def otimizar_parciais_laboratorio(
 
     for sym in sorted(por_ativo.keys()):
         lista = por_ativo[sym]
+        if janela_recente > 0 and len(lista) > janela_recente:
+            lista = lista[-janela_recente:]
         if len(lista) < min_trades:
             ignorados[sym] = len(lista)
             continue
@@ -599,6 +684,7 @@ async def aplicar_parciais_no_redis(
     resultado: Dict[str, Any],
     chave_seguranca: str = "b3:config:seguranca",
     chave_alvos: str = "b3:config:alvos_lab",
+    chave_giro: str = "b3:config:giro_lab",
     apenas_ativos: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """Persiste os melhores valores de parciais e alvo por ativo no Redis."""
@@ -635,6 +721,16 @@ async def aplicar_parciais_no_redis(
         }
         pipe.hset(chave_seguranca, sym_up, json.dumps(seg_payload))
         pipe.hset(chave_alvos, sym_up, json.dumps(alvo_payload))
+        giro_sug = item.get("giro_sugerido")
+        if isinstance(giro_sug, dict) and giro_sug.get("max_lado"):
+            giro_payload = {
+                "ativo": sym_up,
+                "max_lado": int(giro_sug["max_lado"]),
+                "espaco_bricks": float(giro_sug.get("espaco_bricks") or 1.5),
+                "stop_emerg_usd": float(giro_sug.get("stop_emerg_usd") or 25.0),
+                "atualizado_em": resultado.get("gerado_em"),
+            }
+            pipe.hset(chave_giro, sym_up, json.dumps(giro_payload))
         aplicados.append(sym_up)
 
     if aplicados:

@@ -119,9 +119,13 @@ let parciaisManuais = {};
             const preco = d ? Number(d.last) : NaN;
             return isFinite(preco) && preco > 0 ? Number((preco * 0.0005).toFixed(4)) : 1;
         }
-        // Bloco OPERACIONAL do robo (b3:config:renko) — independente da visualizacao
+        // Bloco OPERACIONAL efetivo do robo (ao vivo no Giro/Auto-Calibrador > medido Lab > config)
         function brickSizeRoboDoAtivo(ativo) {
             const sym = String(ativo || "").toUpperCase();
+            const giroAt = (typeof giroDados !== "undefined" && giroDados && giroDados.ativos) ? giroDados.ativos[sym] : null;
+            const giroBrick = Number((giroAt && giroAt.hedge && giroAt.hedge.brick) || (giroAt && giroAt.bloco));
+            if (isFinite(giroBrick) && giroBrick > 0) return giroBrick;
+            if (renkoBlocosSugeridos[sym] && renkoBlocosSugeridos[sym] > 0) return renkoBlocosSugeridos[sym];
             if (renkoBlocosRobo[sym] && renkoBlocosRobo[sym] > 0) return renkoBlocosRobo[sym];
             if (BRICK_SIZE_POR_ATIVO[sym]) return BRICK_SIZE_POR_ATIVO[sym];
             return brickSizeDoAtivo(sym);
@@ -558,31 +562,93 @@ let parciaisManuais = {};
                 ctx.fillText("Aguardando dados...", 10, altura / 2);
                 return;
             }
-            const maxAbs = Math.max(0.001, ...dados.map((v) => Math.abs(v)));
+
+            const padDir = 54;
+            const padEsq = 6;
+            const padV = 12;
+            const areaW = Math.max(40, largura - padEsq - padDir);
+            const areaH = Math.max(40, altura - padV * 2);
+
+            const maxAbs = Math.max(0.55, ...dados.map((v) => Math.abs(v)));
             const nDados = dados.length;
-            const passo = nDados > 1 ? largura / Math.max(1, nDados - 1) : 0;
-            const yZero = altura / 2;
-            const escala = (altura / 2 - 6) / maxAbs;
-            // linha zero
-            ctx.strokeStyle = "#3a3a3a";
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(0, yZero);
-            ctx.lineTo(largura, yZero);
-            ctx.stroke();
-            // histograma (barras)
-            const largBarra = Math.max(1, Math.min(8, passo * 0.65));
-            dados.forEach((v, i) => {
-                const x = nDados > 1 ? i * passo : largura / 2;
-                const h = v * escala;
-                ctx.fillStyle = v >= 0 ? "#00c805" : "#ff3b30";
-                if (v >= 0) ctx.fillRect(x - largBarra / 2, yZero - h, largBarra, h);
-                else ctx.fillRect(x - largBarra / 2, yZero, largBarra, -h);
+            const passo = nDados > 1 ? areaW / Math.max(1, nDados - 1) : 0;
+            const yZero = padV + areaH / 2;
+            const escala = (areaH / 2) / maxAbs;
+
+            // Grade horizontal sutil e rotulos do eixo Y (direita)
+            ctx.font = "10px monospace";
+            ctx.textAlign = "right";
+            ctx.textBaseline = "middle";
+            const niveis = [maxAbs, maxAbs / 2, 0, -maxAbs / 2, -maxAbs];
+            niveis.forEach((nv) => {
+                const y = yZero - nv * escala;
+                ctx.strokeStyle = nv === 0 ? "#52525b" : "rgba(255,255,255,0.06)";
+                ctx.lineWidth = nv === 0 ? 1.2 : 1;
+                ctx.beginPath();
+                ctx.moveTo(padEsq, y);
+                ctx.lineTo(padEsq + areaW, y);
+                ctx.stroke();
+                ctx.fillStyle = nv === 0 ? "#e4e4e7" : "#71717a";
+                const txt = (nv > 0 ? "+" : "") + nv.toFixed(maxAbs >= 2 ? 1 : 2);
+                ctx.fillText(txt, largura - 4, y);
             });
+
+            // Zona de filtro minimo MACD (+/- 0.50 bps)
+            const limiar = 0.50;
+            if (limiar < maxAbs * 0.92) {
+                ctx.save();
+                ctx.setLineDash([4, 4]);
+                ctx.strokeStyle = "rgba(250, 204, 21, 0.45)";
+                ctx.lineWidth = 1;
+                [limiar, -limiar].forEach((lv) => {
+                    const yL = yZero - lv * escala;
+                    ctx.beginPath();
+                    ctx.moveTo(padEsq, yL);
+                    ctx.lineTo(padEsq + areaW, yL);
+                    ctx.stroke();
+                });
+                ctx.restore();
+            }
+
+            // Histograma estilo TradingView (4 cores de momentum: crescendo vs enfraquecendo)
+            const largBarra = Math.max(1.5, Math.min(8, passo * 0.68));
+            dados.forEach((v, i) => {
+                const ant = i > 0 ? dados[i - 1] : v;
+                const subindo = v >= ant;
+                const x = nDados > 1 ? padEsq + i * passo : padEsq + areaW / 2;
+                const h = v * escala;
+                if (v >= 0) {
+                    ctx.fillStyle = subindo ? "#00e676" : "rgba(0, 200, 5, 0.45)";
+                    ctx.fillRect(x - largBarra / 2, yZero - h, largBarra, Math.max(1, h));
+                } else {
+                    ctx.fillStyle = !subindo ? "#ff3b30" : "rgba(255, 138, 101, 0.65)";
+                    ctx.fillRect(x - largBarra / 2, yZero, largBarra, Math.max(1, -h));
+                }
+            });
+
+            // Linha de contorno sobre o histograma para destacar inclinacao e viradas
+            if (nDados > 1) {
+                ctx.strokeStyle = "#facc15";
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                dados.forEach((v, i) => {
+                    const x = padEsq + i * passo;
+                    const y = yZero - v * escala;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                });
+                ctx.stroke();
+            }
+
             const ultimo = dados[dados.length - 1];
+            const penultimo = dados.length > 1 ? dados[dados.length - 2] : ultimo;
+            const tendencia = ultimo > penultimo ? "↗" : (ultimo < penultimo ? "↘" : "→");
             const el = document.getElementById("macd-valor");
             if (el) {
-                el.innerText = (ultimo >= 0 ? "+" : "") + ultimo.toFixed(4);
+                const dirTxt = ultimo >= 0
+                    ? (ultimo >= penultimo ? "Compra ↑" : "Compra enfraquecendo")
+                    : (ultimo <= penultimo ? "Venda ↓" : "Venda enfraquecendo");
+                el.innerText = `${ultimo >= 0 ? "+" : ""}${ultimo.toFixed(4)} ${tendencia} (${dirTxt})`;
                 el.className = `text-sm font-mono font-bold ${ultimo >= 0 ? "text-[#00c805]" : "text-[#ff3b30]"}`;
             }
         }
@@ -1473,7 +1539,7 @@ let parciaisManuais = {};
                         <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-3 py-2.5 text-[11px] font-mono flex flex-wrap items-center justify-between gap-3">
                             <div class="space-y-0.5">
                                 <div class="font-bold text-[10px] uppercase tracking-wider text-emerald-300">Calibrado Lab (${esc(cp.amostras)} amostras)</div>
-                                <div class="text-emerald-200">P1 <b>${esc(cp.p1_pts)}</b> · P2 <b>${esc(cp.p2_pts)}</b> · TS <b>${esc(cp.trailing_dist_pts)}</b> · Alvo <b>${esc(cp.alvo_pts)}</b></div>
+                                <div class="text-emerald-200">P1 <b>${esc(cp.p1_pts)}</b> · P2 <b>${esc(cp.p2_pts)}</b> · TS <b>${esc(cp.trailing_dist_pts)}</b> · Alvo <b>${esc(cp.alvo_pts)}</b>${cp.giro_sugerido ? ` · Giros/Lado <b class="text-amber-300">${esc(cp.giro_sugerido.max_lado)}</b> · Esp <b class="text-amber-300">${esc(cp.giro_sugerido.espaco_bricks)}x</b> · Emerg <b class="text-rose-300">-${sif} ${esc(cp.giro_sugerido.stop_emerg_usd)}</b>` : ""}</div>
                             </div>
                             <div class="flex flex-wrap items-center gap-3">
                                 <span class="bg-[#121212]/60 rounded px-2.5 py-1">Mín <b>${esc(maos.minima.lote)}</b>: <b class="text-white">${sif} ${esc(maos.minima.total_211)}</b> <span class="text-rose-300">(Stop -${sif} ${esc(maos.minima.stop_ref)})</span></span>
@@ -3631,6 +3697,154 @@ let parciaisManuais = {};
             return Array.from(mapa.values()).sort((a, b) => a.time - b.time);
         }
 
+        let pernasGraficoAtivo = true;
+        let seriePernasGrafico = null;
+
+        function alternarPernasGrafico() {
+            pernasGraficoAtivo = !pernasGraficoAtivo;
+            const btn = document.getElementById("btn-pernas-grafico");
+            if (btn) {
+                btn.innerText = pernasGraficoAtivo ? "Pernas: ON" : "Pernas: OFF";
+                btn.className = pernasGraficoAtivo
+                    ? "px-2 py-1 text-[11px] font-semibold rounded bg-sky-500/20 text-sky-300 hover:opacity-90 cursor-pointer"
+                    : "px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer";
+            }
+            desenharGraficoPrincipal(true);
+        }
+
+        function calcularZigZagPivots(barras, brick, reversaoBricks = 8.0) {
+            if (!Array.isArray(barras) || barras.length < 5 || !isFinite(brick) || brick <= 0) {
+                return { pontos: [], markers: [], direcao: "NEUTRO" };
+            }
+            const limiar = brick * Math.max(2.0, reversaoBricks);
+            const pivos = [];
+            let extAlto = Number(barras[0].high ?? barras[0].close ?? barras[0].value);
+            let extBaixo = Number(barras[0].low ?? barras[0].close ?? barras[0].value);
+            let tAlto = barras[0].time;
+            let tBaixo = barras[0].time;
+            let dir = null;
+
+            for (let i = 1; i < barras.length; i++) {
+                const b = barras[i];
+                const hi = Number(b.high ?? b.close ?? b.value);
+                const lo = Number(b.low ?? b.close ?? b.value);
+                if (!isFinite(hi) || !isFinite(lo)) continue;
+                if (dir === null) {
+                    if (hi > extAlto) { extAlto = hi; tAlto = b.time; }
+                    if (lo < extBaixo) { extBaixo = lo; tBaixo = b.time; }
+                    if (hi - extBaixo >= limiar && lo >= extBaixo) {
+                        pivos.push({ tipo: "FUNDO", time: tBaixo, value: extBaixo });
+                        dir = "ALTA"; extAlto = hi; tAlto = b.time;
+                    } else if (extAlto - lo >= limiar && hi <= extAlto) {
+                        pivos.push({ tipo: "TOPO", time: tAlto, value: extAlto });
+                        dir = "BAIXA"; extBaixo = lo; tBaixo = b.time;
+                    }
+                    continue;
+                }
+                if (dir === "ALTA") {
+                    if (hi > extAlto) { extAlto = hi; tAlto = b.time; }
+                    else if (extAlto - lo >= limiar) {
+                        pivos.push({ tipo: "TOPO", time: tAlto, value: extAlto });
+                        dir = "BAIXA"; extBaixo = lo; tBaixo = b.time;
+                    }
+                } else {
+                    if (lo < extBaixo) { extBaixo = lo; tBaixo = b.time; }
+                    else if (hi - extBaixo >= limiar) {
+                        pivos.push({ tipo: "FUNDO", time: tBaixo, value: extBaixo });
+                        dir = "ALTA"; extAlto = hi; tAlto = b.time;
+                    }
+                }
+            }
+
+            const ult = barras[barras.length - 1];
+            const pxRef = Number(ult.close ?? ult.value ?? ult.high ?? 0);
+            const topos = pivos.filter((p) => p.tipo === "TOPO");
+            const fundos = pivos.filter((p) => p.tipo === "FUNDO");
+            const uTopo = topos.length ? topos[topos.length - 1].value : null;
+            const aTopo = topos.length >= 2 ? topos[topos.length - 2].value : null;
+            const uFundo = fundos.length ? fundos[fundos.length - 1].value : null;
+            const aFundo = fundos.length >= 2 ? fundos[fundos.length - 2].value : null;
+
+            let direcao = "NEUTRO";
+            if (dir === "BAIXA") {
+                if ((uFundo !== null && pxRef < uFundo) || (uTopo !== null && aTopo !== null && uTopo < aTopo)) direcao = "BAIXA";
+            } else if (dir === "ALTA") {
+                if ((uTopo !== null && pxRef > uTopo) || (uFundo !== null && aFundo !== null && uFundo > aFundo)) direcao = "ALTA";
+            }
+
+            // Dedup timestamps estritamente crescentes e adiciona ponto vivo atual
+            const pontos = [];
+            const markers = [];
+            let ultT = -1;
+            pivos.forEach((pv) => {
+                if (pv.time > ultT) {
+                    pontos.push({ time: pv.time, value: pv.value });
+                    markers.push({
+                        time: pv.time,
+                        position: pv.tipo === "TOPO" ? "aboveBar" : "belowBar",
+                        color: "#38bdf8",
+                        shape: "circle",
+                        size: 0.7,
+                    });
+                    ultT = pv.time;
+                }
+            });
+            if (ult.time > ultT && pxRef > 0) {
+                pontos.push({ time: ult.time, value: pxRef });
+            }
+            return { pontos, markers, direcao };
+        }
+
+        function atualizarPernasNoGrafico(chart, barras, brick) {
+            const badge = document.getElementById("macro-tendencia-badge");
+            if (!chart || !pernasGraficoAtivo || !Array.isArray(barras) || barras.length < 5) {
+                if (seriePernasGrafico && chart) {
+                    try { chart.removeSeries(seriePernasGrafico); } catch (e) {}
+                }
+                seriePernasGrafico = null;
+                if (badge) badge.classList.add("hidden");
+                return;
+            }
+            const res = calcularZigZagPivots(barras, brick, 8.0);
+            if (res.pontos.length < 2) {
+                if (seriePernasGrafico) {
+                    try { seriePernasGrafico.setData([]); } catch (e) {}
+                }
+                if (badge) badge.classList.add("hidden");
+                return;
+            }
+            const corLinha = res.direcao === "ALTA" ? "#00e676" : (res.direcao === "BAIXA" ? "#ff3b30" : "#38bdf8");
+            if (!seriePernasGrafico) {
+                seriePernasGrafico = chart.addLineSeries({
+                    color: corLinha,
+                    lineWidth: 2,
+                    priceLineVisible: false,
+                    lastValueVisible: false,
+                    crosshairMarkerVisible: false,
+                });
+            } else {
+                seriePernasGrafico.applyOptions({ color: corLinha });
+            }
+            try {
+                seriePernasGrafico.setData(res.pontos);
+                seriePernasGrafico.setMarkers(res.markers);
+            } catch (e) {}
+
+            if (badge) {
+                badge.classList.remove("hidden");
+                if (res.direcao === "ALTA") {
+                    badge.innerText = "Macro: ALTA (só COMPRA)";
+                    badge.className = "text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ml-1 bg-[#00c805]/20 text-[#00c805]";
+                } else if (res.direcao === "BAIXA") {
+                    badge.innerText = "Macro: BAIXA (só VENDA)";
+                    badge.className = "text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ml-1 bg-[#ff3b30]/20 text-[#ff3b30]";
+                } else {
+                    badge.innerText = "Macro: NEUTRO";
+                    badge.className = "text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ml-1 bg-sky-500/20 text-sky-300";
+                }
+            }
+        }
+
         function desenharGraficoPrincipal(forcarRecriar = false) {
             const chart = garantirGrafico();
             if (!chart) return;
@@ -3707,6 +3921,7 @@ let parciaisManuais = {};
 
             if (precisaRecriar) {
                 limparLinhasOrdensGrafico();
+                if (seriePernasGrafico) { try { chart.removeSeries(seriePernasGrafico); } catch (e) {} seriePernasGrafico = null; }
                 if (serieGrafico) { chart.removeSeries(serieGrafico); serieGrafico = null; }
                 if (tipo === "candle" || tipo === "renko") {
                     serieGrafico = chart.addCandlestickSeries({
@@ -3744,10 +3959,12 @@ let parciaisManuais = {};
                         low: Math.min(st.base, precoVivo),
                         close: precoVivo,
                     };
-                    serieGrafico.setData([...st.fechados, aberto]);
+                    const todosRenko = [...st.fechados, aberto];
+                    serieGrafico.setData(todosRenko);
                     st.plotado = true;
                     chart.timeScale().fitContent();
                     if (info) info.innerText = `${st.fechados.length} tijolos (bloco ${brick}) · renko`;
+                    atualizarPernasNoGrafico(chart, todosRenko, brick);
                     atualizarLinhasOrdensGrafico(true);
                     if (window.EstudosChart) window.EstudosChart.notificarAtualizacao();
                     return;
@@ -3764,6 +3981,7 @@ let parciaisManuais = {};
                         serieGrafico.setData([...res.st.fechados, res.aberto]);
                     }
                     if (info) info.innerText = `${res.st.fechados.length} tijolos (bloco ${brick}) · renko`;
+                    atualizarPernasNoGrafico(chart, [...res.st.fechados, res.aberto], brick);
                 }
                 atualizarLinhasOrdensGrafico(false);
                 if (window.EstudosChart) window.EstudosChart.notificarAtualizacao();
@@ -4735,7 +4953,10 @@ let parciaisManuais = {};
             const status = document.getElementById("ops-status");
             try {
                 const filtro = abaOpsAtual !== "TODAS" ? `&ativo=${encodeURIComponent(abaOpsAtual)}` : "";
-                const resposta = await fetch(`${API_URL}/api/operacoes?limit=100${filtro}`);
+                const janelaEl = document.getElementById("ops-janela");
+                const janelaVal = janelaEl ? janelaEl.value : "100";
+                const limitMt5 = (janelaVal === "100" || janelaVal === "250") ? Number(janelaVal) : (janelaVal === "0" ? 0 : 500);
+                const resposta = await fetch(`${API_URL}/api/operacoes?limit=100&limit_mt5=${limitMt5}${filtro}`);
                 if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
                 const dados = await resposta.json();
                 ultimasOperacoes = dados;
@@ -4792,6 +5013,21 @@ let parciaisManuais = {};
                 if (botao) { botao.classList.remove("btn-loading"); botao.classList.add("btn-erro"); botao.innerText = "Falhou"; setTimeout(() => { botao.classList.remove("btn-erro"); botao.classList.remove("btn-loading"); botao.disabled = false; botao.innerText = "Reiniciar Executor"; }, 1800); }
             }
         }
+        function formatarPontosOperacao(entrada, saida, lado, ativo) {
+            const ent = Number(entrada);
+            const sai = Number(saida);
+            if (!Number.isFinite(ent) || !Number.isFinite(sai) || ent <= 0 || sai <= 0) {
+                return { texto: "--", classe: "text-slate-400" };
+            }
+            const sinal = String(lado || "").toUpperCase() === "VENDA" ? -1 : 1;
+            const pts = (sai - ent) * sinal;
+            const casas = casasDecimais(ent, ativo);
+            const absTxt = formatarNumero(Math.abs(pts), casas);
+            if (pts > 0) return { texto: `+${absTxt}`, classe: "text-[#00c805]" };
+            if (pts < 0) return { texto: `-${absTxt}`, classe: "text-[#ff3b30]" };
+            return { texto: absTxt, classe: "text-slate-300" };
+        }
+
         function renderizarOperacoes(dados) {
             const tbody = document.getElementById("ops-tabela");
             if (!tbody) return;
@@ -4805,15 +5041,30 @@ let parciaisManuais = {};
                 if (abaOpsAtual !== "TODAS") {
                     lista = lista.filter((n) => String(n.ativo || "").toUpperCase() === abaOpsAtual);
                 }
+                const totalBase = Number(diaMt5.total_negocios_dia || lista.length);
+                const janelaEl = document.getElementById("ops-janela");
+                const janelaVal = janelaEl ? janelaEl.value : "100";
+                if (janelaVal === "2h" || janelaVal === "6h") {
+                    const horas = janelaVal === "2h" ? 2 : 6;
+                    const corteMs = Date.now() - horas * 3600 * 1000;
+                    lista = lista.filter((n) => {
+                        const t = Date.parse(n.ts || "");
+                        return !Number.isNaN(t) && t >= corteMs;
+                    });
+                } else if (janelaVal === "100" || janelaVal === "250") {
+                    const lim = Number(janelaVal);
+                    if (lista.length > lim) lista = lista.slice(0, lim);
+                }
                 const soma = abaOpsAtual === "TODAS"
                     ? (Number(diaMt5.realizado) || 0)
                     : Number(((diaMt5.por_ativo || {})[abaOpsAtual] || {}).realizado || 0);
                 if (status) {
-                    status.innerText = `${lista.length} negócio(s) MT5 • Real ${formatarMoeda(soma, 2, moedaMt5)}${abaOpsAtual !== "TODAS" ? " • " + abaOpsAtual : ""}`;
+                    const txtCont = totalBase > lista.length ? `${lista.length} de ${totalBase}` : `${lista.length}`;
+                    status.innerText = `${txtCont} negócio(s) MT5 • Real ${formatarMoeda(soma, 2, moedaMt5)}${abaOpsAtual !== "TODAS" ? " • " + abaOpsAtual : ""}`;
                     status.className = `text-xs font-bold px-2 py-1 rounded ${soma >= 0 ? "bg-[#00c805]/20 text-[#00c805]" : "bg-[#ff3b30]/20 text-[#ff3b30]"}`;
                 }
                 if (!lista.length) {
-                    tbody.innerHTML = "<tr><td colspan='8' class='py-4 text-center text-[#9aa0a6]'>Nenhum negócio fechado no MT5 hoje para este filtro.</td></tr>";
+                    tbody.innerHTML = "<tr><td colspan='9' class='py-4 text-center text-[#9aa0a6]'>Nenhum negócio fechado no MT5 hoje para este filtro.</td></tr>";
                     return;
                 }
                 tbody.innerHTML = lista.map((n) => {
@@ -4821,6 +5072,7 @@ let parciaisManuais = {};
                     const pnlCls = pnl > 0 ? "text-[#00c805]" : pnl < 0 ? "text-[#ff3b30]" : "text-slate-300";
                     const ladoCls = n.lado === "COMPRA" ? "text-[#00c805]" : "text-[#ff3b30]";
                     const resCls = n.resultado === "ACERTO" ? "text-[#00c805]" : n.resultado === "ERRO" ? "text-[#ff3b30]" : "text-slate-400";
+                    const ptsInfo = formatarPontosOperacao(n.preco_entrada, n.preco_saida, n.lado, n.ativo);
                     return `<tr class="border-b border-[#2a2a2a]/60">
                         <td class="py-2 pr-3">${horaDe(n.ts)}</td>
                         <td class="py-2 pr-3 font-bold text-white">${n.ativo || "--"}</td>
@@ -4829,7 +5081,8 @@ let parciaisManuais = {};
                         <td class="py-2 pr-3 ${resCls}">${n.resultado || "--"}</td>
                         <td class="py-2 pr-3 text-right font-bold ${pnlCls}">${formatarMoeda(pnl, 2, moedaMt5)}</td>
                         <td class="py-2 pr-3 text-right">${n.preco_entrada ? formatarPreco(n.preco_entrada, n.ativo) : "--"}</td>
-                        <td class="py-2 text-right">${n.preco_saida ? formatarPreco(n.preco_saida, n.ativo) : "--"}</td>
+                        <td class="py-2 pr-3 text-right">${n.preco_saida ? formatarPreco(n.preco_saida, n.ativo) : "--"}</td>
+                        <td class="py-2 text-right font-bold ${ptsInfo.classe}">${ptsInfo.texto}</td>
                     </tr>`;
                 }).join("");
                 return;
@@ -4839,7 +5092,7 @@ let parciaisManuais = {};
             if (abaOpsAtual !== "TODAS") decisoes = decisoes.filter((d) => (d.ativo || "").toUpperCase() === abaOpsAtual);
             if (status) { status.innerText = `${decisoes.length} decisões${abaOpsAtual !== "TODAS" ? " • " + abaOpsAtual : ""}`; status.className = "text-xs font-bold px-2 py-1 rounded bg-[#00c805]/20 text-[#00c805]"; }
             if (!decisoes.length) {
-                tbody.innerHTML = "<tr><td colspan='8' class='py-4 text-center text-[#9aa0a6]'>Sem decisões registradas para este ativo.</td></tr>";
+                tbody.innerHTML = "<tr><td colspan='9' class='py-4 text-center text-[#9aa0a6]'>Sem decisões registradas para este ativo.</td></tr>";
             } else {
                 tbody.innerHTML = decisoes.map((d) => {
                     const hora = horaDe(d.ts);
@@ -4853,6 +5106,7 @@ let parciaisManuais = {};
                     const pnl = pnlUsdDaDecisao(d);
                     const pnlTxt = pnl === null ? "--" : formatarMoeda(pnl, 2, moedaDoAtivo(d.ativo));
                     const pnlCls = pnl === null ? "text-slate-300" : (pnl > 0 ? "text-[#00c805]" : pnl < 0 ? "text-[#ff3b30]" : "text-slate-300");
+                    const ptsInfo = formatarPontosOperacao(d.preco_entrada, d.preco_saida, d.lado, d.ativo);
                     return `<tr class="border-b border-[#2a2a2a]/60">
                         <td class="py-2 pr-3">${hora}</td>
                         <td class="py-2 pr-3">${d.ativo || "--"}</td>
@@ -4861,7 +5115,8 @@ let parciaisManuais = {};
                         <td class="py-2 pr-3">${resultado}</td>
                         <td class="py-2 pr-3 text-right ${pnlCls}">${pnlTxt}</td>
                         <td class="py-2 pr-3 text-right">${formatarPreco(d.preco_entrada)}</td>
-                        <td class="py-2 text-right">${formatarPreco(d.preco_saida)}</td>
+                        <td class="py-2 pr-3 text-right">${formatarPreco(d.preco_saida)}</td>
+                        <td class="py-2 text-right font-bold ${ptsInfo.classe}">${ptsInfo.texto}</td>
                     </tr>`;
                 }).join("");
             }

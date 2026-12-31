@@ -216,6 +216,7 @@
 
                             <button id="btn-espelhar-ordens" type="button" onclick="alternarEspelharOrdens()" title="Mostrar/ocultar ordens MT5 e Giro Hedge no gráfico" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#00c805]/20 text-[#00c805] hover:opacity-90 cursor-pointer">Ordens: ON</button>
                             <button id="btn-macd-grafico" type="button" onclick="alternarMacdGrafico()" title="Mostrar/ocultar indicador de direção (MACD) no gráfico" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-[#9aa0a6] hover:bg-[#3a3a3a] cursor-pointer">MACD: OFF</button>
+                            <button id="btn-pernas-grafico" type="button" onclick="alternarPernasGrafico()" title="Mostrar/ocultar pernas maiores (ZigZag 8× brick) do filtro de tendência" class="px-2 py-1 text-[11px] font-semibold rounded bg-sky-500/20 text-sky-300 hover:opacity-90 cursor-pointer">Pernas: ON</button>
                             <button id="btn-boleta-profit" type="button" onclick="alternarBoletaProfit()" title="Mostrar/ocultar Boleta Chart Trading (ordens manuais padrão ProfitChart)" class="px-2 py-1 text-[11px] font-semibold rounded bg-amber-500/20 text-amber-300 hover:opacity-90 cursor-pointer">Boleta: ON</button>
                             <button id="btn-multi-grafico" type="button" onclick="alternarMultiGrafico()" title="Mostrar ate 4 graficos ao mesmo tempo na tela principal (duplo clique num painel extra leva o ativo para o grafico principal)" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-slate-100 hover:bg-[#3a3a3a] cursor-pointer">⊞</button>
                             <span id="multi-controles" class="hidden items-center gap-1.5 bg-[#121212] border border-[#2a2a2a] rounded-lg px-2 py-1" title="Escala de tamanho do grafico: ajuste a largura da area dos graficos extras ou divida a tela em partes iguais">
@@ -230,10 +231,11 @@
                                 <input id="chart-renko-input" type="number" step="any" min="0.00001" onchange="definirBlocoVisual(alvoBlocoVisual(), this.value)" onkeydown="if(event.key==='Enter'){this.blur();}" class="w-16 bg-[#1e1e1e] border border-[#333] rounded px-1.5 py-0.5 text-xs font-mono text-right text-white focus:outline-none focus:border-[#00c805]" title="Tamanho do bloco visual" />
                                 <button type="button" onclick="ajustarBlocoVisual(alvoBlocoVisual(), 1)" title="Aumentar bloco visual do gráfico selecionado (não altera o robô)" class="w-6 h-6 rounded bg-[#2a2a2a] hover:bg-[#3a3a3a] text-xs font-bold text-slate-200 cursor-pointer">+</button>
                                 <span id="chart-renko-pts" class="text-[10px] font-mono text-[#9aa0a6]">pts</span>
-                                <button type="button" onclick="sincronizarVisualComRobo(alvoBlocoVisual())" title="Copiar o bloco operacional do robô para a visualização do gráfico selecionado" class="px-1.5 py-0.5 rounded bg-[#1e293b] hover:bg-[#334155] text-[10px] font-semibold text-sky-300 cursor-pointer">⟲ Robô</button>
+                                <button type="button" onclick="sincronizarVisualComRobo(alvoBlocoVisual())" title="Alinhar bloco visual ao bloco efetivo do robô (Auto-Calibrador / Laboratório)" class="px-1.5 py-0.5 rounded bg-[#1e293b] hover:bg-[#334155] text-[10px] font-semibold text-sky-300 cursor-pointer">⟲ Robô</button>
                             </div>
                             <button id="btn-tela-cheia" type="button" onclick="alternarTelaCheiaGrafico()" title="Abrir/sair da Tela Cheia do gráfico (Alt+Enter)" class="px-2 py-1 text-[11px] font-semibold rounded bg-[#2a2a2a] text-slate-100 hover:bg-[#3a3a3a] cursor-pointer">⛶ Tela Cheia</button>
                             <span id="view-info" class="text-[11px] text-[#9aa0a6] ml-1"></span>
+                            <span id="macro-tendencia-badge" class="hidden text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ml-1"></span>
                         </div>
 
                     </div>
@@ -626,6 +628,13 @@
                                 </div>
                             </div>
                             <div class="flex items-center gap-2">
+                                <select id="ops-janela" onchange="carregarOperacoes()" title="Limitar quantidade ou janela de tempo exibida para abrir mais rápido" class="bg-[#121212] border border-[#2a2a2a] text-slate-200 text-xs rounded px-2 py-1 cursor-pointer">
+                                    <option value="100" selected>Últimos 100</option>
+                                    <option value="250">Últimos 250</option>
+                                    <option value="2h">Últimas 2h</option>
+                                    <option value="6h">Últimas 6h</option>
+                                    <option value="0">Todos do dia</option>
+                                </select>
                                 <span id="ops-status" class="text-xs font-bold px-2 py-1 rounded bg-[#2a2a2a] text-slate-300">--</span>
                                 <button onclick="carregarOperacoes()" class="text-xs text-[#9aa0a6] hover:text-white cursor-pointer">Atualizar</button>
                             </div>
@@ -642,11 +651,12 @@
                                         <th class="text-left py-2 pr-3">Resultado</th>
                                         <th id="th-ops-pnl" class="text-right py-2 pr-3">PnL (US$)</th>
                                         <th class="text-right py-2 pr-3">Entrada</th>
-                                        <th class="text-right py-2">Saída</th>
+                                        <th class="text-right py-2 pr-3">Saída</th>
+                                        <th class="text-right py-2">Pontos</th>
                                     </tr>
                                 </thead>
                                 <tbody id="ops-tabela" class="text-slate-300">
-                                    <tr><td colspan="8" class="py-4 text-center text-[#9aa0a6]">Carregando operações...</td></tr>
+                                    <tr><td colspan="9" class="py-4 text-center text-[#9aa0a6]">Carregando operações...</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -997,6 +1007,6 @@
         </main>
     </div>
 
-    <script src="/app.js?v=20261231f"></script>
+    <script src="/app.js?v=20261231l"></script>
 </body>
 </html>

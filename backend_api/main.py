@@ -32,10 +32,20 @@ except ImportError:
 
 try:
     from laboratorio import obter_dados_laboratorio
-    from otimizador_parciais import aplicar_parciais_no_redis, otimizar_parciais_laboratorio
+    from otimizador_parciais import (
+        aplicar_parciais_no_redis,
+        contar_caminhos_disponiveis,
+        ler_cache_otimizacao_parciais,
+        otimizar_parciais_laboratorio,
+    )
 except ImportError:
     from backend_api.laboratorio import obter_dados_laboratorio
-    from backend_api.otimizador_parciais import aplicar_parciais_no_redis, otimizar_parciais_laboratorio
+    from backend_api.otimizador_parciais import (
+        aplicar_parciais_no_redis,
+        contar_caminhos_disponiveis,
+        ler_cache_otimizacao_parciais,
+        otimizar_parciais_laboratorio,
+    )
 
 try:
     from seguranca_usd import PADRAO_SEGURANCA_USD as _SEG_PADRAO_CORE
@@ -598,10 +608,99 @@ async def _montar_snapshot(redis: aioredis.Redis) -> dict:
     }
 
 
+_LAB_AUTOCAL_ESTADO: Dict[str, Any] = {
+    "ativo": os.getenv("LAB_AUTOCAL_ATIVO", "1").strip().lower() not in {"0", "false", "nao", "off"},
+    "intervalo_s": max(300, int(float(os.getenv("LAB_AUTOCAL_INTERVALO_S", "1800") or 1800))),
+    "min_novos": max(1, int(float(os.getenv("LAB_AUTOCAL_MIN_NOVOS", "8") or 8))),
+    "janela_recente": max(10, int(float(os.getenv("LAB_AUTOCAL_JANELA", "50") or 50))),
+    "ultima_execucao_em": None,
+    "ultimo_total_caminhos": 0,
+    "total_caminhos_atual": 0,
+    "rodadas": 0,
+    "ultimo_resultado": None,
+}
+
+
+async def _loop_autocal_laboratorio(redis: aioredis.Redis) -> None:
+    """Recalibra automaticamente parciais e giros do Laboratorio por tempo + novas medicoes."""
+    if not _LAB_AUTOCAL_ESTADO["ativo"]:
+        return
+    intervalo_s = _LAB_AUTOCAL_ESTADO["intervalo_s"]
+    min_novos = _LAB_AUTOCAL_ESTADO["min_novos"]
+    janela = _LAB_AUTOCAL_ESTADO["janela_recente"]
+    ultimo_ts = 0.0
+    ultimo_total = await asyncio.to_thread(contar_caminhos_disponiveis)
+    _LAB_AUTOCAL_ESTADO["ultimo_total_caminhos"] = ultimo_total
+    _LAB_AUTOCAL_ESTADO["total_caminhos_atual"] = ultimo_total
+    log_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "dados",
+        "lab_autocal_log.jsonl",
+    )
+
+    while True:
+        try:
+            await asyncio.sleep(min(300, intervalo_s))
+            agora_mono = asyncio.get_running_loop().time()
+            total_atual = await asyncio.to_thread(contar_caminhos_disponiveis)
+            _LAB_AUTOCAL_ESTADO["total_caminhos_atual"] = total_atual
+            novos = total_atual - ultimo_total
+            if (agora_mono - ultimo_ts) < intervalo_s or novos < min_novos:
+                continue
+
+            resultado = await asyncio.to_thread(
+                otimizar_parciais_laboratorio,
+                janela_recente=janela,
+            )
+            res_apl = await aplicar_parciais_no_redis(
+                redis,
+                resultado,
+                chave_seguranca=CHAVE_CONFIG_SEGURANCA,
+            )
+            ultimo_ts = agora_mono
+            ultimo_total = total_atual
+            _LAB_AUTOCAL_ESTADO["ultima_execucao_em"] = resultado.get("gerado_em")
+            _LAB_AUTOCAL_ESTADO["ultimo_total_caminhos"] = total_atual
+            _LAB_AUTOCAL_ESTADO["rodadas"] = int(_LAB_AUTOCAL_ESTADO["rodadas"]) + 1
+            _LAB_AUTOCAL_ESTADO["ultimo_resultado"] = {
+                "novos_caminhos": novos,
+                "aplicados": res_apl.get("aplicados", []),
+                "total": res_apl.get("total", 0),
+            }
+            logger.info(
+                "Lab Auto-Calibracao executada: +%d novos caminhos, %d ativos aplicados",
+                novos,
+                int(res_apl.get("total") or 0),
+            )
+            try:
+                os.makedirs(os.path.dirname(log_path), exist_ok=True)
+                with open(log_path, "a", encoding="utf-8") as f:
+                    f.write(
+                        json.dumps(
+                            {
+                                "em": resultado.get("gerado_em"),
+                                "novos_caminhos": novos,
+                                "total_caminhos": total_atual,
+                                "janela_recente": janela,
+                                "aplicados": res_apl.get("aplicados", []),
+                            },
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                    )
+            except Exception:
+                pass
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.warning("Erro no agendador automatico do Laboratorio: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global redis_client
     redis_client = aioredis.from_url(REDIS_URL, decode_responses=True)
+    tarefa_lab_autocal = None
     try:
         await redis_client.ping()
         logger.info("Conectado ao Redis em %s", _mascarar_url(REDIS_URL))
@@ -616,9 +715,16 @@ async def lifespan(app: FastAPI):
         tarefa_seed = asyncio.create_task(_seed_velas_iniciais(redis_client))
         _TAREFAS_PERSISTENCIA.add(tarefa_seed)
         tarefa_seed.add_done_callback(_TAREFAS_PERSISTENCIA.discard)
+        tarefa_lab_autocal = asyncio.create_task(_loop_autocal_laboratorio(redis_client))
     except Exception as exc:  # pragma: no cover - depende do ambiente
         logger.warning("Redis indisponível na inicialização: %s", exc)
     yield
+    if tarefa_lab_autocal is not None:
+        tarefa_lab_autocal.cancel()
+        try:
+            await tarefa_lab_autocal
+        except asyncio.CancelledError:
+            pass
     await redis_client.aclose()
     redis_client = None
 
@@ -1311,6 +1417,15 @@ async def aplicar_otimizacao_parciais(ativos: Optional[List[str]] = None) -> dic
         apenas_ativos=ativos,
     )
     return {**res_apl, "gerado_em": resultado.get("gerado_em"), "ativos": resultado.get("ativos")}
+
+
+@app.get("/api/laboratorio/autocal-status")
+async def obter_status_autocal_laboratorio() -> dict:
+    """Retorna configuracao e estado do agendador automatico do Laboratorio."""
+    return {
+        **_LAB_AUTOCAL_ESTADO,
+        "total_caminhos_atual": await asyncio.to_thread(contar_caminhos_disponiveis),
+    }
 
 
 @app.get("/api/autocalibrador")
@@ -2018,7 +2133,7 @@ async def _ler_todas_decisoes(redis: aioredis.Redis, limit: int) -> list:
 
 
 @app.get("/api/operacoes")
-async def obter_operacoes(limit: int = 100, ativo: Optional[str] = None, todos: bool = False) -> dict:
+async def obter_operacoes(limit: int = 100, ativo: Optional[str] = None, todos: bool = False, limit_mt5: int = 200) -> dict:
     """Lista as decisoes do executor simulado (mais recentes por ultimo) e posicoes abertas."""
     redis = get_redis()
     alvo = str(ativo or "").strip().upper()
@@ -2044,12 +2159,23 @@ async def obter_operacoes(limit: int = 100, ativo: Optional[str] = None, todos: 
         if isinstance(decodificado, dict):
             abertas[ativo] = decodificado
 
+    mt5_pos = await _ler_mt5_posicoes(redis)
+    if limit_mt5 > 0 and isinstance(mt5_pos, dict):
+        dia_m = mt5_pos.get("dia")
+        if isinstance(dia_m, dict) and isinstance(dia_m.get("negocios"), list):
+            neg = dia_m["negocios"]
+            if alvo:
+                neg = [n for n in neg if str((n or {}).get("ativo") or "").strip().upper() == alvo]
+            dia_m["total_negocios_dia"] = len(neg)
+            if len(neg) > limit_mt5:
+                dia_m["negocios"] = neg[-limit_mt5:]
+
     return {
         "decisoes": decisoes,
         "abertas": abertas,
         "estatisticas": stats_raw,
-        "mt5_posicoes": await _ler_mt5_posicoes(redis),
-                "giro": await _ler_giro(redis),
+        "mt5_posicoes": mt5_pos,
+        "giro": await _ler_giro(redis),
         "servidor_em": datetime.now(timezone.utc).isoformat(),
     }
 

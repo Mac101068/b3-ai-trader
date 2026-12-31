@@ -1125,6 +1125,9 @@ class GiroRenko:
         def _rolar_perna_quitada(lado_p: str, px_ref: float) -> bool:
             """Se ja existe perna presa nesse lado e o realizado do ciclo cobre sua perda, quita no 0x0."""
             nonlocal mudou
+            tendencia_macro = str(payload.get("tendencia_macro") or "").strip().upper()
+            if (tendencia_macro == "ALTA" and lado_p == "VENDA") or (tendencia_macro == "BAIXA" and lado_p == "COMPRA"):
+                return False
             mesmas = [x for x in h["abertas"] if x["lado"] == lado_p]
             if len(mesmas) < max_lado:
                 return False
@@ -1190,6 +1193,9 @@ class GiroRenko:
                     "em": _iso(agora),
                 }
                 mudou = True
+                return False
+            tendencia_macro = str(payload.get("tendencia_macro") or "").strip().upper()
+            if (tendencia_macro == "ALTA" and lado_p == "VENDA") or (tendencia_macro == "BAIXA" and lado_p == "COMPRA"):
                 return False
             mesmas = [x for x in h["abertas"] if x["lado"] == lado_p]
             if len(mesmas) >= max_lado:
@@ -1306,6 +1312,17 @@ class GiroRenko:
 
         # 1) Verifica alvos (TP sem stop) com o preco atual
         _checar_tps(bid or last, ask or last)
+
+        # 1b) Reversao da tendencia macro: se houver pernas abertas contrarias, zera o ciclo antes de abrir novas
+        tendencia_macro_atual = str(payload.get("tendencia_macro") or "").strip().upper()
+        if tendencia_macro_atual in ("ALTA", "BAIXA") and any(
+            (tendencia_macro_atual == "ALTA" and p.get("lado") == "VENDA")
+            or (tendencia_macro_atual == "BAIXA" and p.get("lado") == "COMPRA")
+            for p in h["abertas"]
+        ):
+            self._zerar_ciclo_hedge(ativo, estado, h, bid, ask, last, agora, "REVERSAO_MACRO")
+            comandos.append("GIRO_ZERAR")
+            mudou = True
 
         # 2) Atualiza tijolos Renko:
         #    - Padrao (straddle=False): tijolo verde compra e tijolo vermelho vende (max N por lado).
