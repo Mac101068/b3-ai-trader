@@ -103,19 +103,40 @@ FLAG_BOOK = 2
 FLAG_AGRESSAO_COMPRA = 32
 FLAG_AGRESSAO_VENDA = 64
 
-JANELA_TICKS = 150
+JANELA_TICKS = int(os.getenv("PONTE_JANELA_TICKS_MAX", "600"))
 # Tempo minimo entre publicacoes por ativo (segundos). 0.1 = ate 10 leituras/s.
 THROTTLE_TELEMETRIA_S = float(os.getenv("PONTE_THROTTLE_TELEMETRIA_S", "0.05"))
 INTERVALO_LOG_ATIVO_S = 1.0
 CACHE_CONFIG_S = 1.0
 
-# Parametros do detector de absorcao/exaustao.
+# Parametros base do detector de absorcao/exaustao.
 MIN_TICKS_ABSORCAO = 10
-JANELA_AGRESSAO_TICKS = 30        # ticks recentes onde o fluxo agressivo e medido
-LIMIAR_VOLUME_AGREDIDO = float(os.getenv("PONTE_LIMIAR_VOLUME_AGREDIDO", "1.30"))  # vezes o volume agredido medio por tick da janela
-LIMIAR_AMPLITUDE_BPS = float(os.getenv("PONTE_LIMIAR_AMPLITUDE_BPS", "10.0"))        # amplitude maxima de preco na janela
-LIMIAR_TENDENCIA_M1_BPS = float(os.getenv("PONTE_LIMIAR_TENDENCIA_M1_BPS", "3.0"))   # desvio EMA20 vs EMA60 (M1) para definir tendencia
+JANELA_AGRESSAO_TICKS = 30        # fallback caso nao haja perfil/frequencia
+LIMIAR_VOLUME_AGREDIDO = float(os.getenv("PONTE_LIMIAR_VOLUME_AGREDIDO", "1.30"))
+LIMIAR_AMPLITUDE_BPS = float(os.getenv("PONTE_LIMIAR_AMPLITUDE_BPS", "10.0"))
+LIMIAR_TENDENCIA_M1_BPS = float(os.getenv("PONTE_LIMIAR_TENDENCIA_M1_BPS", "3.0"))
 ATIVOS_ALTA_VOL = {"XAUUSD", "BTCUSD", "USTEC", "US500"}
+
+# Calibracao por ativo e frequencia de ticks (janela de fluxo ~6s, tendencia ~15s):
+# (agressao_base, tend_base, limiar_vol, limiar_amp_bps, limiar_tend_bps)
+PERFIL_TELEMETRIA_ATIVO: Dict[str, Tuple[int, int, float, float, float]] = {
+    # Alta frequencia / alta volatilidade
+    "USTEC":  (60, 120, 1.35, 18.0, 5.0),
+    "BTCUSD": (60, 120, 1.35, 22.0, 6.0),
+    "XAUUSD": (55, 110, 1.35, 16.0, 4.5),
+    "WING27": (60, 120, 1.35, 16.0, 4.5),
+    # Media frequencia
+    "US500":  (40,  80, 1.30, 11.0, 3.5),
+    "EURUSD": (35,  70, 1.30,  9.0, 3.0),
+    "GBPUSD": (35,  70, 1.30, 10.0, 3.2),
+    "USDJPY": (35,  70, 1.30, 10.0, 3.2),
+    # Menor frequencia / range mais curto
+    "AUDUSD": (24,  50, 1.25,  7.5, 2.5),
+    "AUDCAD": (22,  45, 1.25,  7.0, 2.5),
+    "USDCAD": (24,  50, 1.25,  7.5, 2.5),
+    "USDCHF": (24,  50, 1.25,  7.5, 2.5),
+    "WDOF27": (28,  60, 1.25,  8.0, 2.5),
+}
 LIMIAR_DEFESA_BOOK = 0.20         # imbalance minimo indicando defesa passiva
 JANELA_BOOK_PERSISTENCIA = int(os.getenv("PONTE_JANELA_BOOK_PERSISTENCIA", "10"))    # anti-spoofing: media dos ultimos N snapshots de DOM
 SCORE_MINIMO_SINAL = float(os.getenv("PONTE_SCORE_MINIMO", "55.0"))                  # piso de confianca (0..100) para aprovar sinal
@@ -780,6 +801,44 @@ class PonteMacOS:
         return self.janelas[ativo]
 
     @staticmethod
+    def _perfil_telemetria(ativo: str, janela: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+        """Calcula janelas e limiares calibrados pelo ativo e sua frequencia de ticks ao vivo."""
+        sym = str(ativo or "").strip().upper()
+        base = PERFIL_TELEMETRIA_ATIVO.get(sym)
+        if base is None:
+            if sym in ATIVOS_ALTA_VOL:
+                base = (55, 110, LIMIAR_VOLUME_AGREDIDO, LIMIAR_AMPLITUDE_BPS * 2.0, LIMIAR_TENDENCIA_BPS * 1.5)
+            else:
+                base = (JANELA_AGRESSAO_TICKS, JANELA_TENDENCIA_TICKS, LIMIAR_VOLUME_AGREDIDO, LIMIAR_AMPLITUDE_BPS, LIMIAR_TENDENCIA_BPS)
+        ag_base, tend_base, lim_vol, lim_amp, lim_tend = base
+
+        ticks_s = 0.0
+        n = len(janela)
+        if n >= 15:
+            t0 = float(janela[0].get("ts_unix") or janela[0].get("ts") or 0.0)
+            t1 = float(janela[-1].get("ts_unix") or janela[-1].get("ts") or 0.0)
+            dt = t1 - t0
+            if dt >= 1.0:
+                ticks_s = (n - 1) / dt
+
+        if ticks_s > 0.0:
+            # Alvo ~6s de fluxo recente e ~15s de tendencia local, limitado a [0.6x, 2.0x] da base
+            ag_ticks = int(round(max(ag_base * 0.6, min(ag_base * 2.0, ticks_s * 6.0))))
+            tend_ticks = int(round(max(tend_base * 0.6, min(tend_base * 2.0, ticks_s * 15.0))))
+        else:
+            ag_ticks = ag_base
+            tend_ticks = tend_base
+
+        return {
+            "ticks_por_seg": round(ticks_s, 2),
+            "janela_agressao_ticks": max(15, min(140, ag_ticks)),
+            "janela_tendencia_ticks": max(30, min(240, tend_ticks)),
+            "limiar_volume": lim_vol,
+            "limiar_amplitude_bps": lim_amp,
+            "limiar_tendencia_bps": lim_tend,
+        }
+
+    @staticmethod
     def ativos_autorizados(configuracao: Dict[str, Any]) -> set:
         """Ativos que podem operar segundo b3:config:risco.
 
@@ -1030,32 +1089,31 @@ class PonteMacOS:
                     return True
         return False
 
-    @staticmethod
-    def regime_local(janela: List[Dict[str, Any]]) -> Optional[str]:
-        """Tendencia medida pelos ultimos ticks (usada se a IA estiver vazia).
-
-        Compara o preco medio do inicio e do fim da janela curta: deslocamento
-        acima de ``LIMIAR_TENDENCIA_BPS`` define a tendencia; abaixo disso o
-        mercado fica lateral, que libera a absorcao.
-        """
-        if len(janela) < JANELA_TENDENCIA_TICKS:
+    @classmethod
+    def regime_local(cls, janela: List[Dict[str, Any]], ativo: str = "") -> Optional[str]:
+        """Tendencia medida pelos ultimos ticks (calibrada por ativo e frequencia)."""
+        perfil = cls._perfil_telemetria(ativo, janela)
+        j_tend = int(perfil["janela_tendencia_ticks"])
+        lim_tend = float(perfil["limiar_tendencia_bps"])
+        if len(janela) < j_tend:
             return None
-        recorte = janela[-JANELA_TENDENCIA_TICKS:]
+        recorte = janela[-j_tend:]
         meios = [
             (float(s.get("bid") or 0.0) + float(s.get("ask") or 0.0)) / 2
             for s in recorte
             if float(s.get("bid") or 0.0) > 0 and float(s.get("ask") or 0.0) > 0
         ]
-        if len(meios) < JANELA_TENDENCIA_TICKS:
+        if len(meios) < j_tend:
             return None
-        inicio = _media(meios[: JANELA_TENDENCIA_TICKS // 3])
-        fim = _media(meios[-JANELA_TENDENCIA_TICKS // 3 :])
+        terco = max(5, j_tend // 3)
+        inicio = _media(meios[:terco])
+        fim = _media(meios[-terco:])
         if inicio <= 0:
             return None
         deslocamento_bps = (fim - inicio) / inicio * 10000.0
-        if deslocamento_bps >= LIMIAR_TENDENCIA_BPS:
+        if deslocamento_bps >= lim_tend:
             return "TENDENCIA_ALTA"
-        if deslocamento_bps <= -LIMIAR_TENDENCIA_BPS:
+        if deslocamento_bps <= -lim_tend:
             return "TENDENCIA_BAIXA"
         return "LATERAL"
 
@@ -1147,6 +1205,80 @@ class PonteMacOS:
         }
         return total, detalhe
 
+    def _avaliar_fluxo_extremo(self, regime: Optional[str], ativo: str) -> Optional[Dict[str, Any]]:
+        """Nucleo comum de volume agredido alto + amplitude travada (absorcao/exaustao)."""
+        if regime == "BLOQUEADO":
+            return None
+        janela = list(self.janelas.get(ativo, ()))
+        if len(janela) < MIN_TICKS_ABSORCAO:
+            return None
+        dados = self.metricas(janela)
+        perfil = self._perfil_telemetria(ativo, janela)
+        recente = janela[-int(perfil["janela_agressao_ticks"]):]
+        dados_recentes = self.metricas(recente)
+        agressao_total = dados["agressao_compra"] + dados["agressao_venda"]
+        agressao_recente = dados_recentes["agressao_compra"] + dados_recentes["agressao_venda"]
+        referencia = agressao_total / len(janela) * len(recente)
+        if referencia <= 0 or agressao_recente < float(perfil["limiar_volume"]) * referencia:
+            return None
+        vol_ratio = round(agressao_recente / referencia, 3)
+        dados = dados_recentes
+        limiar_amp = float(perfil["limiar_amplitude_bps"])
+        if dados["amplitude_bps"] > limiar_amp:
+            return None
+
+        delta = dados["delta"]
+        imbalance = dados["imbalance"]
+        imbalance_medio = float(dados.get("imbalance_medio", imbalance))
+        sem_book = not self.book_util(janela)
+        agressao = dados["agressao_compra"] + dados["agressao_venda"]
+        liquida = abs(delta) / agressao if agressao > 0 else 0.0
+        if sem_book:
+            if not ABSORCAO_SEM_BOOK:
+                return None
+            if liquida < LIMIAR_AGRESSAO_LIQUIDA or delta == 0:
+                return None
+            lado = ("COMPRA" if delta > 0 else "VENDA") if ABSORCAO_SEM_BOOK_MODO == "tendencia" else ("VENDA" if delta > 0 else "COMPRA")
+        elif delta > 0 and imbalance_medio <= -LIMIAR_DEFESA_BOOK:
+            lado = "COMPRA"
+        elif delta < 0 and imbalance_medio >= LIMIAR_DEFESA_BOOK:
+            lado = "VENDA"
+        else:
+            return None
+
+        return {
+            "lado": lado,
+            "vol_ratio": vol_ratio,
+            "amplitude_bps": float(dados.get("amplitude_bps") or 0.0),
+            "delta": float(delta),
+            "liquida": round(liquida, 4),
+            "imbalance_medio": round(imbalance_medio, 4),
+            "sem_book": sem_book,
+            "preco": float(janela[-1].get("last") or 0.0),
+        }
+
+    def detectar_exaustao(self, regime: Optional[str], ativo: str) -> Optional[Dict[str, Any]]:
+        """Exaustao pura de fluxo/book no extremo da perna (sem bloqueio por MACD ou tendencia M1)."""
+        base = self._avaliar_fluxo_extremo(regime, ativo)
+        if not base:
+            return None
+        lado_raw = str(base["lado"]).upper()
+        lado_efetivo = (
+            ("VENDA" if lado_raw == "COMPRA" else "COMPRA")
+            if ativo in ATIVOS_INVERTER_EXEC else lado_raw
+        )
+        return {
+            "lado": lado_efetivo,
+            "lado_original": lado_raw,
+            "vol_ratio": base["vol_ratio"],
+            "amplitude_bps": base["amplitude_bps"],
+            "delta": base["delta"],
+            "liquida": base["liquida"],
+            "preco": base["preco"],
+            "sem_book": base["sem_book"],
+            "ts": time.time(),
+        }
+
     def detectar_absorcao(self, regime: Optional[str], ativo: str, ind_macd: Optional[Dict[str, float]] = None) -> Optional[Dict[str, Any]]:
         """Absorcao/exaustao: volume real por tick, book persistente, VWAP/ATR/M5 e Score 0-100."""
         if regime == "BLOQUEADO":
@@ -1156,16 +1288,17 @@ class PonteMacOS:
             return None
 
         dados = self.metricas(janela)
-        recente = janela[-JANELA_AGRESSAO_TICKS:]
+        perfil = self._perfil_telemetria(ativo, janela)
+        recente = janela[-int(perfil["janela_agressao_ticks"]):]
         dados_recentes = self.metricas(recente)
         agressao_total = dados["agressao_compra"] + dados["agressao_venda"]
         agressao_recente = dados_recentes["agressao_compra"] + dados_recentes["agressao_venda"]
         referencia = agressao_total / len(janela) * len(recente)
-        if referencia <= 0 or agressao_recente < LIMIAR_VOLUME_AGREDIDO * referencia:
+        if referencia <= 0 or agressao_recente < float(perfil["limiar_volume"]) * referencia:
             return None
         vol_ratio = round(agressao_recente / referencia, 3)
         dados = dados_recentes
-        limiar_amp = LIMIAR_AMPLITUDE_BPS * (2.0 if ativo in ATIVOS_ALTA_VOL else 1.0)
+        limiar_amp = float(perfil["limiar_amplitude_bps"])
         if dados["amplitude_bps"] > limiar_amp:
             return None
 
@@ -1209,7 +1342,7 @@ class PonteMacOS:
                 return None
 
         tendencia = self.tendencia_m1(ativo) or (
-            regime if regime in REGIMES_SEM_ABSORCAO else self.regime_local(janela)
+            regime if regime in REGIMES_SEM_ABSORCAO else self.regime_local(janela, ativo)
         )
         if tendencia == "TENDENCIA_ALTA" and lado == "VENDA":
             return None
@@ -1335,13 +1468,16 @@ class PonteMacOS:
         await self.ler_config_renko()
         brick_ativo = self._brick_para_ativo(ativo, float(snapshot.get("last") or 0.0))
         renko_idx = self._atualizar_renko_macd(ativo, float(snapshot.get("last") or 0.0), brick_ativo)
-        _recente = list(janela)[-JANELA_AGRESSAO_TICKS:]
+        _perfil_pub = self._perfil_telemetria(ativo, list(janela))
+        _recente = list(janela)[-int(_perfil_pub["janela_agressao_ticks"]):]
         _ind = self.indicador_direcao(ativo, _recente)
 
         payload = {
             "ts": datetime.now(TZ_B3).isoformat(),
             "ts_unix": snapshot.get("ts_unix") or int(time.time()),
             "ativo": ativo,
+            "ticks_por_seg": _perfil_pub["ticks_por_seg"],
+            "janela_agressao_ticks": _perfil_pub["janela_agressao_ticks"],
             "simbodo": simbolo,
             "simbolo": simbolo,
             "mercado_24h": mercado_24h(ativo),
@@ -1376,6 +1512,7 @@ class PonteMacOS:
             "janela_ticks": len(janela),
             "estrutura": self.contexto_estrutural(ativo, snapshot["last"]),
             "absorcao": self.detectar_absorcao(regime, ativo, _ind),
+            "exaustao": self.detectar_exaustao(regime, ativo),
         }
         payload.update(self.metricas(list(janela)))
         payload["macd"] = _ind["macd"]

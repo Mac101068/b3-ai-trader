@@ -38,7 +38,7 @@ def _extrair_hlc(velas: Sequence[Any]) -> List[Tuple[float, float, float]]:
 def calcular_tendencia_perna_maior(
     velas: Sequence[Any],
     brick: float,
-    reversao_bricks: float = 8.0,
+    reversao_bricks: float = 4.0,
     preco_atual: float = 0.0,
 ) -> Dict[str, Any]:
     """Calcula a tendencia macro por ZigZag (reversao minima = reversao_bricks * brick).
@@ -105,21 +105,27 @@ def calcular_tendencia_perna_maior(
     motivo = "lateral_sem_rompimento"
 
     if dir_atual == "BAIXA":
-        # Perna atual e de baixa: confirma tendencia se rompeu ultimo fundo ou fez topos descendentes
+        # Perna atual e de baixa: confirma tendencia se rompeu fundo, fez topos descendentes ou reverteu >= limiar do topo
         if ultimo_fundo is not None and px_ref < ultimo_fundo:
             direcao = "BAIXA"
             motivo = "perna_baixa_rompida"
         elif ultimo_topo is not None and topo_ant is not None and ultimo_topo < topo_ant:
             direcao = "BAIXA"
             motivo = "topos_descendentes"
+        elif ultimo_topo is not None and (ultimo_topo - px_ref) >= limiar:
+            direcao = "BAIXA"
+            motivo = "reversao_perna_baixa"
     elif dir_atual == "ALTA":
-        # Perna atual e de alta: confirma tendencia se rompeu ultimo topo ou fez fundos ascendentes
+        # Perna atual e de alta: confirma tendencia se rompeu topo, fez fundos ascendentes ou reverteu >= limiar do fundo
         if ultimo_topo is not None and px_ref > ultimo_topo:
             direcao = "ALTA"
             motivo = "perna_alta_rompida"
         elif ultimo_fundo is not None and fundo_ant is not None and ultimo_fundo > fundo_ant:
             direcao = "ALTA"
             motivo = "fundos_ascendentes"
+        elif ultimo_fundo is not None and (px_ref - ultimo_fundo) >= limiar:
+            direcao = "ALTA"
+            motivo = "reversao_perna_alta"
 
     return {
         "direcao": direcao,

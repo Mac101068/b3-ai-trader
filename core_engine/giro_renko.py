@@ -104,9 +104,14 @@ class GiroRenko:
         for a in os.getenv("EXECUTOR_GIRO_ATIVOS", "").split(",")
         if a.strip()
     }
+    # Bloqueia abertura de novas pernas no Giro quando tendencia_macro esta NEUTRO (lateralidade)
+    hedge_bloquear_neutro = os.getenv("EXECUTOR_GIRO_BLOQUEAR_NEUTRO", "1").strip().lower() not in {
+        "0", "false", "nao", "no", "off",
+    }
     # Limite de contratos abertos por lado (ex.: 5 compras + 5 vendas) e espacamento minimo entre pernas (2x brick)
     hedge_max_por_lado = max(1, int(_env_float("EXECUTOR_GIRO_HEDGE_MAX_LADO", 5.0, 1.0)))
     hedge_espaco_bricks = _env_float("EXECUTOR_GIRO_HEDGE_ESPACO_BRICKS", 2.0, 1.0)
+    hedge_stop_bricks = _env_float("EXECUTOR_GIRO_HEDGE_STOP_BRICKS", 3.0, 0.0)
     hedge_brick_win = _env_float("EXECUTOR_GIRO_HEDGE_BRICK_WIN", 75.0, 5.0)
     hedge_gain_win = _env_float("EXECUTOR_GIRO_HEDGE_GAIN_WIN", 75.0, 5.0)
     hedge_tol_win = _env_float("EXECUTOR_GIRO_HEDGE_TOL_WIN", 5.0, 0.0)
@@ -835,9 +840,9 @@ class GiroRenko:
             h["tol_zero"] = spec["tol_zero"]
             h["straddle"] = bool(spec.get("straddle", False))
             h["zerar_0x0"] = bool(spec.get("zerar_0x0", True))
-            if not h.get("abertas"):
-                h["brick"] = spec["brick"]
-                h["gain"] = spec["gain"]
+            # Pernas ja abertas preservam seu proprio preco_alvo; brick/gain novos passam a valer para novos tijolos/pernas.
+            h["brick"] = spec["brick"]
+            h["gain"] = spec["gain"]
             h.setdefault("cooldown_emerg_ate", 0.0)
             h.setdefault("flutuante_brl", 0.0)
             h.setdefault("stops_emergencia", 0)
@@ -1086,6 +1091,7 @@ class GiroRenko:
             if not h["abertas"]:
                 return
             mantidas = []
+            stop_atingido = False
             for p in h["abertas"]:
                 px_saida = px_compra_saida if p["lado"] == "COMPRA" else px_venda_saida
                 bateu = (
@@ -1113,8 +1119,21 @@ class GiroRenko:
                     self._ultimo_evento_ts[ativo] = agora
                     mudou = True
                 else:
+                    sl_p = p.get("preco_stop")
+                    if sl_p is not None and float(sl_p) > 0:
+                        bateu_sl = (
+                            (px_saida <= float(sl_p) + 1e-9)
+                            if p["lado"] == "COMPRA"
+                            else (px_saida >= float(sl_p) - 1e-9)
+                        )
+                        if bateu_sl:
+                            stop_atingido = True
                     mantidas.append(p)
             h["abertas"] = mantidas
+            if stop_atingido and h["abertas"]:
+                self._zerar_ciclo_hedge(ativo, estado, h, bid, ask, last, agora, "STOP_PERNA")
+                comandos.append("GIRO_ZERAR")
+                mudou = True
             if not h["abertas"]:
                 h["realizado_ciclo_pts"] = 0.0
                 h["houve_hedge"] = False
@@ -1126,6 +1145,8 @@ class GiroRenko:
             """Se ja existe perna presa nesse lado e o realizado do ciclo cobre sua perda, quita no 0x0."""
             nonlocal mudou
             tendencia_macro = str(payload.get("tendencia_macro") or "").strip().upper()
+            if self.hedge_bloquear_neutro and tendencia_macro and tendencia_macro not in ("ALTA", "BAIXA"):
+                return False
             if (tendencia_macro == "ALTA" and lado_p == "VENDA") or (tendencia_macro == "BAIXA" and lado_p == "COMPRA"):
                 return False
             mesmas = [x for x in h["abertas"] if x["lado"] == lado_p]
@@ -1195,6 +1216,8 @@ class GiroRenko:
                 mudou = True
                 return False
             tendencia_macro = str(payload.get("tendencia_macro") or "").strip().upper()
+            if self.hedge_bloquear_neutro and tendencia_macro and tendencia_macro not in ("ALTA", "BAIXA"):
+                return False
             if (tendencia_macro == "ALTA" and lado_p == "VENDA") or (tendencia_macro == "BAIXA" and lado_p == "COMPRA"):
                 return False
             mesmas = [x for x in h["abertas"] if x["lado"] == lado_p]
@@ -1236,6 +1259,11 @@ class GiroRenko:
                 return False
             s = 1.0 if lado_p == "COMPRA" else -1.0
             alvo = _no_ponto(ent + s * gain, tick)
+            stop_px = (
+                _no_ponto(ent - s * (brick * self.hedge_stop_bricks), tick)
+                if self.hedge_stop_bricks > 0
+                else None
+            )
             h["seq"] = int(h.get("seq") or 0) + 1
             h["abertas"].append({
                 "id": h["seq"],
@@ -1244,7 +1272,7 @@ class GiroRenko:
                 "lote": lote,
                 "preco_entrada": ent,
                 "preco_alvo": alvo,
-                "preco_stop": None,
+                "preco_stop": stop_px,
                 "aberto_em": _iso(agora),
             })
             if len({x["lado"] for x in h["abertas"]}) >= 2:
@@ -1862,4 +1890,7 @@ class GiroRenko:
         if isinstance(ativos, dict):
             for ativo, estado in ativos.items():
                 if isinstance(estado, dict):
-                    self.ativos[str(ativo).strip().upper()] = estado
+                    sym = str(ativo).strip().upper()
+                    self.ativos[sym] = estado
+                    if self.modo == "hedge_b3" or isinstance(estado.get("hedge"), dict):
+                        self._garantir_hedge(sym, estado)

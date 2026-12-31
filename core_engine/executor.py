@@ -119,6 +119,14 @@ try:
     from giro_renko import GiroRenko
     from seguranca_usd import calcular_seguranca_usd, normalizar_parametros
     from tendencia_macro import calcular_tendencia_perna_maior, tendencia_permite_lado
+    from tendencia_nova import (
+        MAGIC_TENDENCIA_NOVA,
+        analisar_estrutura_tendencia,
+        atualizar_trailing_estrutural,
+        calcular_stop_estrutural,
+        confirmar_reversao_por_exaustao,
+        identificador_perna,
+    )
 
 except ImportError:  # executado como modulo (python -m core_engine.executor)
 
@@ -134,6 +142,14 @@ except ImportError:  # executado como modulo (python -m core_engine.executor)
     from core_engine.giro_renko import GiroRenko
     from core_engine.seguranca_usd import calcular_seguranca_usd, normalizar_parametros
     from core_engine.tendencia_macro import calcular_tendencia_perna_maior, tendencia_permite_lado
+    from core_engine.tendencia_nova import (
+        MAGIC_TENDENCIA_NOVA,
+        analisar_estrutura_tendencia,
+        atualizar_trailing_estrutural,
+        calcular_stop_estrutural,
+        confirmar_reversao_por_exaustao,
+        identificador_perna,
+    )
 
 def _resolver_env_file() -> Optional[str]:
     for i, arg in enumerate(sys.argv[1:], start=1):
@@ -239,6 +255,36 @@ MACD_ZERO_ATIVOS = {
     if a.strip()
 }
 
+# Estrategia TENDENCIA_NOVA (acompanhamento de perna macro do inicio a reversao, em paralelo).
+TENDENCIA_NOVA_ATIVA = os.getenv("EXECUTOR_TENDENCIA_NOVA_ATIVA", "1").strip().lower() not in {
+    "0", "false", "nao", "off",
+}
+TENDENCIA_NOVA_ATIVOS = {
+    a.strip().upper()
+    for a in os.getenv("EXECUTOR_TENDENCIA_NOVA_ATIVOS", "").split(",")
+    if a.strip()
+}
+TENDENCIA_NOVA_LOTE = max(0.0, float(os.getenv("EXECUTOR_TENDENCIA_NOVA_LOTE", "0.0")))
+TENDENCIA_NOVA_PARCIAL_FRACAO = max(
+    0.0, min(0.9, float(os.getenv("EXECUTOR_TENDENCIA_NOVA_PARCIAL_FRACAO", "0.50")))
+)
+TENDENCIA_NOVA_PARCIAL_BRICKS = max(
+    0.5, float(os.getenv("EXECUTOR_TENDENCIA_NOVA_PARCIAL_BRICKS", "3.0"))
+)
+TENDENCIA_NOVA_MARGEM_STOP_BRICKS = max(
+    0.2, float(os.getenv("EXECUTOR_TENDENCIA_NOVA_MARGEM_STOP_BRICKS", "1.0"))
+)
+TENDENCIA_NOVA_COOLDOWN_S = max(
+    0.0, float(os.getenv("EXECUTOR_TENDENCIA_NOVA_COOLDOWN_S", "60.0"))
+)
+TENDENCIA_NOVA_EXAUSTAO = os.getenv("EXECUTOR_TENDENCIA_NOVA_EXAUSTAO", "1").strip().lower() not in {
+    "0", "false", "nao", "off",
+}
+TENDENCIA_NOVA_EXAUSTAO_BRICKS = max(
+    0.5, float(os.getenv("EXECUTOR_TENDENCIA_NOVA_EXAUSTAO_BRICKS", "2.0"))
+)
+CHAVE_TENDENCIA_NOVA_ABERTAS = "b3:executor:tendencia_nova"
+
 # Buffer do stop de seguranca do MACD em ticks (2 por padrao).
 MACD_STOP_TICKS = max(0.0, float(os.getenv("EXECUTOR_MACD_STOP_TICKS", "2")))
 
@@ -269,7 +315,7 @@ MACD_SAIDA_BARRA_FECHADA = os.getenv("EXECUTOR_MACD_SAIDA_BARRA_FECHADA", "1").s
 FILTRO_PERNA_MAIOR = os.getenv("EXECUTOR_FILTRO_PERNA_MAIOR", "1").strip().lower() not in {
     "0", "false", "nao", "off"
 }
-PERNA_MAIOR_BRICKS = max(2.0, float(os.getenv("EXECUTOR_PERNA_MAIOR_BRICKS", "8.0")))
+PERNA_MAIOR_BRICKS = max(2.0, float(os.getenv("EXECUTOR_PERNA_MAIOR_BRICKS", "4.0")))
 
 # Saidas parciais automaticas (2/1/1 -> 50% na P1, 25% na P2, 25% no trailing).
 PARCIAIS_ATIVO = os.getenv("EXECUTOR_PARCIAIS_ATIVO", "1").strip().lower() not in {
@@ -392,18 +438,26 @@ DIR_CAMINHOS = os.getenv(
 
 TZ_BRT = ZoneInfo("America/Sao_Paulo")
 
-_ARQ_HIST_PADRAO = (
-    "historico_pnl_diario_b3.json"
-    if (
-        str(_ENV_FILE or "").lower().endswith(".env.b3")
-        or str(DIR_CAMINHOS).lower().endswith("caminhos_b3")
-    )
-    else "historico_pnl_diario.json"
+_PERFIL_B3 = (
+    str(_ENV_FILE or "").lower().endswith(".env.b3")
+    or str(DIR_CAMINHOS).lower().endswith("caminhos_b3")
 )
+
+_ARQ_HIST_PADRAO = "historico_pnl_diario_b3.json" if _PERFIL_B3 else "historico_pnl_diario.json"
 
 ARQUIVO_HISTORICO_DIARIO = os.getenv(
     "EXECUTOR_ARQUIVO_HISTORICO_DIARIO",
     os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dados", _ARQ_HIST_PADRAO),
+)
+
+_RAIZ_PROJETO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ARQUIVO_TENDENCIA_NOVA_OPS = os.getenv(
+    "EXECUTOR_ARQUIVO_TENDENCIA_NOVA_OPS",
+    os.path.join(_RAIZ_PROJETO, "dados", "tendencia_nova_operacoes_b3.jsonl" if _PERFIL_B3 else "tendencia_nova_operacoes.jsonl"),
+)
+ARQUIVO_TENDENCIA_NOVA_RESUMO = os.getenv(
+    "EXECUTOR_ARQUIVO_TENDENCIA_NOVA_RESUMO",
+    os.path.join(_RAIZ_PROJETO, "dados", "tendencia_nova_resumo_b3.json" if _PERFIL_B3 else "tendencia_nova_resumo.json"),
 )
 
 def _data_hoje_brt() -> str:
@@ -1165,6 +1219,11 @@ class ExecutorSimulado:
         self.redis = redis
 
         self.abertas: Dict[str, PosicaoSimulada] = {}
+        self.abertas_tendencia: Dict[str, PosicaoSimulada] = {}
+        self._tendencia_ultima_dir: Dict[str, str] = {}
+        self._tendencia_ultima_perna: Dict[str, str] = {}
+        self._tendencia_cooldown_ate: Dict[str, float] = {}
+        self._exaustao_recente: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
         # Caminhos de preco em andamento (com posicao ou de sinal recusado).
 
@@ -1339,6 +1398,50 @@ class ExecutorSimulado:
             except (KeyError, TypeError, ValueError):
                 logger.warning("posicao simulada invalida em %s: %s", ativo, serializado)
 
+        await self._carregar_tendencia_nova()
+
+    async def _carregar_tendencia_nova(self) -> None:
+        """Reconstroi as posicoes abertas da estrategia TENDENCIA_NOVA gravadas no Redis."""
+        try:
+            abertas = await self.redis.hgetall(CHAVE_TENDENCIA_NOVA_ABERTAS)
+        except Exception as exc:
+            logger.warning("nao consegui ler %s: %s", CHAVE_TENDENCIA_NOVA_ABERTAS, exc)
+            abertas = {}
+        for ativo, serializado in abertas.items():
+            dados = self._decodificar(serializado)
+            if not isinstance(dados, dict):
+                continue
+            try:
+                self.abertas_tendencia[ativo] = PosicaoSimulada(
+                    ativo=dados["ativo"],
+                    lado=dados["lado"],
+                    preco_entrada=float(dados["preco_entrada"]),
+                    stop=float(dados["stop"]),
+                    alvo=float(dados.get("alvo") or 0.0),
+                    aberto_em=str(dados["aberto_em"]),
+                    aberto_monotonic=float(dados["aberto_monotonic"]),
+                    delta=float(dados.get("delta") or 0.0),
+                    imbalance=float(dados.get("imbalance") or 0.0),
+                    regime=dados.get("regime"),
+                    preco_ultimo=float(dados.get("preco_ultimo") or 0.0),
+                    melhor_preco=float(dados["melhor_preco"]) if dados.get("melhor_preco") else None,
+                    pior_preco=float(dados["pior_preco"]) if dados.get("pior_preco") else None,
+                    trailing_ativo=bool(dados.get("trailing_ativo")),
+                    breakeven_ativo=bool(dados.get("breakeven_ativo")),
+                    rastreador_id=dados.get("rastreador_id"),
+                    origem=str(dados.get("origem") or "TENDENCIA_NOVA"),
+                    lote=float(dados["lote"]) if dados.get("lote") else None,
+                    motivo_protecao=dados.get("motivo_protecao"),
+                    ticket=int(dados["ticket"]) if dados.get("ticket") else None,
+                    lote_inicial=float(dados.get("lote_inicial") or dados.get("lote") or 0.0),
+                    parcial_p1_feita=bool(dados.get("parcial_p1_feita")),
+                    parcial_p2_feita=bool(dados.get("parcial_p2_feita")),
+                    parcial_p1_preco=float(dados.get("parcial_p1_preco") or 0.0),
+                    parcial_p2_preco=float(dados.get("parcial_p2_preco") or 0.0),
+                )
+            except (KeyError, TypeError, ValueError):
+                logger.warning("posicao TENDENCIA_NOVA invalida em %s: %s", ativo, serializado)
+
     async def _carregar_rastreadores(self) -> None:
         """Reconstroi os caminhos de preco em andamento."""
         try:
@@ -1451,6 +1554,7 @@ class ExecutorSimulado:
         """Recupera contadores e posicoes abertas de uma execucao anterior."""
         await self._carregar_estatisticas()
         await self._carregar_posicoes()
+        await self._carregar_tendencia_nova()
         await self._carregar_rastreadores()
         await self._carregar_controles()
         await self._carregar_giro()
@@ -1518,6 +1622,7 @@ class ExecutorSimulado:
         posicoes = dados_mt5.get("posicoes") or []
         alvos = {self._ativo_da_posicao(p) for p in posicoes}
         alvos |= set(self.abertas)
+        alvos |= set(self.abertas_tendencia)
         for sym, est in self.giro.ativos.items():
             if est.get("giro") or (est.get("hedge") or {}).get("abertas"):
                 alvos.add(sym)
@@ -1691,6 +1796,20 @@ class ExecutorSimulado:
         except Exception as exc:
 
             logger.warning("nao consegui salvar posicoes abertas: %s", exc)
+
+    async def _salvar_tendencia_nova(self) -> None:
+        try:
+            await self.redis.delete(CHAVE_TENDENCIA_NOVA_ABERTAS)
+            if self.abertas_tendencia:
+                await self.redis.hset(
+                    CHAVE_TENDENCIA_NOVA_ABERTAS,
+                    mapping={
+                        ativo: json.dumps(posicao.__dict__)
+                        for ativo, posicao in self.abertas_tendencia.items()
+                    },
+                )
+        except Exception as exc:
+            logger.warning("nao consegui salvar posicoes TENDENCIA_NOVA: %s", exc)
 
     async def _salvar_rastreadores(self) -> None:
 
@@ -1981,7 +2100,10 @@ class ExecutorSimulado:
             payload = {**payload, "tendencia_macro": dir_macro}
             pos_mae = self.abertas.get(ativo)
             if pos_mae and dir_macro in ("ALTA", "BAIXA"):
-                lado_mae = str(pos_mae.get("lado") or "").upper()
+                lado_mae = str(
+                    pos_mae.get("lado") if isinstance(pos_mae, dict) else getattr(pos_mae, "lado", "")
+                    or ""
+                ).upper()
                 if (dir_macro == "ALTA" and lado_mae == "VENDA") or (dir_macro == "BAIXA" and lado_mae == "COMPRA"):
                     logger.warning(
                         "REVERSAO_MACRO ativo=%s: encerrando ordem mae %s contraria a tendencia %s",
@@ -2239,7 +2361,18 @@ class ExecutorSimulado:
 
                 logger.info("zerar operador: ZERAR enviado ao MT5 para %s", ativo)
 
-        logger.warning("ZERAR manual ativo=%s posicao_aberta=%s", ativo, posicao is not None)
+        pos_tend = self.abertas_tendencia.pop(ativo, None)
+        if pos_tend is not None:
+            if ENVIAR_MT5 and pos_tend.ticket and int(pos_tend.ticket) > 0:
+                await asyncio.to_thread(
+                    self._fechar_ticket_mt5_sync, ativo, int(pos_tend.ticket), "zerar_operador"
+                )
+            await self._salvar_tendencia_nova()
+
+        logger.warning(
+            "ZERAR manual ativo=%s posicao_aberta=%s tendencia_aberta=%s",
+            ativo, posicao is not None, pos_tend is not None,
+        )
 
     @staticmethod
     def _ativo_da_posicao(posicao: Dict[str, Any]) -> str:
@@ -2254,7 +2387,7 @@ class ExecutorSimulado:
         except Exception as exc:
             erros.append(f"bloqueio nao persistido: {exc}")
 
-        alvos = set(self.abertas)
+        alvos = set(self.abertas) | set(self.abertas_tendencia)
         for sym, estado in self.giro.ativos.items():
             if estado.get("giro") or (estado.get("hedge") or {}).get("abertas"):
                 alvos.add(sym)
@@ -2575,6 +2708,8 @@ class ExecutorSimulado:
         await self._avaliar_posicoes(ativo, payload)
         # Entrada propria do MACD pela linha zero (BTCUSD por padrao).
         await self._processar_macd_zero(ativo, payload)
+        # Estrategia dedicada TENDENCIA_NOVA (acompanhamento de perna macro do inicio a reversao).
+        await self._processar_tendencia_nova(ativo, payload)
         # Grava o caminho de todos os sinais em andamento deste ativo.
         self._amostrar_rastreadores(ativo, payload)
 
@@ -4000,6 +4135,538 @@ class ExecutorSimulado:
 
         return alterou
 
+    async def _estrutura_tendencia_nova(self, ativo: str, preco_atual: float = 0.0) -> Tuple[Dict[str, Any], float]:
+        """Le velas M1 com cache curto (2s) e calcula estrutura ZigZag + brick efetivo."""
+        sym = str(ativo or "").strip().upper()
+        cache = getattr(self, "_tendencia_nova_cache", None)
+        if cache is None:
+            cache = {}
+            self._tendencia_nova_cache = cache
+        agora = asyncio.get_running_loop().time()
+        item = cache.get(sym)
+        if item and (agora - item[0]) < 2.0:
+            return item[1], item[2]
+        velas: List[Any] = []
+        try:
+            bruto = await self.redis.get(f"b3:historico:velas1m:{sym}")
+            if bruto:
+                dec = json.loads(bruto)
+                if isinstance(dec, list):
+                    velas = dec
+        except Exception:
+            pass
+        brick = float((self.giro._spec_hedge_b3(sym, preco_atual) or {}).get("brick") or 1.0)
+        estrutura = analisar_estrutura_tendencia(velas, brick, PERNA_MAIOR_BRICKS, preco_atual)
+        cache[sym] = (agora, estrutura, brick)
+        return estrutura, brick
+
+    @staticmethod
+    def _enviar_ordem_tendencia_mt5_sync(
+        ativo: str,
+        lado: str,
+        volume: float,
+        stop_preco: float,
+    ) -> Dict[str, Any]:
+        """Envia ordem a mercado para TENDENCIA_NOVA com magic proprio (20600000)."""
+        if str(ativo or "").strip().upper() in ATIVOS_SEM_MT5:
+            return {"ok": False, "erro": "ativo_sem_mt5"}
+        try:
+            import MetaTrader5 as mt5
+        except ImportError:
+            return {"ok": False, "erro": "MetaTrader5 indisponivel"}
+
+        if mt5.terminal_info() is None or mt5.account_info() is None:
+            mt5_path = ExecutorSimulado._resolver_terminal_mt5()
+            ok_init = mt5.initialize(path=mt5_path) if mt5_path else mt5.initialize()
+            if not ok_init:
+                return {"ok": False, "erro": f"MT5 initialize falhou: {mt5.last_error()}"}
+
+        try:
+            conta = mt5.account_info()
+            if conta is None:
+                return {"ok": False, "erro": "Conta MT5 indisponivel"}
+            if int(getattr(conta, "trade_mode", 2)) == 2:
+                return {"ok": False, "erro": "BLOQUEADO: conta REAL"}
+            conta_demo = os.getenv("EXECUTOR_CONTA_DEMO", "").strip()
+            if conta_demo and str(conta.login) != conta_demo:
+                return {"ok": False, "erro": f"BLOQUEADO: conta {conta.login} != DEMO {conta_demo}"}
+
+            sym_up = str(ativo or "").strip().upper()
+            info = mt5.symbol_info(sym_up)
+            if info is None:
+                return {"ok": False, "erro": f"Simbolo {sym_up} nao encontrado"}
+            if not getattr(info, "visible", True):
+                mt5.symbol_select(sym_up, True)
+            tk = mt5.symbol_info_tick(sym_up)
+            if tk is None:
+                return {"ok": False, "erro": f"Sem cotacao para {sym_up}"}
+
+            eh_compra = str(lado).upper() == "COMPRA"
+            preco = float(tk.ask if eh_compra else tk.bid)
+            digits = int(getattr(info, "digits", 5) or 5)
+            passo = float(getattr(info, "trade_tick_size", 0.0) or getattr(info, "point", 0.0) or 0.0)
+            vol = ExecutorSimulado._normalizar_volume_mt5(float(volume), info)
+            sl_px = ExecutorSimulado._normalizar_preco_mt5(float(stop_preco), passo, digits) if stop_preco > 0 else 0.0
+
+            ultimo_erro = "falha desconhecida"
+            for fill in ExecutorSimulado._fillings_mt5(mt5, info):
+                req = {
+                    "action": mt5.TRADE_ACTION_DEAL,
+                    "symbol": str(info.name),
+                    "volume": vol,
+                    "type": mt5.ORDER_TYPE_BUY if eh_compra else mt5.ORDER_TYPE_SELL,
+                    "price": preco,
+                    "sl": sl_px,
+                    "tp": 0.0,
+                    "deviation": 30,
+                    "magic": MAGIC_TENDENCIA_NOVA,
+                    "comment": "TendenciaNova",
+                    "type_time": mt5.ORDER_TIME_GTC,
+                    "type_filling": fill,
+                }
+                res = mt5.order_send(req)
+                if res is not None and int(getattr(res, "retcode", -1)) in (
+                    mt5.TRADE_RETCODE_DONE,
+                    mt5.TRADE_RETCODE_DONE_PARTIAL,
+                ):
+                    ticket = int(getattr(res, "order", 0) or 0)
+                    # Resolve position_id real no MT5 para parciais/SLTP por ticket
+                    pos_list = [
+                        p for p in (mt5.positions_get(symbol=str(info.name)) or [])
+                        if int(getattr(p, "magic", 0) or 0) == MAGIC_TENDENCIA_NOVA
+                    ]
+                    if pos_list:
+                        pos_list.sort(key=lambda p: int(getattr(p, "time_msc", getattr(p, "time", 0)) or 0), reverse=True)
+                        ticket = int(getattr(pos_list[0], "ticket", ticket) or ticket)
+                    return {"ok": True, "ticket": ticket, "preco": float(getattr(res, "price", preco) or preco), "lote": vol}
+                if res is not None:
+                    ultimo_erro = f"retcode={getattr(res, 'retcode', '?')} {getattr(res, 'comment', '')}"
+            return {"ok": False, "erro": ultimo_erro}
+        except Exception as exc:
+            return {"ok": False, "erro": str(exc)}
+
+    @staticmethod
+    def _modificar_stop_ticket_mt5_sync(ativo: str, ticket: int, novo_stop: float) -> bool:
+        """Atualiza o SL de um ticket especifico da TENDENCIA_NOVA no MT5."""
+        if not ticket or int(ticket) <= 0 or novo_stop <= 0:
+            return False
+        try:
+            import MetaTrader5 as mt5
+        except ImportError:
+            return False
+        try:
+            if mt5.terminal_info() is None or mt5.account_info() is None:
+                return False
+            conta = mt5.account_info()
+            if conta is None or int(getattr(conta, "trade_mode", 2)) == 2:
+                return False
+            encontradas = mt5.positions_get(ticket=int(ticket)) or []
+            if not encontradas:
+                return False
+            pos = encontradas[0]
+            sym = str(pos.symbol)
+            info = mt5.symbol_info(sym)
+            digits = int(getattr(info, "digits", 5) or 5) if info else 5
+            passo = float(getattr(info, "trade_tick_size", 0.0) or getattr(info, "point", 0.0) or 0.0) if info else 0.0
+            sl_alvo = ExecutorSimulado._normalizar_preco_mt5(float(novo_stop), passo, digits)
+            req = {
+                "action": mt5.TRADE_ACTION_SLTP,
+                "symbol": sym,
+                "position": int(pos.ticket),
+                "sl": float(sl_alvo),
+                "tp": float(pos.tp or 0.0),
+            }
+            res = mt5.order_send(req)
+            return bool(res and int(getattr(res, "retcode", 0)) in (10009, 10008))
+        except Exception:
+            return False
+
+    @staticmethod
+    def _fechar_ticket_mt5_sync(ativo: str, ticket: int, motivo: str = "TENDENCIA_NOVA") -> bool:
+        """Fecha integralmente um ticket especifico da TENDENCIA_NOVA no MT5."""
+        if not ticket or int(ticket) <= 0:
+            return False
+        try:
+            import MetaTrader5 as mt5
+        except ImportError:
+            return False
+        try:
+            if mt5.terminal_info() is None or mt5.account_info() is None:
+                return False
+            conta = mt5.account_info()
+            if conta is None or int(getattr(conta, "trade_mode", 2)) == 2:
+                return False
+            encontradas = mt5.positions_get(ticket=int(ticket)) or []
+            if not encontradas:
+                return False
+            pos = encontradas[0]
+            sym = str(pos.symbol)
+            info = mt5.symbol_info(sym)
+            tk = mt5.symbol_info_tick(sym)
+            if tk is None:
+                return False
+            eh_compra = int(pos.type) == 0
+            preco = float(tk.bid if eh_compra else tk.ask)
+            for fill in ExecutorSimulado._fillings_mt5(mt5, info):
+                req = {
+                    "action": mt5.TRADE_ACTION_DEAL,
+                    "position": int(pos.ticket),
+                    "symbol": sym,
+                    "volume": float(pos.volume),
+                    "type": mt5.ORDER_TYPE_SELL if eh_compra else mt5.ORDER_TYPE_BUY,
+                    "price": preco,
+                    "deviation": 30,
+                    "magic": int(getattr(pos, "magic", MAGIC_TENDENCIA_NOVA) or MAGIC_TENDENCIA_NOVA),
+                    "comment": motivo[:31],
+                    "type_time": mt5.ORDER_TIME_GTC,
+                    "type_filling": fill,
+                }
+                res = mt5.order_send(req)
+                if res is not None and int(getattr(res, "retcode", -1)) in (
+                    mt5.TRADE_RETCODE_DONE,
+                    mt5.TRADE_RETCODE_DONE_PARTIAL,
+                ):
+                    return True
+            return False
+        except Exception:
+            return False
+
+    @staticmethod
+    def _registrar_tendencia_nova_arquivo(
+        evento: str,
+        pos: PosicaoSimulada,
+        preco: float,
+        motivo: str = "",
+        resultado: str = "",
+        pnl_bps: float = 0.0,
+        pnl_fin: float = 0.0,
+        lote_evento: Optional[float] = None,
+        perna_id: str = "",
+    ) -> None:
+        """Persiste registros da TENDENCIA_NOVA separados por perfil (Forex vs B3)."""
+        registro = {
+            "ts": _agora().isoformat(),
+            "data_brt": _data_hoje_brt(),
+            "perfil": "B3" if _PERFIL_B3 else "FOREX",
+            "evento": evento,
+            "ativo": pos.ativo,
+            "lado": pos.lado,
+            "ticket": pos.ticket,
+            "lote": float(lote_evento if lote_evento is not None else (pos.lote or 0.0)),
+            "preco_entrada": round(float(pos.preco_entrada), 6),
+            "preco_evento": round(float(preco), 6),
+            "stop": round(float(pos.stop), 6),
+            "parcial_feita": bool(pos.parcial_p1_feita),
+            "motivo": motivo,
+            "resultado": resultado,
+            "pnl_bps": round(float(pnl_bps), 3),
+            "pnl_fin": round(float(pnl_fin), 2),
+            "perna_id": perna_id,
+        }
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(ARQUIVO_TENDENCIA_NOVA_OPS)), exist_ok=True)
+            with open(ARQUIVO_TENDENCIA_NOVA_OPS, "a", encoding="utf-8") as arq:
+                arq.write(json.dumps(registro, ensure_ascii=False) + "\n")
+        except Exception as exc:
+            logger.warning("falha ao gravar registro TENDENCIA_NOVA: %s", exc)
+
+        if evento != "FECHAMENTO":
+            return
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(ARQUIVO_TENDENCIA_NOVA_RESUMO)), exist_ok=True)
+            resumo: Dict[str, Any] = {}
+            if os.path.isfile(ARQUIVO_TENDENCIA_NOVA_RESUMO):
+                with open(ARQUIVO_TENDENCIA_NOVA_RESUMO, "r", encoding="utf-8") as arq:
+                    bruto = json.load(arq)
+                    if isinstance(bruto, dict):
+                        resumo = bruto
+            dia = registro["data_brt"]
+            por_dia = resumo.setdefault("por_dia", {})
+            st_dia = por_dia.setdefault(dia, {"trades": 0, "acertos": 0, "erros": 0, "pnl_fin": 0.0, "ativos": {}})
+            st_dia["trades"] = int(st_dia.get("trades", 0)) + 1
+            if resultado == "ACERTO":
+                st_dia["acertos"] = int(st_dia.get("acertos", 0)) + 1
+            elif resultado == "ERRO":
+                st_dia["erros"] = int(st_dia.get("erros", 0)) + 1
+            st_dia["pnl_fin"] = round(float(st_dia.get("pnl_fin", 0.0)) + float(pnl_fin), 2)
+            st_dia["win_rate"] = round(st_dia["acertos"] / st_dia["trades"] * 100.0, 2) if st_dia["trades"] > 0 else 0.0
+            st_at = st_dia["ativos"].setdefault(pos.ativo, {"trades": 0, "acertos": 0, "pnl_fin": 0.0})
+            st_at["trades"] += 1
+            if resultado == "ACERTO":
+                st_at["acertos"] += 1
+            st_at["pnl_fin"] = round(float(st_at["pnl_fin"]) + float(pnl_fin), 2)
+            resumo["perfil"] = "B3" if _PERFIL_B3 else "FOREX"
+            resumo["atualizado_em"] = registro["ts"]
+            tmp = ARQUIVO_TENDENCIA_NOVA_RESUMO + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as arq:
+                json.dump(resumo, arq, ensure_ascii=False, indent=2)
+            os.replace(tmp, ARQUIVO_TENDENCIA_NOVA_RESUMO)
+        except Exception as exc:
+            logger.warning("falha ao atualizar resumo TENDENCIA_NOVA: %s", exc)
+
+    async def _fechar_tendencia_nova(
+        self,
+        pos: PosicaoSimulada,
+        preco: float,
+        motivo: str,
+    ) -> None:
+        """Encerra a posicao TENDENCIA_NOVA, registra no historico e aplica cooldown."""
+        self.abertas_tendencia.pop(pos.ativo, None)
+        agora_mono = asyncio.get_running_loop().time()
+        self._tendencia_cooldown_ate[pos.ativo] = agora_mono + TENDENCIA_NOVA_COOLDOWN_S
+
+        if ENVIAR_MT5 and pos.ticket and int(pos.ticket) > 0:
+            await asyncio.to_thread(self._fechar_ticket_mt5_sync, pos.ativo, int(pos.ticket), motivo)
+
+        pnl_bps = pos.pnl_bps(_com_slippage(pos.lado, preco))
+        resultado = "ACERTO" if pnl_bps > 0 else ("ERRO" if pnl_bps < 0 else "EXPIRADO")
+        lote_ef = pos.lote or await self._lote_para_ativo(pos.ativo)
+        pnl_usd = self._pnl_usd(pos, preco, lote=lote_ef)
+        self._registrar_tendencia_nova_arquivo(
+            "FECHAMENTO", pos, preco, motivo=motivo, resultado=resultado,
+            pnl_bps=pnl_bps, pnl_fin=pnl_usd, lote_evento=lote_ef,
+        )
+        logger.info(
+            "TENDENCIA_NOVA FECHADA ativo=%s lado=%s motivo=%s resultado=%s entrada=%.5f saida=%.5f pnl=%.2fbps (%.2f)",
+            pos.ativo, pos.lado, motivo, resultado, pos.preco_entrada, preco, pnl_bps, pnl_usd,
+        )
+        await self._salvar_tendencia_nova()
+
+    async def _processar_tendencia_nova(self, ativo: str, payload: Dict[str, Any]) -> None:
+        """Estrategia dedicada TENDENCIA_NOVA: entra no inicio da perna e conduz ate reversao."""
+        if not TENDENCIA_NOVA_ATIVA:
+            return
+        if TENDENCIA_NOVA_ATIVOS and ativo not in TENDENCIA_NOVA_ATIVOS:
+            return
+
+        px_ref = float(payload.get("last") or payload.get("bid") or 0.0)
+        if px_ref <= 0:
+            return
+
+        estrutura, brick = await self._estrutura_tendencia_nova(ativo, px_ref)
+        agora_mono = asyncio.get_running_loop().time()
+        ex_payload = payload.get("exaustao")
+        if isinstance(ex_payload, dict) and ex_payload.get("lado"):
+            self._exaustao_recente[ativo] = (agora_mono, ex_payload)
+        ex_item = self._exaustao_recente.get(ativo)
+        ex_ativa = ex_item[1] if (ex_item and (agora_mono - ex_item[0]) <= 60.0) else None
+        rev_ex = (
+            confirmar_reversao_por_exaustao(ex_ativa, px_ref, brick, TENDENCIA_NOVA_EXAUSTAO_BRICKS)
+            if TENDENCIA_NOVA_EXAUSTAO else None
+        )
+
+        dir_macro = str(estrutura.get("direcao") or "NEUTRO").upper()
+        dir_anterior = self._tendencia_ultima_dir.get(ativo, "NEUTRO")
+        self._tendencia_ultima_dir[ativo] = dir_macro
+
+        pos = self.abertas_tendencia.get(ativo)
+        if pos is not None:
+            preco_saida = _preco_de_saida(payload, pos.lado) or px_ref
+            pos.preco_ultimo = preco_saida
+            if pos.lado == "COMPRA":
+                pos.melhor_preco = max(pos.melhor_preco or preco_saida, preco_saida)
+                pos.pior_preco = min(pos.pior_preco or preco_saida, preco_saida)
+            else:
+                pos.melhor_preco = min(pos.melhor_preco or preco_saida, preco_saida)
+                pos.pior_preco = max(pos.pior_preco or preco_saida, preco_saida)
+
+            # 1) Reversao da perna maior ou exaustao confirmada: encerra imediatamente
+            if (pos.lado == "COMPRA" and dir_macro == "BAIXA") or (pos.lado == "VENDA" and dir_macro == "ALTA"):
+                await self._fechar_tendencia_nova(pos, preco_saida, "REVERSAO_MACRO")
+                return
+            if rev_ex and (
+                (pos.lado == "COMPRA" and rev_ex["direcao"] == "BAIXA")
+                or (pos.lado == "VENDA" and rev_ex["direcao"] == "ALTA")
+            ):
+                await self._fechar_tendencia_nova(pos, preco_saida, "EXAUSTAO_REVERSAO")
+                return
+
+            # 2) Stop estrutural atingido
+            stop_atingido = (
+                (pos.lado == "COMPRA" and preco_saida <= pos.stop)
+                or (pos.lado == "VENDA" and preco_saida >= pos.stop)
+            )
+            if stop_atingido:
+                await self._fechar_tendencia_nova(pos, pos.stop, "stop_estrutural")
+                return
+
+            alterou = False
+            sinal = 1.0 if pos.lado == "COMPRA" else -1.0
+            ganho_pts = (preco_saida - pos.preco_entrada) * sinal
+
+            # 2b) Se surgir exaustao contraria ainda sem confirmar 2 bricks, aperta o stop para 1.5 bricks
+            if TENDENCIA_NOVA_EXAUSTAO and isinstance(ex_ativa, dict):
+                lado_ex = str(ex_ativa.get("lado") or "").upper()
+                if (pos.lado == "COMPRA" and lado_ex == "VENDA") or (pos.lado == "VENDA" and lado_ex == "COMPRA"):
+                    stop_ap = _arredondar_tick_b3(ativo, preco_saida - sinal * 1.5 * brick)
+                    if (pos.lado == "COMPRA" and stop_ap > pos.stop) or (pos.lado == "VENDA" and stop_ap < pos.stop):
+                        pos.stop = stop_ap
+                        pos.trailing_ativo = True
+                        pos.motivo_protecao = "aperto_exaustao"
+                        if ENVIAR_MT5 and pos.ticket and int(pos.ticket) > 0:
+                            await asyncio.to_thread(
+                                self._modificar_stop_ticket_mt5_sync, ativo, int(pos.ticket), pos.stop
+                            )
+                        alterou = True
+
+            # 3) Parcial leve + Break-Even
+            if (
+                TENDENCIA_NOVA_PARCIAL_FRACAO > 0.0
+                and not pos.parcial_p1_feita
+                and ganho_pts >= TENDENCIA_NOVA_PARCIAL_BRICKS * brick
+            ):
+                lote_atual = float(pos.lote or await self._lote_para_ativo(ativo))
+                vol_parcial = round(lote_atual * TENDENCIA_NOVA_PARCIAL_FRACAO, 6)
+                executou_parcial = True
+                if ENVIAR_MT5 and pos.ticket and int(pos.ticket) > 0:
+                    res_p = await asyncio.to_thread(
+                        self._fechar_parcial_mt5_sync,
+                        ativo,
+                        pos.lado,
+                        vol_parcial,
+                        int(pos.ticket),
+                        "tendencia_parcial",
+                    )
+                    executou_parcial = bool(res_p.get("ok"))
+                    if executou_parcial:
+                        fechado = float(res_p.get("volume_fechado") or vol_parcial)
+                        pos.lote = max(0.0, round(lote_atual - fechado, 6))
+                if executou_parcial:
+                    pos.parcial_p1_feita = True
+                    pos.parcial_p1_preco = preco_saida
+                    be_stop = _arredondar_tick_b3(ativo, pos.preco_entrada + sinal * 0.2 * brick)
+                    if (pos.lado == "COMPRA" and be_stop > pos.stop) or (pos.lado == "VENDA" and be_stop < pos.stop):
+                        pos.stop = be_stop
+                        pos.breakeven_ativo = True
+                        if ENVIAR_MT5 and pos.ticket and int(pos.ticket) > 0:
+                            await asyncio.to_thread(
+                                self._modificar_stop_ticket_mt5_sync, ativo, int(pos.ticket), pos.stop
+                            )
+                    self._registrar_tendencia_nova_arquivo(
+                        "PARCIAL", pos, preco_saida, motivo="tendencia_parcial", lote_evento=vol_parcial,
+                    )
+                    alterou = True
+
+            # 4) Trailing estrutural por pivos ZigZag
+            novo_stop = atualizar_trailing_estrutural(
+                pos.lado,
+                pos.stop,
+                preco_saida,
+                brick,
+                estrutura,
+                margem_bricks=TENDENCIA_NOVA_MARGEM_STOP_BRICKS,
+            )
+            if novo_stop is not None:
+                novo_stop = _arredondar_tick_b3(ativo, novo_stop)
+                if (pos.lado == "COMPRA" and novo_stop > pos.stop) or (pos.lado == "VENDA" and novo_stop < pos.stop):
+                    pos.stop = novo_stop
+                    pos.trailing_ativo = True
+                    pos.motivo_protecao = "trailing_estrutural"
+                    if ENVIAR_MT5 and pos.ticket and int(pos.ticket) > 0:
+                        await asyncio.to_thread(
+                            self._modificar_stop_ticket_mt5_sync, ativo, int(pos.ticket), pos.stop
+                        )
+                    alterou = True
+
+            if alterou:
+                await self._salvar_tendencia_nova()
+            return
+
+        # Sem posicao aberta: verifica condicoes de entrada (ZigZag ou exaustao + 2 bricks)
+        origem_exaustao = False
+        if rev_ex and rev_ex["direcao"] in ("ALTA", "BAIXA"):
+            dir_entrada = str(rev_ex["direcao"])
+            perna_id = f"EX:{dir_entrada}:{round(float(rev_ex['ancora']), 6)}"
+            origem_exaustao = True
+        elif dir_macro in ("ALTA", "BAIXA"):
+            dir_entrada = dir_macro
+            perna_id = identificador_perna(dir_macro, estrutura)
+        else:
+            return
+
+        if self.bloqueado or ativo in self.pausados or ativo in self._autocal_pausados_extremo:
+            return
+        if not payload.get("pode_operar"):
+            return
+        if self._fora_janela_b3_entrada(ativo):
+            return
+
+        if agora_mono < self._tendencia_cooldown_ate.get(ativo, 0.0):
+            return
+
+        mudou_direcao = dir_anterior != dir_entrada
+        nova_perna = perna_id != self._tendencia_ultima_perna.get(ativo)
+        if not (origem_exaustao and nova_perna) and not (mudou_direcao or nova_perna):
+            return
+
+        lado = "COMPRA" if dir_entrada == "ALTA" else "VENDA"
+        if not origem_exaustao and self._macd_contrario(lado, payload):
+            return
+        bid = float(payload.get("bid") or 0.0)
+        ask = float(payload.get("ask") or 0.0)
+        preco_entrada = (ask or px_ref) if lado == "COMPRA" else (bid or px_ref)
+        if preco_entrada <= 0:
+            return
+
+        stop_inicial = _arredondar_tick_b3(
+            ativo,
+            calcular_stop_estrutural(
+                lado,
+                preco_entrada,
+                brick,
+                estrutura,
+                margem_bricks=TENDENCIA_NOVA_MARGEM_STOP_BRICKS,
+            ),
+        )
+        lote_ordem = TENDENCIA_NOVA_LOTE if TENDENCIA_NOVA_LOTE > 0.0 else await self._lote_para_ativo(ativo)
+
+        ticket_mt5: Optional[int] = None
+        if ENVIAR_MT5 and self._conta_giro_ok():
+            res_mt5 = await asyncio.to_thread(
+                self._enviar_ordem_tendencia_mt5_sync, ativo, lado, lote_ordem, stop_inicial
+            )
+            if not res_mt5.get("ok"):
+                if self._deve_logar(ativo, "tendencia_nova_erro_mt5"):
+                    logger.warning(
+                        "TENDENCIA_NOVA MT5 falhou ativo=%s lado=%s: %s",
+                        ativo, lado, res_mt5.get("erro"),
+                    )
+                return
+            ticket_mt5 = int(res_mt5.get("ticket") or 0) or None
+            preco_entrada = float(res_mt5.get("preco") or preco_entrada)
+            lote_ordem = float(res_mt5.get("lote") or lote_ordem)
+
+        self._tendencia_ultima_perna[ativo] = perna_id
+        self.abertas_tendencia[ativo] = PosicaoSimulada(
+            ativo=ativo,
+            lado=lado,
+            preco_entrada=preco_entrada,
+            stop=stop_inicial,
+            alvo=0.0,
+            aberto_em=_agora().isoformat(),
+            aberto_monotonic=agora_mono,
+            delta=float(payload.get("delta") or 0.0),
+            imbalance=float(payload.get("imbalance") or 0.0),
+            regime=payload.get("regime"),
+            preco_ultimo=preco_entrada,
+            melhor_preco=preco_entrada,
+            pior_preco=preco_entrada,
+            origem="TENDENCIA_NOVA",
+            lote=lote_ordem,
+            ticket=ticket_mt5,
+            lote_inicial=lote_ordem,
+        )
+        await self._salvar_tendencia_nova()
+        self._registrar_tendencia_nova_arquivo(
+            "ABERTURA", self.abertas_tendencia[ativo], preco_entrada,
+            motivo=str(estrutura.get("motivo") or "inicio_perna"),
+            lote_evento=lote_ordem, perna_id=perna_id,
+        )
+        logger.info(
+            "TENDENCIA_NOVA ABERTA ativo=%s lado=%s perna=%s entrada=%.5f stop_estrutural=%.5f lote=%.2f ticket=%s",
+            ativo, lado, perna_id, preco_entrada, stop_inicial, lote_ordem, ticket_mt5 or "-",
+        )
+
     async def _tendencia_macro_permite(self, ativo: str, lado: str, preco_atual: float = 0.0) -> Tuple[bool, Dict[str, Any]]:
         """Verifica com cache de 5s se a perna maior (ZigZag) permite o lado desejado."""
         sym = str(ativo or "").strip().upper()
@@ -4944,9 +5611,11 @@ class ExecutorSimulado:
 
     @staticmethod
     def _classificar_origem_posicao(simbolo: str, magic: int, comentario: str) -> str:
-        """Origem de uma posicao aberta: GIRO, MACD, TELEMETRIA ou MANUAL."""
+        """Origem de uma posicao aberta: TENDENCIA_NOVA, GIRO, MACD, TELEMETRIA ou MANUAL."""
         sym = str(simbolo or "").strip().upper()
         cm = str(comentario or "").lower()
+        if magic == MAGIC_TENDENCIA_NOVA or "tendencianova" in cm:
+            return "TENDENCIA_NOVA"
         if magic >= 20500000 or "giro" in cm:
             return "GIRO"
         if magic > 0:
@@ -4961,6 +5630,13 @@ class ExecutorSimulado:
         mg_a = int(ab.get("magic") or 0)
         cm_d = str(getattr(deal, "comment", "") or "").lower()
         cm_a = str(ab.get("comment") or "").lower()
+        if (
+            mg_d == MAGIC_TENDENCIA_NOVA
+            or mg_a == MAGIC_TENDENCIA_NOVA
+            or "tendencianova" in cm_d
+            or "tendencianova" in cm_a
+        ):
+            return "TENDENCIA_NOVA"
         if mg_d >= 20500000 or mg_a >= 20500000 or "giro" in cm_d or "giro" in cm_a:
             return "GIRO"
         sym_d = str(getattr(deal, "symbol", "") or "").strip().upper()
@@ -5020,7 +5696,7 @@ class ExecutorSimulado:
         por_ativo: Dict[str, Dict[str, Any]] = {}
         por_origem: Dict[str, Dict[str, Any]] = {
             origem: {"realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0}
-            for origem in ("MACD", "TELEMETRIA", "GIRO", "MANUAL")
+            for origem in ("MACD", "TELEMETRIA", "GIRO", "MANUAL", "TENDENCIA_NOVA")
         }
         negocios: List[Dict[str, Any]] = []
 
@@ -5043,13 +5719,16 @@ class ExecutorSimulado:
                 sym_d,
                 {
                     "realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0,
-                    "macd": 0, "telemetria": 0, "giro": 0, "manual": 0,
+                    "macd": 0, "telemetria": 0, "giro": 0, "manual": 0, "tendencia_nova": 0,
                     "ultimo_preco": None, "ultima_origem": None, "ultimo_ts": None,
                 },
             )
             st_a["realizado"] += liq
             st_a["comissao"] += comm
-            st_o = por_origem[origem]
+            st_o = por_origem.setdefault(
+                origem,
+                {"realizado": 0.0, "comissao": 0.0, "fechados": 0, "wins": 0, "losses": 0},
+            )
             st_o["realizado"] += liq
             st_o["comissao"] += comm
             if int(getattr(d, "entry", -1)) not in (1, 2, 3):

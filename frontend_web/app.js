@@ -897,6 +897,16 @@ let parciaisManuais = {};
 
         function aplicarSnapshot(snapshot) {
             const telemetria = snapshot.telemetria || {};
+            if (snapshot.ia) renderizarIA(snapshot.ia, true);
+            renderizarExecutor(snapshot.executor);
+            mt5Dados = snapshot.mt5_posicoes || null;
+            renderizarMt5Posicoes(mt5Dados);
+            if (snapshot.giro !== undefined) renderizarGiro(snapshot.giro);
+            renderizarPosicoesSimuladas(posicoesSimuladas);
+            atualizarPnlTopo();
+            atualizarPnlPorOrigem();
+            atualizarLinhasOrdensGrafico(true);
+            if (typeof atualizarBoletaProfit === "function") atualizarBoletaProfit();
             if (Object.keys(telemetria).length === 0) {
                 adicionarLog("SISTEMA", "Snapshot: sem telemetria no Redis - aguardando atualizacoes em tempo real");
                 return;
@@ -910,13 +920,6 @@ let parciaisManuais = {};
                 registrarAmostra(ativoOk, dados, true);
                 renderizarCard(ativoOk, dados);
             });
-            if (snapshot.ia) renderizarIA(snapshot.ia, true);
-            renderizarExecutor(snapshot.executor);
-            mt5Dados = snapshot.mt5_posicoes || null;
-            renderizarMt5Posicoes(mt5Dados);
-            if (snapshot.giro !== undefined) renderizarGiro(snapshot.giro);
-            renderizarPosicoesSimuladas(posicoesSimuladas);
-            atualizarPnlTopo();
             atualizarFrescor();
             renderizarSidebar();
             desenharGraficoPrincipal(true);
@@ -1162,14 +1165,21 @@ let parciaisManuais = {};
             campo("barra").style.width = `${Math.max(0, Math.min(100, (imbalance + 1) / 2 * 100))}%`;
             const absorcao = dados.absorcao;
             const elAbsorcao = campo("absorcao");
+            const exaustao = dados.exaustao;
             if (absorcao) {
                 elAbsorcao.innerText = absorcao.lado === "COMPRA" ? "ABSORÇÃO COMPRA" : "EXAUSTÃO VENDA";
                 elAbsorcao.className = `text-xs font-bold px-2 py-0.5 rounded ${absorcao.lado === "COMPRA" ? "bg-[#00c805]/20 text-[#00c805]" : "bg-[#ff3b30]/20 text-[#ff3b30]"}`;
+            } else if (exaustao && exaustao.lado) {
+                elAbsorcao.innerText = exaustao.lado === "COMPRA" ? "EXAUSTÃO COMPRA" : "EXAUSTÃO VENDA";
+                elAbsorcao.className = `text-xs font-bold px-2 py-0.5 rounded ${exaustao.lado === "COMPRA" ? "bg-emerald-500/20 text-emerald-300" : "bg-amber-500/20 text-amber-300"}`;
             } else {
                 elAbsorcao.innerText = "SEM SINAL";
                 elAbsorcao.className = "text-xs font-bold px-2 py-0.5 rounded bg-[#2a2a2a] text-slate-300";
             }
-            campo("janela").innerText = `${dados.janela_ticks ?? dados.ticks ?? 0} ticks • ${formatarNumero(dados.amplitude_bps || 0, 1)} bps`;
+            const jAg = dados.janela_agressao_ticks != null ? `ag:${dados.janela_agressao_ticks}` : "";
+            const tps = dados.ticks_por_seg != null ? `${formatarNumero(dados.ticks_por_seg, 1)}/s` : "";
+            const infoFreq = [jAg, tps].filter(Boolean).join(" · ");
+            campo("janela").innerText = `${dados.janela_ticks ?? dados.ticks ?? 0} ticks${infoFreq ? ` (${infoFreq})` : ""} • ${formatarNumero(dados.amplitude_bps || 0, 1)} bps`;
             desenharSparkline(card.querySelector('[data-campo="spark"]'), (historico[ativo] || {}).precos || []);
             const elStatus = campo("status-operacao");
             const liberado = dados.pode_operar === true;
@@ -2357,14 +2367,16 @@ let parciaisManuais = {};
             const temMt5Real = Boolean(mt5Dados && Array.isArray(mt5Dados.posicoes));
             const ehPosGiroMt5 = (p) => {
                 const orig = String(p.origem || "").toUpperCase();
+                if (orig === "TENDENCIA_NOVA") return false;
                 if (orig === "GIRO") return true;
                 const cm = String(p.comentario || p.comment || "").toUpperCase();
+                if (cm.includes("TENDENCIANOVA")) return false;
                 return cm.includes("GIRO") || Number(p.magic || 0) >= 20500000;
             };
             const ehPosManualMt5 = (p) => {
                 const orig = String(p.origem || "").toUpperCase();
                 if (orig === "MANUAL") return true;
-                if (orig === "GIRO" || orig === "TELEMETRIA" || orig === "MACD") return false;
+                if (orig === "GIRO" || orig === "TELEMETRIA" || orig === "MACD" || orig === "TENDENCIA_NOVA") return false;
                 const cm = String(p.comentario || p.comment || "").toUpperCase();
                 return Number(p.magic || 0) === 0 && !cm.includes("GIRO") && !cm.includes("PONTEMACB3");
             };
@@ -2412,6 +2424,8 @@ let parciaisManuais = {};
                     origem: "TELEMETRIA",
                 } : null;
 
+                const origTele = String(p.origem || "").toUpperCase();
+                const prefixoTele = origTele === "TENDENCIA_NOVA" ? "TEND" : (sym === "BTCUSD" ? "MACD" : "MT5");
                 if (isFinite(entrada) && entrada > 0) {
                     linhas.push({
                         price: entrada,
@@ -2419,7 +2433,7 @@ let parciaisManuais = {};
                         lineWidth: 1,
                         lineStyle: LS.Solid,
                         axisLabelVisible: true,
-                        title: `${sym === "BTCUSD" ? "MACD" : "MT5"} ${compra ? "C" : "V"} ${loteTxt} (${pnlTxt})`,
+                        title: `${prefixoTele} ${compra ? "C" : "V"} ${loteTxt} (${pnlTxt})`,
                         meta: baseMeta ? { ...baseMeta, tipo: "ENTRADA", chave: `ENT-${ticketNum}` } : null,
                     });
                 }
